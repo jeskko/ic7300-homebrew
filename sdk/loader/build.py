@@ -47,6 +47,11 @@ INPUT_CALL_ORIG = bytes.fromhex("5f73ffeb")         # bl ui_input_poll_tick (0x2
 AUDIO_CALL_SITE = 0x200606d8
 AUDIO_CALL_ORIG = bytes.fromhex("12fdffeb")         # bl ssif_rx0L_ring_push36 (0x2005fb28)
 
+# retain the consumer's sentinel guard and replace only its
+# catalog-index multiply with a thunk reading u16 val from the original row.
+CATALOG_FLAGS_SITE = 0x20041430
+CATALOG_FLAGS_ORIG = bytes.fromhex("000180e0")     # add r0, r0, r0, lsl #2
+
 REGISTRY_SD_CARD = 0x20199500
 REGISTRY_ORIG_COUNT = 8
 REGISTRY_ORIG_LIST = 0x201990bc
@@ -110,6 +115,7 @@ def build(container_in: Path, container_out: Path) -> None:
     assert at(IDLE_CALL_SITE, 4) == IDLE_CALL_ORIG, "idle call site mismatch -- wrong version?"
     assert at(INPUT_CALL_SITE, 4) == INPUT_CALL_ORIG, "input call site mismatch -- wrong version?"
     assert at(AUDIO_CALL_SITE, 4) == AUDIO_CALL_ORIG, "audio call site mismatch -- wrong version?"
+    assert at(CATALOG_FLAGS_SITE, 4) == CATALOG_FLAGS_ORIG, "catalog flags consumer mismatch"
     assert word(REGISTRY_SD_CARD) == REGISTRY_ORIG_COUNT, "SD CARD registry count mismatch"
     assert word(REGISTRY_SD_CARD + 4) == REGISTRY_ORIG_LIST, "SD CARD registry list mismatch"
     assert NEW_LABEL_ADDR + len(LABEL) <= GAP_END
@@ -119,6 +125,7 @@ def build(container_in: Path, container_out: Path) -> None:
     put(IDLE_CALL_SITE, arm_bl(IDLE_CALL_SITE, idle))
     put(INPUT_CALL_SITE, arm_bl(INPUT_CALL_SITE, inp))
     put(AUDIO_CALL_SITE, arm_bl(AUDIO_CALL_SITE, audio))
+    put(CATALOG_FLAGS_SITE, arm_bl(CATALOG_FLAGS_SITE, syms["hb_catalog_flags_index"]))
 
     new_list = at(REGISTRY_ORIG_LIST, 4 * REGISTRY_ORIG_COUNT) + struct.pack("<I", 3 | (NEW_CATALOG_INDEX << 16))
     put(NEW_LIST_ADDR, new_list)

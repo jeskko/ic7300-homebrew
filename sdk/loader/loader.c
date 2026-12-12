@@ -323,3 +323,15 @@ void hb_input_hook(void)
     for (int k = FW_FP_KEYS_FIRST; k <= FW_FP_KEYS_LAST; k++)
         fw_fp_latched[k] = fw_fp_regs[k];
 }
+
+/* called ONLY from settings flags consumer 0x20041430, after its
+ * catalog-sentinel check. r1 still points at the original {type,pad,u16 val}
+ * row. Return the full val * 5 in r0 for the unchanged catalog address math.
+ * No frame, flags or callee-saved registers touched. The consumer already saved
+ * its caller's LR and returns with pop {...,pc}; the BL's LR is disposable. */
+__attribute__((naked)) void hb_catalog_flags_index(void)
+{
+    __asm__ volatile("ldrh r0, [r1, #2]\n\t"
+                     "add r0, r0, r0, lsl #2\n\t"
+                     "bx lr");
+}
