@@ -1615,3 +1615,19 @@ neighboring boot-init call (all ruled out). Since the DSP is clearly running and
 traffic, either the release happens somewhere not yet traced (the `base.dat` boot-ROM stage, which runs
 before `body.bin`, is the next candidate — see [[base-loader]]) or it only ever needs releasing once and
 the DSP manages everything else autonomously from there.
+
+## Moved from multi-cpu-images.md, 2026-12-30 (wrong: DSP Data is not code)
+
+One genuine surprise this leaves standing: component1 is **confirmed real, executable TMS320C674x object
+code** (not a calibration table) yet identity-tracks `DSP Data`, not `DSP Program`. Icom's "Program" vs.
+"Data" naming apparently isn't a code-vs-non-code split — more likely "Program" = the main/frequently
+revised application image and "Data" = a secondary DSP-side image (boot monitor? resident kernel? a second
+overlay?) that happens to have gone unrevised for this product's entire locally-held release history. Not
+resolved further; a real follow-up question, not a loose end from bad evidence.
+
+- Why component1 (confirmed real DSP object code) identity-tracks the `DSP Data` label rather than
+  `DSP Program` — a naming-semantics question, not a structural unknown (see the resolved-identity section
+  above).
+
+- The ~22 individual DSP live-sync parameters not yet individually named — trace each `dsp_cmd_table_init`
+  slot's real data source.

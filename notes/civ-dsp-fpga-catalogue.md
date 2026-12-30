@@ -24,6 +24,9 @@ hold (27 17), edge (27 16). The factory default span is ±25 kHz (0x1f4).
 
 ## DSP (SCIF5 opcodes)
 
+**Superseded in part, 2026-12-30:** the sweep lost many commands before CI-V input was paced, so several "none" and "no reply" rows below are wrong
+(squelch, mic gain, compressor, monitor, VOX, break-in and CW pitch do reach the DSP). The full field list is the opcode table in [[dsp-protocol]].
+
 | Control (CI-V) | DSP word(s) that change | Reading |
 |---|---|---|
 | NB on/off (16 22) | 0x00 bit 14 | `00404506` / `00400506` |

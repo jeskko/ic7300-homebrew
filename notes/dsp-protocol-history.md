@@ -1,0 +1,91 @@
+# CPU ↔ DSP link: superseded text
+
+Current state: [[dsp-protocol]]. Text here was replaced on 2026-12-30, after the CI-V sweep with paced input and the first runs
+of the stock DSP code in `tools/dsp/c6xsim`. Kept verbatim; don't use it for meanings. It does hold handler addresses and per-handler mechanics that
+the new table leaves out.
+
+Main errors it contained: 0x20/0x21 were read as "coefficient generators" without units; 0x24 as a filter width in kHz (it's the noise blanker);
+0x41 as AGC decay (it's CW pitch and RTTY mark/shift); 0x49/0x4a as AF/RF gain (VOX, mic); "store only" opcodes as unknown or unused; the S-meter as not driven by C1.
+
+## Command dispatch
+
+The main loop (0x11812668, never returns) alternates between audio-block work (gated on EDMA3CC
+IPR bits 1/2, then a call to 0x11812324) and draining the RX ring, calling `table[w>>24](w)` for
+each word (0x11812644 is the one-shot dispatch helper). Opcodes **0x20/0x21 and 0x25 are
+coalesced**: the loop only parks them in DP+0x26c / DP+0x274, so only the newest one is applied,
+at a fixed point in the loop. The table has 256 entries, initialised by `.cinit` to RAM 0x11818100. Default handler 0x1180a008 is just `return`, so unknown
+opcodes are silently ignored.
+Almost every handler starts with `prev[op] = P[op]; P[op] = w;`: P = "current word per opcode"
+at 0x11817b20…, prev = P + 0x9e0. Initial P values are the bare opcode (`0xNN000000`), except
+0x20/0x21 = 0xFFFFFFFF, 0x22 = 0x22FFFFFF, 0x40 = 0x40005555.
+
+Per-opcode semantics were read by subagents (Sonnet) from the disassembly. Mechanics are
+address-verified; the "meaning" column is inference unless marked. Rows marked ✔ I re-checked
+myself. P slots are 0x11817b20 + 4·k in table order, not 4·opcode.
+
+| Opcode | Handler | P slot | Decode → effect | Meaning (confidence) |
+|---|---|---|---|---|
+| 0x00 | 0x1180a030 | b20 | bit9: one-shot trigger (DP+0 byte = 1, bit cleared back in P); bit5: DP+1 halfword = 0x30; bits13/12 → 2-bit code, on change `0x11806cac` (full reset / partial reset / idle, which installs callback 0x11804350 at DP+187); **bit23 selects TX fallback C1 vs C2** ✔ | mode/reset control word (low) |
+| 0x01 | 0x1180a00c | b24 | store only; bit2 is read by 0x1180de18 (±1.0 direction from 0.3-scaled compares vs DP+118) | slew enable/direction (low) |
+| 0x10 | 0x11809fb8 | b28 raw, **b2c freq** | bit23=0: bits 10..0 → freq bits 26..16; bit23=1: low 16 bits → freq low half ✔ (0x100000D7 + 0x1080B2C0 → 0xD7B2C0 = 14 136 000) | RX frequency incl. 36 kHz IF (high). No static reader of b2c in the DSP Program |
+| 0x20 | 0x11809f40 → 0x11808bb0 | b30 | change-gated; two 9-bit fields (bits 17..9, 8..0), difference bounded 180/−140, bit9 sign; trig polynomial + table MAC → DP+142/145/146/148; resets P[0x21] | filter coefficient generator, PBT/notch-like (medium) |
+| 0x21 | 0x11808ac4 → 0x11807ea0 | b34 | 6-bit preset index (bits 5..0, ranges <10/<24/<30), 12-bit signed field bits 23..12; copies 11-float presets from 0x11825290; resets P[0x20] | filter-shape preset, pairs with 0x20 (medium) |
+| 0x22 | 0x11807378 | b38 | gated on byte1 change; byte1 indexes a jump table at 0x11832270 (about 17 valid) that installs per-mode callbacks (DP+51/121/187), resets state, 480-sample (10 ms at 48 kHz) settle counter, clears C1 low bytes | **operating mode / demodulator select** (high for role) |
+| 0x23 | 0x11806b48 → 0x11806a30 | b3c | byte1 → (255−b)/256 → DP+48/50, ×0.65 → DP+10; nibble → 16-entry double table 0x11824088; helper 0x11806a30 also called from the 0x22 mode branches (≥14 sites) | shared gain/reference context (low) |
+| 0x24 | 0x11806918 | b40 | byte0 → 3.0 + (255−b)·4/255 (3.0..7.0) → DP+161; byte1 → tables 0x11819468/0x11819868; nibble bits 19..16 → table 0x11824d30 | 3–7 range suggests kHz, e.g. a filter width (medium-low) |
+| 0x25 | 0x118067e8 → 0x11806004 | b44 | coalesced; bit23 sign, bits 9..0 magnitude clamped 1020, bits 17..16 select 48- or 60-long coefficient sets, SPLOOP FIR/biquad regeneration | IF filter width/shape (medium) |
+| 0x27 | 0x11805fd8 | b48 | store only | ? |
+| 0x40 | 0x11805fb0 | b4c | store only (initial 0x40005555) | ? |
+| 0x41 | 0x11805f40 | b50 | bits 19..16 index a 16-float geometric table 0x11824580 (0.0058→0.647) → DP+120 | smoothing/decay rate, AGC-like (medium) |
+| 0x42 | 0x11805ee4 | b54 | byte1, byte2 /255 → 0x11817db8/dbc | two levels (low) |
+| 0x43 | 0x11805e00 (+ ISR fast path) | b58 | byte1≠0 → 0.0625; byte2 → 10·b/8000 → da0 with ±0.1 slew | tone generator, e.g. CW sidetone? (medium-low) |
+| 0x44 | 0x11805d40 | b5c | ignores own payload, re-derives P[0x42] → dc0/dc4 | commit of 0x42 (medium) |
+| 0x48 | 0x11805c2c | b60 | bits 21..8 == 0 → zero the struct at DP+0x61c (the one the ISR flags); byte0 /255 → dc8; bits 23..22 mode → 0x11805b2c | effect block reset/level (low) |
+| 0x49 / 0x4a | 0x1180592c / 0x11805750 | b64 / b68 | identical: byte1, byte2 through a 3-segment log taper → DP+344..348; 0xFF = off flags DP+1388/1389 | two log-taper levels, e.g. AF/RF gain? (low) |
+| 0x4b, 0x4d, 0x4e, 0x4f | — | b6c, b74, b78, b7c | store only (0x4d's neighbour code re-reads P[0x4c]) | ? |
+| 0x4c | 0x118055e0 | b70 | nibble → one of about 9 float constants → DP+179/180 | discrete time-constant preset (low) |
+| 0x61 | 0x11805360 | b80 | byte2 clamped 0..51 → 52-float table 0x11823638 → DP+269; bits 9..0 signed → DP+261 | rate + signed fine offset (low) |
+| 0x62 | 0x11805178 | b84 | nibble → 2-bit category + tables 0x11824e48 → 0x1181b0b8 | shape selector (low) |
+| 0x6b | 0x11804e68 | b88 | bit1: DP math path vs merging bits into P[0x00] | ? (low, partial) |
+| 0x80, 0x81 | 0x11804d30, 0x11804d08 | b8c, b90 | store only | ? |
+| 0xA0–0xAF | 0x11804cd4 → 0x11804bf0 | ba0 | `buf[byte1] = byte0` (buffer 0x118185e8); byte1 = 0xFF commits the 256-byte page to flash **0x28000 + (bits 26..16)·256** ✔; bit27 = last | byte-wise writes to the 0x28000–0x4FFFF store (high) |
+| 0xB0–0xBF | 0x11804bc4 → 0x118049e8 | ba4 | firmware page data, 3 bytes/word, running checksum into C5 | firmware update data (high) |
+| 0xE0 | 0x11804728 | b94 | identity query, see below ✔ | (high) |
+| 0xE1 | 0x118046f4 | b98 | erases 32 KB blocks 5..9 = 0x28000–0x4FFFF ✔ | erase the A0 store (high) |
+| 0xE2 | 0x11804624 | b9c | sets page address, sets up C5, clears DP+0x1eb | begin firmware write (medium-high) |
+| 0xE3 | 0x118044e4 → 0x11804430 | — | ignores payload; flushes a pending page, sets DP+0x1eb = 0xFF (back to normal TX rotation) | end write session (high) |
+
+No handler in 0x00–0xE3 writes TX slots C0–C4. Only 0x22's mode branches touch C1 (clearing it),
+and the flash family writes C5/C6.
+
+
+### TX slots (initialised by 0x118131f8)
+
+| Slot | Addr (word) | Initial word | Class | What it carries |
+|---|---|---|---|---|
+| C0 | 0x11817ba8 | 0x00000000 | 0 | top priority (sent whenever anything in it changes). byte1 = 7-bit slewed magnitude + bit7 "still moving" (same idiom at ≥4 sites, incl. the 0x00 handler's neighbours and 0x1180d638/0x1180fdd8); byte0 bit6 = \|x\| < ~1.5e-6 test (0x1180fa60); a flag bit in byte3's low nibble. A live meter-like value (medium) |
+| C1 | 0x11817bb0 | 0x10000000 | 1 (9) | byte0 = int·2.2 (0x11803968, 0x118071cc, 0x11807488, 0x118076a8) or two 0..1 floats ·255 → byte0/byte1 (0x11802afc, in 0x11801108); byte3 bits 26/27 = 2-bit status (≈12 sites in the 0x22 mode code); **bit31** set from the audio-block code at 0x118125b0 (flag \| DP+616), turning class 1 into **9**, which the CPU aliases to class 1 ✔. CPU: "step towards target using byte 2" (medium-high for "meter reading") |
+| C2 | 0x11817bb8 | 0x20000000 | 2 | byte2 = a value saturated to 0..255 (0x11802204, same pass as C1 in 0x11801108). Not just an ack: C1 or C2 goes out by P[0x00] bit 23 (medium) |
+| C3 | 0x11817bc0 | 0x70000000 | 7 | no writer found yet (sent when its stamp changes) |
+| C4 | 0x11817bc8 | 0x80000000 | 8 | byte0 = computed byte (0x11803cd4, in 0x11803b08); byte1 bits 1..0 = stage field (set to 2 at 0x11803bb4/dcc, 0x11804028/210, cleared at 0x1180416c, bit0 set by 0x11804e18/0x11805008). Sent while L[18] ≠ 0, which the ISR resets at 8; **L[18]'s setter not found** (no absolute reference) |
+| C5 | 0x11817bd0 | 0xE0000000 | E | firmware page verify: page counter + −checksum (B0–BF handler) |
+| C6 | 0x11817bd8 | 0xF0000000 | F | identity reply (E0 handler), stamp at 0x11817bdc |
+
+Slot words are little-endian in DSP RAM (byte N = address + N). C0–C4 are written from the
+audio/mode code, never from command handlers, so they are DSP → CPU telemetry. The writer list
+comes from a Sonnet subagent; attribution to functions is approximate because `c6x_xref.py`
+function boundaries over-merge.
+
+The handlers rewrite only the low bits of each slot, so the class nibble is fixed per slot.
+
+
+### McASP0 pins, earlier guesses
+
+| AXR0[0] | TX | ? — likely DFX_DET or DFX_AGC → FPGA (user's schematic reading: FPGA → FPX_DET → IC991 PCM1754 speaker DAC, FPX_AGC → IC971 AGC DAC) |
+| AXR0[1] | — | unused |
+| AXR0[2] | TX | ? — the other of DFX_DET / DFX_AGC |
+| AXR0[3] | RX | ? — probably from the FPGA (IF samples?) |
+
+### S-meter, earlier conclusion
+
+Planting C0, C1 or C3 values (byte-wide fields) changed nothing on the main screen. The S/Po bar isn't driven by those fields as planted. C4 (class 8, never sent: the L[18] setter is unknown) and the SSIF stream are the remaining candidates.

@@ -52,6 +52,9 @@ live-tested in the emulator.
   resolved ([multi-cpu-images.md](multi-cpu-images.md)).
 - DSP disassembly working: the DSP is a TMS320C6745 (TI C674x VLIW); three independent disassemblers
   (mainline binutils `tic6x`, Capstone, TI's own `dis6x`) agree byte for byte.
+- The stock DSP firmware **runs in our own C674x simulator** (`tools/dsp/c6xsim`, 2026-12-30): boots, demodulates USB/CW/AM/FM and
+  transmits SSB/AM/FM. Every setting's DSP command word is decoded, filter widths and the S-meter path are measured
+  ([dsp-protocol.md](dsp-protocol.md)). SSB receive width is limited to 3.6 kHz by the CPU, not the DSP.
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
   ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.

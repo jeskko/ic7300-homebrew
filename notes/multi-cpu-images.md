@@ -31,7 +31,7 @@ independently confirmed component-by-component).
 | Component | File offset (v1.42) | Compressed | Decompressed | Best-current identity |
 |---|---|---|---|---|
 | 0 (`front_cpu.bin`, internal name — **confirmed wrong**, see below) | `0x252c2c` | 97,862 B | 163,592 B | **`DSP Program`** — confirmed genuine TMS320C674x object code; identity confirmed 2026-08-30 by correlating its own decompressed-content-change points against Icom's officially-published per-release `DSP Program` version field (see below) — every single transition matches |
-| 1 (`dsp_program.bin`, internal name — **confirmed wrong**, see below) | `0x26aa82` | 721,836 B | 720,648 B | **`DSP Data`** — confirmed genuine TMS320C674x (DSP) object code (real floating-point C67x+/C674x-specific instruction chains, cross-validated by 3 independent disassemblers), yet its identity tracks Icom's `DSP Data` version field, not `DSP Program` (see below) — Icom's "Program"/"Data" naming apparently isn't a code-vs-non-code distinction, more likely main-application-vs-secondary/rarely-updated-image |
+| 1 (`dsp_program.bin`, internal name — **confirmed wrong**, see below) | `0x26aa82` | 721,836 B | 720,648 B | **`DSP Data`** — **data, not code**: a 776-entry (offset, length) directory and compressed blobs (corrected 2026-09-24, see [[dsp-protocol]]). The earlier "genuine C674x code" reading came from misaligned raw disassembly. Nothing seen reading it except its version tag |
 | 2 (`dsp_data.bin`, internal name — **confirmed wrong**, see below) | `0x31ae3e` | 698,201 B | 859,412 B | **`FPGA`** — not code (no coherent instruction chains found); already the best-supported guess from whole-file-histogram/size/preamble evidence (compressed Altera bitstream for `IC1351`), now **strongly confirmed** by version-field correlation (see below) on top of the earlier circumstantial evidence |
 
 **2026-09-24 — `front_cpu.bin` (really DSP Program) is a TI AIS boot script**: it starts with the
@@ -68,12 +68,7 @@ opposite pairing from `dsp_chunks.py`'s internal working names (`front_cpu`→re
 and wrong**, not yet renamed in the tool itself (a real but low-priority cleanup — the extraction offsets
 themselves are correct and unaffected, only the labels are wrong).
 
-One genuine surprise this leaves standing: component1 is **confirmed real, executable TMS320C674x object
-code** (not a calibration table) yet identity-tracks `DSP Data`, not `DSP Program`. Icom's "Program" vs.
-"Data" naming apparently isn't a code-vs-non-code split — more likely "Program" = the main/frequently
-revised application image and "Data" = a secondary DSP-side image (boot monitor? resident kernel? a second
-overlay?) that happens to have gone unrevised for this product's entire locally-held release history. Not
-resolved further; a real follow-up question, not a loose end from bad evidence.
+Component1 is data, as its label says; the earlier "executable code" claim was wrong (see the table above).
 
 **"Component0 = Front CPU firmware" is retracted.** The original hypothesis (from `FUN_200a94c8`'s 5-field
 version-compare struct order — see below — assumed to map 1:1 onto the 3 update chunks) is contradicted two
@@ -153,9 +148,7 @@ and silicon-version are set up correctly, and all three agree byte-for-byte on d
 
 ## Open questions / next steps
 
-- Why component1 (confirmed real DSP object code) identity-tracks the `DSP Data` label rather than
-  `DSP Program` — a naming-semantics question, not a structural unknown (see the resolved-identity section
-  above).
+- What reads `DSP Data`, if anything ([[dsp-protocol]]).
 - Where the front panel's (`IC501`, RL78) own firmware actually lives/updates from, if not these 3 chunks
   — a separate, freshly-opened thread, see [[front-panel-firmware]].
 - `DRESD` release mechanism — check the `base.dat` boot-ROM stage (see [[base-loader]]), or live JTAG once
@@ -166,8 +159,7 @@ and silicon-version are set up correctly, and all three agree byte-for-byte on d
   component1=`DSP Data`, component2=`FPGA`) — see above. `tools/icom_fw/dsp_chunks.py`'s internal
   names were consequently wrong (shifted by one); **corrected 2026-09-23** to
   `dsp_program`/`dsp_data`/`fpga`.
-- The ~22 individual DSP live-sync parameters not yet individually named — trace each `dsp_cmd_table_init`
-  slot's real data source.
+- ~~DSP live-sync parameters not named~~ — named 2026-12-30, see the opcode table in [[dsp-protocol]].
 - `dsp_boot_handshake`'s 2 boot-time command words, and `SCIF5` events `0x9f`/underrun handling, not fully
   decoded.
 - `chunk3` (in the main body) has zero found code references anywhere in the version checked — genuinely

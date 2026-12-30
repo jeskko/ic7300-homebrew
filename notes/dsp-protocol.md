@@ -13,6 +13,7 @@ unless marked otherwise. CPU-side counterparts: `qemu-machine/src/scif.c`, [[mul
 | `c6x_consts.py` | recovers 32-bit constants from MVK/MVKL+MVKH pairs in `dis6x` output |
 | `c6x_xref.py` | call graph / function owner / DP-relative (`*+B14[n]`, scaled by access size) xrefs; extra function starts from `<dis>.starts` |
 | `cinit.py` | walks the `.cinit` table (initialised globals, incl. the command dispatch table) |
+| `c6xsim/` | **runs the stock DSP Program**: C674x interpreter (`core.c`), board model (`board.c`: EDMA audio blocks, McASP1 link, SPI flash), Python API (`sim.py`), measurements (`measure.py`). Needs the `dis6x` listing. About 17 s of CPU per second of audio |
 
 Recipe:
 ```
@@ -24,6 +25,13 @@ Section 0's data starts at file offset 0x28, so the 32-byte fetch packets were m
 C674x compact-instruction headers (`.fphead`) were misread. Disassembled at the real addresses,
 `.word` lines drop to about 5 %, and those are mostly the data sections. The linear disassembly
 plus these scripts is enough for protocol work; no CFG or decompiler was needed.
+
+**Reading `dis6x` output by hand: watch for `.fphead p`.** The `p` is the PROT bit: four NOP cycles are inserted after every load in that
+fetch packet. Ignoring it makes loads look like they return stale values (the simulator's data init was wrong until this was handled).
+
+**How far to trust the simulator:** all 25,838 instructions decode; the 225 `.cinit` records land exactly as in the image; no register
+write conflicts in 15 M instructions; identity replies and the frequency decode match known values. Known gap: the FPGA and DSP Data
+version tags read back as zero, so identity queries 2–5 answer 0xF0000000. Not explained yet.
 
 ## Image layout (AIS)
 
@@ -85,22 +93,25 @@ whose class nibble it is waiting for.
 
 ### TX slots (initialised by 0x118131f8)
 
-| Slot | Addr (word) | Initial word | Class | What it carries |
-|---|---|---|---|---|
-| C0 | 0x11817ba8 | 0x00000000 | 0 | top priority (sent whenever anything in it changes). byte1 = 7-bit slewed magnitude + bit7 "still moving" (same idiom at ≥4 sites, incl. the 0x00 handler's neighbours and 0x1180d638/0x1180fdd8); byte0 bit6 = \|x\| < ~1.5e-6 test (0x1180fa60); a flag bit in byte3's low nibble. A live meter-like value (medium) |
-| C1 | 0x11817bb0 | 0x10000000 | 1 (9) | byte0 = int·2.2 (0x11803968, 0x118071cc, 0x11807488, 0x118076a8) or two 0..1 floats ·255 → byte0/byte1 (0x11802afc, in 0x11801108); byte3 bits 26/27 = 2-bit status (≈12 sites in the 0x22 mode code); **bit31** set from the audio-block code at 0x118125b0 (flag \| DP+616), turning class 1 into **9**, which the CPU aliases to class 1 ✔. CPU: "step towards target using byte 2" (medium-high for "meter reading") |
-| C2 | 0x11817bb8 | 0x20000000 | 2 | byte2 = a value saturated to 0..255 (0x11802204, same pass as C1 in 0x11801108). Not just an ack: C1 or C2 goes out by P[0x00] bit 23 (medium) |
-| C3 | 0x11817bc0 | 0x70000000 | 7 | no writer found yet (sent when its stamp changes) |
-| C4 | 0x11817bc8 | 0x80000000 | 8 | byte0 = computed byte (0x11803cd4, in 0x11803b08); byte1 bits 1..0 = stage field (set to 2 at 0x11803bb4/dcc, 0x11804028/210, cleared at 0x1180416c, bit0 set by 0x11804e18/0x11805008). Sent while L[18] ≠ 0, which the ISR resets at 8; **L[18]'s setter not found** (no absolute reference) |
-| C5 | 0x11817bd0 | 0xE0000000 | E | firmware page verify: page counter + −checksum (B0–BF handler) |
-| C6 | 0x11817bd8 | 0xF0000000 | F | identity reply (E0 handler), stamp at 0x11817bdc |
+| Slot | Addr (word) | Class | What it carries |
+|---|---|---|---|
+| C0 | 0x11817ba8 | 0 | status flags, sent whenever they change. Bit 15 = keyed, TX ramp up ✅; bit 4 = the speaker has audio ✅ (off at AF gain 0); bit 25 set while the CW sidetone plays ✅. CPU also reads bits 8 and 5 |
+| C1 | 0x11817bb0 | 1 (9) | **bits 25..16 = received signal level → the S-meter** ✅; bit 31 = in-band flag from the FPGA (makes class 9); low 16 bits only used in RTTY (tuning), byte 3 bits 27..26 a 2-bit state |
+| C2 | 0x11817bb8 | 2 | sent instead of C1 while transmitting; **byte 2 = speech compression → COMP meter** ✅ DSP side (0 with the compressor off), 🟢 CPU side (state +0x9e) |
+| C3 | 0x11817bc0 | 7 | no writer seen running. CPU unpacks bit 15 and a signed 10-bit value |
+| C4 | 0x11817bc8 | 8 | bits 25..16 = the same level as C1; sent while L[18] ≠ 0 (setter not found). Planted alone it doesn't move the S-meter |
+| C5 | 0x11817bd0 | E | firmware page verify: page counter + −checksum |
+| C6 | 0x11817bd8 | F | identity reply, stamp at 0x11817bdc |
 
-Slot words are little-endian in DSP RAM (byte N = address + N). C0–C4 are written from the
-audio/mode code, never from command handlers, so they are DSP → CPU telemetry. The writer list
-comes from a Sonnet subagent; attribution to functions is approximate because `c6x_xref.py`
-function boundaries over-merge.
+**Level scale** (0x1180d114): logarithmic, **10.15 counts per dB**, clamped to 0..1023, measured *after* the
+filter and including the 0x27 receive gain. With gain 0xff: −90 dBFS = 51, −50 = 457, −10 = 864.
 
-The handlers rewrite only the low bits of each slot, so the class nibble is fixed per slot.
+**S-meter path on the CPU** ✅ live: `FUN_200b4f4c` copies the field to 0x203df100+0xcc; 0x20044230 maps it through a
+3-point table of **per-unit calibration values at 0x203dee04** (S0, S9, S9+60 dB) → 0..16383, and CI-V `15 02` / the bar show it. The factory adjustment
+steps at 0x20008180 store the current level there. Our synthetic EEPROM leaves the table at zero, which pins the meter at S9 (`15 02` = 0120)
+whatever the DSP says: that's why planting fields never moved it. With the table set to 100/300/900 in RAM, planted levels
+50/200/300/600/900 read 0/60/120/181/241. RF gain adds the raised-meter effect separately (0x2039024c).
+The other meters (Po, SWR, ALC, Id, Vd) come from the CPU's own ADC (0xe8005800), not from the DSP.
 
 ## Command dispatch
 
@@ -108,50 +119,91 @@ The main loop (0x11812668, never returns) alternates between audio-block work (g
 IPR bits 1/2, then a call to 0x11812324) and draining the RX ring, calling `table[w>>24](w)` for
 each word (0x11812644 is the one-shot dispatch helper). Opcodes **0x20/0x21 and 0x25 are
 coalesced**: the loop only parks them in DP+0x26c / DP+0x274, so only the newest one is applied,
-at a fixed point in the loop. The table has 256 entries, initialised by `.cinit` to RAM 0x11818100. Default handler 0x1180a008 is just `return`, so unknown
-opcodes are silently ignored.
+at a fixed point in the loop. The table has 256 entries, initialised by `.cinit` to RAM 0x11818100.
+Default handler 0x1180a008 is just `return`, so unknown opcodes are silently ignored.
 Almost every handler starts with `prev[op] = P[op]; P[op] = w;`: P = "current word per opcode"
-at 0x11817b20…, prev = P + 0x9e0. Initial P values are the bare opcode (`0xNN000000`), except
-0x20/0x21 = 0xFFFFFFFF, 0x22 = 0x22FFFFFF, 0x40 = 0x40005555.
+at 0x11817b20 + 4·k in table order (not 4·opcode), prev = P + 0x9e0. Many handlers *only* store: the audio code
+reads P directly, so "store only" never meant "unused".
 
-Per-opcode semantics were read by subagents (Sonnet) from the disassembly. Mechanics are
-address-verified; the "meaning" column is inference unless marked. Rows marked ✔ I re-checked
-myself. P slots are 0x11817b20 + 4·k in table order, not 4·opcode.
+### Opcode meanings (rewritten 2026-12-30)
 
-| Opcode | Handler | P slot | Decode → effect | Meaning (confidence) |
-|---|---|---|---|---|
-| 0x00 | 0x1180a030 | b20 | bit9: one-shot trigger (DP+0 byte = 1, bit cleared back in P); bit5: DP+1 halfword = 0x30; bits13/12 → 2-bit code, on change `0x11806cac` (full reset / partial reset / idle, which installs callback 0x11804350 at DP+187); **bit23 selects TX fallback C1 vs C2** ✔ | mode/reset control word (low) |
-| 0x01 | 0x1180a00c | b24 | store only; bit2 is read by 0x1180de18 (±1.0 direction from 0.3-scaled compares vs DP+118) | slew enable/direction (low) |
-| 0x10 | 0x11809fb8 | b28 raw, **b2c freq** | bit23=0: bits 10..0 → freq bits 26..16; bit23=1: low 16 bits → freq low half ✔ (0x100000D7 + 0x1080B2C0 → 0xD7B2C0 = 14 136 000) | RX frequency incl. 36 kHz IF (high). No static reader of b2c in the DSP Program |
-| 0x20 | 0x11809f40 → 0x11808bb0 | b30 | change-gated; two 9-bit fields (bits 17..9, 8..0), difference bounded 180/−140, bit9 sign; trig polynomial + table MAC → DP+142/145/146/148; resets P[0x21] | filter coefficient generator, PBT/notch-like (medium) |
-| 0x21 | 0x11808ac4 → 0x11807ea0 | b34 | 6-bit preset index (bits 5..0, ranges <10/<24/<30), 12-bit signed field bits 23..12; copies 11-float presets from 0x11825290; resets P[0x20] | filter-shape preset, pairs with 0x20 (medium) |
-| 0x22 | 0x11807378 | b38 | gated on byte1 change; byte1 indexes a jump table at 0x11832270 (about 17 valid) that installs per-mode callbacks (DP+51/121/187), resets state, 480-sample (10 ms at 48 kHz) settle counter, clears C1 low bytes | **operating mode / demodulator select** (high for role) |
-| 0x23 | 0x11806b48 → 0x11806a30 | b3c | byte1 → (255−b)/256 → DP+48/50, ×0.65 → DP+10; nibble → 16-entry double table 0x11824088; helper 0x11806a30 also called from the 0x22 mode branches (≥14 sites) | shared gain/reference context (low) |
-| 0x24 | 0x11806918 | b40 | byte0 → 3.0 + (255−b)·4/255 (3.0..7.0) → DP+161; byte1 → tables 0x11819468/0x11819868; nibble bits 19..16 → table 0x11824d30 | 3–7 range suggests kHz, e.g. a filter width (medium-low) |
-| 0x25 | 0x118067e8 → 0x11806004 | b44 | coalesced; bit23 sign, bits 9..0 magnitude clamped 1020, bits 17..16 select 48- or 60-long coefficient sets, SPLOOP FIR/biquad regeneration | IF filter width/shape (medium) |
-| 0x27 | 0x11805fd8 | b48 | store only | ? |
-| 0x40 | 0x11805fb0 | b4c | store only (initial 0x40005555) | ? |
-| 0x41 | 0x11805f40 | b50 | bits 19..16 index a 16-float geometric table 0x11824580 (0.0058→0.647) → DP+120 | smoothing/decay rate, AGC-like (medium) |
-| 0x42 | 0x11805ee4 | b54 | byte1, byte2 /255 → 0x11817db8/dbc | two levels (low) |
-| 0x43 | 0x11805e00 (+ ISR fast path) | b58 | byte1≠0 → 0.0625; byte2 → 10·b/8000 → da0 with ±0.1 slew | tone generator, e.g. CW sidetone? (medium-low) |
-| 0x44 | 0x11805d40 | b5c | ignores own payload, re-derives P[0x42] → dc0/dc4 | commit of 0x42 (medium) |
-| 0x48 | 0x11805c2c | b60 | bits 21..8 == 0 → zero the struct at DP+0x61c (the one the ISR flags); byte0 /255 → dc8; bits 23..22 mode → 0x11805b2c | effect block reset/level (low) |
-| 0x49 / 0x4a | 0x1180592c / 0x11805750 | b64 / b68 | identical: byte1, byte2 through a 3-segment log taper → DP+344..348; 0xFF = off flags DP+1388/1389 | two log-taper levels, e.g. AF/RF gain? (low) |
-| 0x4b, 0x4d, 0x4e, 0x4f | — | b6c, b74, b78, b7c | store only (0x4d's neighbour code re-reads P[0x4c]) | ? |
-| 0x4c | 0x118055e0 | b70 | nibble → one of about 9 float constants → DP+179/180 | discrete time-constant preset (low) |
-| 0x61 | 0x11805360 | b80 | byte2 clamped 0..51 → 52-float table 0x11823638 → DP+269; bits 9..0 signed → DP+261 | rate + signed fine offset (low) |
-| 0x62 | 0x11805178 | b84 | nibble → 2-bit category + tables 0x11824e48 → 0x1181b0b8 | shape selector (low) |
-| 0x6b | 0x11804e68 | b88 | bit1: DP math path vs merging bits into P[0x00] | ? (low, partial) |
-| 0x80, 0x81 | 0x11804d30, 0x11804d08 | b8c, b90 | store only | ? |
-| 0xA0–0xAF | 0x11804cd4 → 0x11804bf0 | ba0 | `buf[byte1] = byte0` (buffer 0x118185e8); byte1 = 0xFF commits the 256-byte page to flash **0x28000 + (bits 26..16)·256** ✔; bit27 = last | byte-wise writes to the 0x28000–0x4FFFF store (high) |
-| 0xB0–0xBF | 0x11804bc4 → 0x118049e8 | ba4 | firmware page data, 3 bytes/word, running checksum into C5 | firmware update data (high) |
-| 0xE0 | 0x11804728 | b94 | identity query, see below ✔ | (high) |
-| 0xE1 | 0x118046f4 | b98 | erases 32 KB blocks 5..9 = 0x28000–0x4FFFF ✔ | erase the A0 store (high) |
-| 0xE2 | 0x11804624 | b9c | sets page address, sets up C5, clears DP+0x1eb | begin firmware write (medium-high) |
-| 0xE3 | 0x118044e4 → 0x11804430 | — | ignores payload; flushes a pending page, sets DP+0x1eb = 0xFF (back to normal TX rotation) | end write session (high) |
+Three independent sources: the emulator's CI-V sweep (what the CPU sends for each setting), the stock
+DSP code running in `c6xsim` (what the word does to audio), and the code on either side. ✅ = setting and
+measured effect agree; 🟢 = the CPU sends it for that setting, effect not measured; 🟡 = inferred.
+Items "nnnn" are CI-V `1A 05 nnnn` numbers; the names given for them are from memory, not looked up.
+The earlier table (subagent readings, several wrong) is in [[dsp-protocol-history]].
 
-No handler in 0x00–0xE3 writes TX slots C0–C4. Only 0x22's mode branches touch C1 (clearing it),
-and the flash family writes C5/C6.
+| Opcode | P slot | Fields |
+|---|---|---|
+| **0x00** control | b20 | **bit 23 transmit, bit 22 receive** ✅; bit 4 key / RF output on: ramps the TX IF ✅; bit 21 CW key: sidetone at the CW pitch, even with no input ✅; bit 14 NB ✅; bit 13 NR ✅; bit 12 auto notch ✅; bit 6 manual notch ✅; bit 11 RTTY 🟢; bit 18 TSQL 🟢; bit 8 AGC on (off: level field stays 0, audio runs at full gain) ✅; bit 10 squelch open 🟢; bits 2..1 = 3 in RX, 0 in TX (left at 3 they silence the TX audio) ✅; bit 9 one-shot trigger 🟡 |
+| **0x01** switches | b24 | **bit 0 = mute: IF input zeroed** ✅ (CPU flags 0x203906d4, a timed mute after setting changes, OR 0x203906f0); bit 1 enables one more filter (0x1180d9cc) 🟡; bits 4, 5, 6 = items 0057, 0059, 0062 🟢; bit 7 clear in TX 🟢; bit 8 IP+ 🟢; bit 3 follows the RX tone settings 🟡 |
+| **0x10** frequency | b28/b2c | two words: dial + 36 kHz + mode offset (CW pitch, RTTY mark; removed in TX, so TX is on the dial) ✅. The DSP uses it for one thing found so far: ×1.4 TX gain between 49.9 and 60.0 MHz |
+| **0x20** main filter | b30 | **bits 8..0 = upper edge / 25 Hz; bits 17..9 = 320 + lower edge / 25 Hz**; bit 23 soft shape; bit 22 sideband sense (1 = LSB, CW, RTTY) ✅. PBT only moves these edges |
+| **0x21** narrow filter (≤ 500 Hz), FM | b34 | bits 23..12 = centre / 10 Hz, bit 9 sideband sense, bits 5..0 = width index: 1..10 = 50..500 Hz ✅; FM FIL1/2/3 = 0x27/0x1d/0x17. Bit 10 picks a second coefficient set 🟡 |
+| **0x22** mode | b38 | bytes 1 and 2 = mode: 00 USB, 01 LSB, 02 CW, 03 CW-R, 04 RTTY, 05 RTTY-R, 0a AM, 0c FM (0b = FM FIL2) ✅; bits 1..0 / 3..2 = TX bandwidth edges (item 0014) 🟢; bits 5..4 = item 0162 (CW rise time?) 🟡 |
+| **0x23** gain | b3c | byte 1 = RF gain: goes out on the AGC DAC word only, the level field and audio don't change ✅; low nibble = AGC time index ✅ (recovery below) |
+| **0x24** noise blanker | b40 | byte 0 level, byte 1 width (item 0190), bits 19..16 depth (item 0189) ✅ for level |
+| **0x25** manual notch | b44 | bits 9..0 = offset / 5 Hz, bit 23 = other side of the carrier, bits 17..16 = width: 0/1/2 = 320 / 520 / 750 Hz at −6 dB, 50 dB+ deep ✅ (CI-V width 0/1/2 → 2/1/0) |
+| **0x27** calibration | b48 | **byte 1 = receive gain, byte 0 = transmit gain** (∝ byte²) ✅. Per-unit values from the calibration block (0x203dee04 + 0x8c..). Zero = no RX audio / no TX output. The emulator's synthetic EEPROM has zeros there |
+| **0x40** tone, compressor | b4c | nibbles from bit 15 down: SSB RX bass, RX treble, TX bass, TX treble (items 0002, 0003, 0012, 0013; 5 = flat); bits 19..16 = compressor level 0..10 ✅ for the compressor, 🟢 the rest |
+| **0x41** CW/RTTY | b50 | bits 15..8 = CW pitch, (pitch − 300)/5 ✅; bits 3..2 / 1..0 = **RTTY mark / shift index** (items 0036/0037 → the tables at 0x11825048 / 0x11825250) 🟢; bit 7 twin peak 🟢; bits 19..16 a decay constant 🟡 |
+| **0x42** speaker | b54 | byte 0 = AF gain ✅; bytes 2 and 1 = items 0021 and 0158 levels, limited by AF gain 🟢 |
+| **0x43** | b58 | tone generator: byte 1 on, byte 2 = frequency/10 🟡 |
+| **0x44** | b5c | the two 0x42 levels, unscaled 🟢 |
+| **0x48** | b60 | IMA-ADPCM bytes for the speech synthesizer |
+| **0x49** VOX | b64 | byte 2 VOX gain, byte 1 anti-VOX, both inverted (ff = 0); bits 1..0 = item 0192 🟢 |
+| **0x4a** TX audio | b68 | byte 0 = **mic gain** (0x00 in RX) ✅; byte 2 = 0x64 in voice TX 🟢; byte 1 = item 0060 level 🟢 |
+| **0x4b** | b6c | byte 1 = level of the CPU's playback into the transmitter (DR_AF R) |
+| **0x4c** | b70 | NR level 0..15 ✅ |
+| **0x61** | b80 | byte 2 = CTCSS tone index (8 = 88.5 Hz), sent for TX tone and TSQL 🟢 |
+| 0x4d, 0x4e, 0x4f, 0x62, 0x6b, 0x80, 0x81 | | no setting found that changes them |
+| 0xA0–0xAF, 0xE1 | ba0, b98 | CPU-writable flash store 0x28000–0x4FFFF: `buf[byte1] = byte0`, byte1 = 0xFF commits the page; E1 erases |
+| 0xB0–0xBF, 0xE2, 0xE3 | ba4.. | firmware page data (3 bytes/word, checksum into C5), begin, end |
+| 0xE0 | b94 | identity query, below |
+
+**No DSP word seen for:** attenuator, P.AMP, key speed, RF power. For P.AMP that may be an artefact: the CPU picks one of two 0x27 receive gains
+by a flag, and both are zero here. RIT only moves 0x10.
+
+**The emulated radio never finishes keying:** PTT gives `00000100` with neither bit 23 nor bit 4, so
+in the emulator the DSP is told to stop receiving but never to transmit. The words above for TX come from the CPU code
+(0x200b1a20: bit 23 from flag 0x203906c8, bit 22 from +1, bit 4 from 0x2039077e bit 2) and the DSP code, and were tested in `c6xsim`.
+
+## Signal paths, measured (2026-12-30)
+
+Stock DSP code in the simulator, `tools/dsp/c6xsim/measure.py`. Input 24-bit full scale = 0 dBFS.
+
+**Receive.** The FPGA delivers the IF on **AXR3 L at 36 kHz**, spectrum inverted for USB (34.5 kHz = 1500 Hz).
+Per 12 kHz block, 0x118104c0 → 0x1180e918: mute ramp → level and AGC (0x1180c610) → noise blanker (0x1180cc44) → 96→48 kHz → 0x20/0x21 filter (0x1180d058) →
+calibration gain → demodulator callback (DP+187) → NR / auto notch → tone control → outputs.
+
+| Output | Content |
+|---|---|
+| AXR2 R | **speaker**: after AF gain, plus playback and speech |
+| AXR0 L | same audio at a fixed level, before AF gain, follows the filter width. Probably the rear ACC/USB audio 🟡 (net DFX_DET/DFX_AGC pair) |
+| AXR4 L (DX_REC L) | fixed-level audio **with its own 3.6 kHz low-pass**; keyed in TX: the transmit audio / sidetone |
+| AXR0 R | AGC/RF-gain control word for the DAC |
+
+Pass-bands (sharp shape), −6 dB, by 0x20 upper edge:
+
+| Upper edge sent | Speaker, AXR0 L | DX_REC |
+|---|---|---|
+| 3.0 kHz (`20028078`) | 3.0 kHz | 3.0 kHz |
+| **4.5 kHz** (`200280b4`) | **4.5 kHz** (−3 dB 4.4, −60 dB 5.6) | 3.6 kHz |
+| 6.0 kHz (`200280f0`) | 5.3 kHz (final low-pass) | 3.6 kHz |
+| AM ±4.5 kHz (`200118b4`) | 4.4 kHz | 3.5 kHz |
+
+So the 3.6 kHz SSB limit in the menus is the **CPU's**, not the DSP's: the same firmware passes 4.5 kHz SSB when told to.
+What this can't show is the FPGA's own IF width; AM at ±5 kHz implies at least 10 kHz. The soft shape is a gradual
+roll-off built for normal widths; with an edge above 3 kHz use sharp.
+
+- Other sideband: 70 dB down or more (0x20), 45–70 dB (0x21).
+- AGC holds the speaker within 1 dB from −30 to −70 dBFS; output falls below about −90. Recovery after a −40 dB step: about 40 ms hold, then roughly 370 / 160 / 27 / 9 dB/s for time index 0 / 2 / 7 / 12.
+- Auto notch: −42 dB on a steady tone. NR: noise −7.6 to −8.3 dB (level 4 to 15), tone −1 dB. NB: +21 dB on a tone under 50 Hz impulses.
+
+**Transmit** (0x00 bits 23 + 4, bits 2..1 clear). Mic is **AXR3 R**. The transmit IF is **AXR2 L**, 36 kHz: a 1 kHz tone in USB gives one line at 35 kHz,
+other sideband and carrier below −100 dB relative; AM gives carrier + two sidebands at half amplitude; FM a deviation spectrum. Built in 0x1180a2e4, which also
+takes the speaker signal for anti-VOX. DX_REC R carries the mic audio.
+In CW the key bit gives sidetone but no transmit IF appeared, so either the carrier is made in the FPGA or a condition is missing 🟡.
 
 ### Identity (0xE0)
 
@@ -226,10 +278,8 @@ the three version tags.
   Never seen at boot: 48, 6b, 80, 81 (and the flash family).
 
 **Experiment knobs:** `RZA1H_DSP_SLOT="k=0xWORD,..."` plants slot values, and
-`RZA1H_DSP_SWEEP="k:lo:width"` ramps a field. Planting C0, C1 or C3 values (byte-wide fields)
-changed nothing on the main screen. The S/Po bar isn't driven by those fields as planted. C4
-(class 8, never sent: the L[18] setter is unknown) and the SSIF stream are the remaining
-candidates.
+`RZA1H_DSP_SWEEP="k:lo:width"` ramps a field. The S-meter needs C1 bits 25..16 **and** a non-zero calibration
+table in guest RAM (see "TX slots").
 
 ## McASP pin directions and audio format (DSP init 0x11813d24, 2026-09-24)
 
@@ -238,10 +288,10 @@ PDIR = 0x55, so AXR0[0], [2], [4] and [6] are outputs, and PFUNC = 0 (all pins a
 
 | McASP0 pin | Dir | Net ([[ic7300-signal-chain]]) |
 |---|---|---|
-| AXR0[0] | TX | ? — likely DFX_DET or DFX_AGC → FPGA (user's schematic reading: FPGA → FPX_DET → IC991 PCM1754 speaker DAC, FPX_AGC → IC971 AGC DAC) |
+| AXR0[0] | TX | L = fixed-level received audio, R = AGC control word (DFX_DET / DFX_AGC pair 🟡) |
 | AXR0[1] | — | unused |
-| AXR0[2] | TX | ? — the other of DFX_DET / DFX_AGC |
-| AXR0[3] | RX | ? — probably from the FPGA (IF samples?) |
+| AXR0[2] | TX | L = transmit IF (36 kHz), R = speaker audio ✅ |
+| AXR0[3] | RX | from the FPGA: L = receive IF (36 kHz) with control nibbles in the low byte, R = mic ✅ |
 | AXR0[4] | TX | DX_REC → CPU SSIRxD0 |
 | AXR0[5] | RX | DR_AF ← CPU SSITxD0 |
 | AXR0[6] | TX | DX_FMT → CPU SSIRxD1 |
@@ -417,8 +467,7 @@ The RX-enable decision (0x20414c3c byte 0) lives in the same Ghidra function,
   THAT". The spectrum-mirrored copy decodes to the same text in RTTY-R. An offline Python copy
   of the demod plus the firmware's UART logic produces the identical string.
 - Decode-screen text: the text object at 0x20397166 (`DAT_20013d14`), plain ASCII.
-- Open: how the real DSP picks mark/shift. The CPU presumably sends the RTTY DECODE SET
-  settings in some opcode; the model uses env knobs instead.
+- Mark and shift reach the DSP in opcode 0x41 bits 3..0. The model still uses env knobs instead.
 
 ## CI-V settings sweep: what reaches the DSP vs the FPGA (2026-09-24)
 
