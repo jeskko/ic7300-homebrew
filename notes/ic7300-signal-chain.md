@@ -150,6 +150,8 @@ DSP datasheet pinout) landing on the same structure is about as solid as static 
 Also notable: `BCLK_`/`FRM_` **also** land on FPGA pins (`A19`/`RDN4` and `A16`/`DIFFIO_T30n`) — so this
 clock/frame-sync pair is shared three ways (CPU/DSP/FPGA), meaning the FPGA is very likely a *listener or
 co-participant* on this same synchronized audio/IQ stream, not just adjacent hardware.
+(2026-12-30, user, schematic: the same two nets also go to BCK/LRCK of IC1001, IC991 and IC971. The FPGA is probably the clock **source**; see "Open" in
+[dsp-firmware.md](dsp-firmware.md).)
 
 Either way, **this firmware doesn't configure or use the SPI Multi I/O Bus Controller's second channel** —
 a real, if inconclusive, result: either that hardware capability goes genuinely unused (a populated-but-

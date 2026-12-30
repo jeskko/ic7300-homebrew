@@ -59,7 +59,7 @@ polynomials, and the manual notch uses cubic ones. That is why `build.py --wide-
 |---|---|
 | RAM | L2 0x11800000–0x1183ffff, all plain RAM (no cache is configured 🟢). **0x118325a0–0x1183ffff = 55.9 KB is never read or written** ✅ (15 setups). Stack: 992 bytes used ✅. Between the heap (reaches 0x11826a10) and the stack about 33 KB more is untouched ✅ |
 | CPU | 30,720 cycles available per block. Used: 19,100–25,100 by mode, peak 25,470 in FM and 22,926 in SSB; no cache or bus stalls counted ✅. That leaves at most 17 % in FM and 25 % in SSB |
-| Clock | X901 = 12.288 MHz (user, from the schematic), PLL ×30 = **368.64 MHz**; the part (…DPTPA**3**) is TI's 375 MHz grade. The code can also select ×15 (GP2[14] strap high), but that gives 15,360 cycles per block, too few for any mode, so the strap must be low |
+| Clock | X901 = 12.288 MHz, connected only to the DSP (user, from the schematic), PLL ×30 = **368.64 MHz**; the part (…DPTPA**3**) is TI's 375 MHz grade. The code can also select ×15 (GP2[14] strap high), but that gives 15,360 cycles per block, too few for any mode, so the strap must be low |
 | Where the time goes | about 40 % is `biquad_run`, one sample and one stage at a time. Processing blocks would free a lot |
 
 ## Rules for added code
@@ -99,7 +99,8 @@ FPGA tag is held back and written last, so a broken FPGA transfer leaves no vali
   DSP in reset with P2_6).
 - *A bad FPGA image:* **probably the same** 🟡. `fpga_configure` gives up at address 0x2FFFFF, but `init_mcasp`
   then waits without a timeout for reset bits that need the external audio clock, which appears to come from the FPGA. It
-  sets up the audio port before the command link, so the DSP would never listen for an update.
+  sets up the audio port before the command link, so the DSP would never listen for an update. The DSP core has its own crystal (X901) and the CPU clocks
+  the command link, so a DSP image with a changed startup could still take updates with a dead FPGA.
 
 **Safer order of work, if someone does this on a radio**
 
@@ -135,8 +136,9 @@ CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a 
 
 ## Open
 
-- The source of BCLK/FRM. **Almost certainly the FPGA** 🟡: the net joins CPU P2_8/P2_9, DSP pins 126/127 and FPGA A19/A16, and both the CPU (SSICR SCKD = SWSD = 0)
-  and the DSP (McASP0 external clock and sync, clock pins are inputs) are set as listeners ✅. The ADC clock is also an exact multiple of the frame rate
-  (124.032 MHz / 96 kHz = 1292). Left to rule out on the schematic: another driver, such as a divider or buffer fed from X901. It decides whether a bad FPGA image really locks up the DSP.
+- Confirm that the audio clock needs the FPGA. What is known: BCLK also goes to BCK, and FRM to LRCK, of IC1001 (PCM1802, mic ADC), IC991 and IC971 (PCM1754 DACs)
+  (user, schematic). CPU and DSP are set as listeners ✅, and the DACs can only listen. X901 goes only to the DSP, so it can't be the source. That leaves the FPGA,
+  or IC1001 in master mode, where it makes both clocks from its SCKI input. To check: IC1001 MODE0/MODE1 (pins 19/20; both low should mean listener) and what drives SCKI (pin 15).
+  If SCKI comes from the FPGA, the clock depends on the FPGA in either case.
 - Cache and bus stalls: the real CPU margin can only be measured on hardware.
 - How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).
