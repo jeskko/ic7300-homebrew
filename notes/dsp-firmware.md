@@ -51,8 +51,8 @@ polynomials, and the manual notch uses cubic ones. That is why `build.py --wide-
 | | |
 |---|---|
 | RAM | L2 0x11800000–0x1183ffff, all plain RAM (no cache is configured 🟢). **0x118325a0–0x1183ffff = 55.9 KB is never read or written** ✅ (15 setups). Stack: 992 bytes used ✅. Between the heap (reaches 0x11826a10) and the stack about 33 KB more is untouched ✅ |
-| CPU | 19,100–25,100 cycles per block by mode, FM highest; no cache or bus stalls counted ✅. That needs at least 306 MHz, and the part (…DPTPA**3**) is TI's 375 MHz grade, so FM leaves at most 18 % and SSB 27 % |
-| Clock | PLL ×15 or ×30, chosen by the GP2[14] strap. 12.288 or 24.576 MHz in would give 368.64 MHz 🟡 (crystal not identified) |
+| CPU | 30,720 cycles available per block. Used: 19,100–25,100 by mode, peak 25,470 in FM and 22,926 in SSB; no cache or bus stalls counted ✅. That leaves at most 17 % in FM and 25 % in SSB |
+| Clock | X901 = 12.288 MHz (user, from the schematic), PLL ×30 = **368.64 MHz**; the part (…DPTPA**3**) is TI's 375 MHz grade. The code can also select ×15 (GP2[14] strap high), but that gives 15,360 cycles per block, too few for any mode, so the strap must be low |
 | Where the time goes | about 40 % is `biquad_run`, one sample and one stage at a time. Processing blocks would free a lot |
 
 ## Rules for added code
@@ -128,6 +128,6 @@ CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a 
 
 ## Open
 
-- Crystal frequency and the source of BCLK/FRM (schematic, or a scope on ACLKX0).
+- The source of BCLK/FRM (schematic, or a scope on ACLKX0). It decides whether a bad FPGA image really locks up the DSP.
 - Cache and bus stalls: the real CPU margin can only be measured on hardware.
 - How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).
