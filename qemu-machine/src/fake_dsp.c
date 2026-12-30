@@ -4,8 +4,8 @@
  * What is modelled (from the DSP Program v3.11 code):
  *   - TX slot selection, exactly as the McASP1 ISR does it:
  *       C0 if its word changed; else C3 if its stamp changed; else C6 if its stamp changed;
- *       else C5 while inside a firmware write (update_flag == 0); else C4 while the L[18]
- *       burst counter runs (never, here: its setter isn't known); else C1 or C2 by
+ *       else C5 while inside a firmware write (update_flag == 0); else C4 while the receive
+ *       gain calibration (0x6b) runs, DSP variable L[18]; else C1 or C2 by
  *       bit 23 of P[0x00].
  *   - Slot classes are fixed per slot (C0=0 C1=1 C2=2 C3=7 C4=8 C5=E C6=F).
  *   - 0xE0 identity replies from the three version tags (DSP Program compiled in, FPGA and
@@ -21,6 +21,7 @@
  */
 #include "fake_dsp.h"
 #include "rza1h_debug.h"
+#include "rz_a1h.h"
 
 /* summary every N link frames: commands are rare (a whole boot sends ~50 words, only on
  * change), frames are ~90/s of emulated steady state */
@@ -55,7 +56,7 @@ static const char *const dsp_op_name[256] = {
     [0x4f] = "? (store only)",
     [0x61] = "CTCSS tone index (byte2)",
     [0x62] = "shape selector (nibble)",
-    [0x6b] = "? (bit1: math path / merge into P[0])",
+    [0x6b] = "receive gain calibration (bit1 start/stop, bit0 set/ref, 7..2 target)",
     [0x80] = "? (store only)",
     [0x81] = "? (store only)",
     [0xa0] = "DSP-flash store page byte (0x28000 area)",
@@ -229,6 +230,18 @@ static void apply(FakeDsp *d, uint32_t w)
     case 0x22:
         fake_dsp_mode = (w >> 16) & 0xff;
         break;
+    case 0x6b:
+        /* 0x11804e68 starts and stops it, 0x11803b08 runs it: bit 0 = 0 measures the reference
+         * signal, bit 0 = 1 finds the receive gain (0x27 byte 1) that gives the target level.
+         * C4 = level, byte 1 bit 0 busy / bit 1 failed, byte 0 the gain found. */
+        if (w & 2) {
+            d->c_word[4] |= 0x100;
+            d->cal_frames = FAKE_DSP_CAL_FRAMES;
+            d->cal_send = 1;
+        } else {
+            d->cal_send = 8;
+        }
+        break;
     case 0xe0:
         identity_reply(d, w);
         break;
@@ -355,8 +368,10 @@ static int pick(FakeDsp *d)
     if (d->update_flag == 0) {
         return 5;
     }
-    /* C4 (class 8) would go here while the DSP's L[18] burst counter runs; its setter is not
-     * known yet (notes/dsp-protocol.md), so it's never sent. */
+    if (d->cal_send) {
+        d->cal_send = d->cal_send == 8 ? 0 : d->cal_send;
+        return 4;
+    }
     return (d->p[0x00] & 0x00800000) ? 2 : 1;
 }
 
@@ -377,6 +392,16 @@ uint32_t fake_dsp_next_word(FakeDsp *d)
         return strtoul(getenv("RZA1H_DSP_HUNG"), NULL, 0);
     }
     sweep_step(d);
+    if (rza1h_s_meter() >= 0) {         /* C1 and C4 bits 25..16 = S-meter level */
+        d->c_word[1] = (d->c_word[1] & ~(0x3ffu << 16)) | (rza1h_s_meter() & 0x3ff) << 16;
+        d->c_word[4] = (d->c_word[4] & ~(0x3ffu << 16)) | (rza1h_s_meter() & 0x3ff) << 16;
+    }
+    if (d->cal_frames && --d->cal_frames == 0) {
+        d->c_word[4] &= ~0x300u;
+        if (d->p[0x6b] & 1) {           /* the gains of the ROM's default calibration */
+            d->c_word[4] = (d->c_word[4] & ~0xffu) | (rza1h_preamp1() ? 0x4b : 0x8e);
+        }
+    }
     k = pick(d);
     d->l_word[k] = d->c_word[k];
     d->l_stamp[k] = d->c_stamp[k];

@@ -40,6 +40,14 @@ compensated. The firmware's own writes land at nominal offsets, though, so
 nothing it saved ever read back correctly. riic.c now models the dummy read
 (it returns the address byte, no EEPROM data consumed) and the image uses the
 firmware's real offsets.
+
+**Calibration (2026-12-31).** The 0x3fc0 signature also tells the firmware that the per-unit
+calibration at 0x3ec0 is valid. An image with the signature and zeros there boots an uncalibrated
+radio (no receive gain, S-meter at 0), so the builder fills the block: with the firmware's own
+default from your unpacked body.bin, or with --cal from an image that adjust_mode.py has calibrated.
+Registers: notes/calibration.md. The same goes for the user's transmit band edges at 0x1798 (pairs of
+u32 Hz, 0 = unused): the factory base image has none, and then the firmware blocks transmit on every
+frequency. The builder copies the default list that a first power-on writes.
 """
 
 from __future__ import annotations
@@ -69,10 +77,17 @@ ENTRIES: list[tuple[int, bytes]] = [
 DUMMY_READ_SHIFT = 0  # see module docstring (was 1 before riic.c modelled the dummy read)
 
 
+CAL_OFFSET, CAL_SIZE = 0x3ec0, 0xb4
+BODY = Path(__file__).resolve().parents[2] / "scratch/unpacked/142/body.bin"
+ROM_CAL = 0x20189740 - 0x20005000       # default calibration in firmware 1.42, the same in every version
+EDGE_OFFSET, EDGE_MAX = 0x1798, 60
+ROM_EDGES = 0x20198940 - 0x20005000     # default transmit band edges, ends with 0xffffffff
+
 FACTORY_BASE = Path(__file__).resolve().parent / "eeprom_factory_defaults.bin"
 
 
-def build(output_path: Path, size: int = DEFAULT_SIZE, pwrk_hold: bool = False) -> None:
+def build(output_path: Path, size: int = DEFAULT_SIZE, pwrk_hold: bool = False,
+          cal_image: Path | None = None) -> None:
     # 2026-09-24: start from the firmware's own factory defaults (captured by
     # tools/capture_factory_eeprom.py via a real All Reset), so every setting -- CI-V address
     # 0x94, etc. -- has its real default instead of 0. ENTRIES then only pin what the boot
@@ -80,6 +95,18 @@ def build(output_path: Path, size: int = DEFAULT_SIZE, pwrk_hold: bool = False) 
     data = bytearray(FACTORY_BASE.read_bytes()[:size]) if FACTORY_BASE.exists() else bytearray(size)
     data += bytes(size - len(data))
     entries = list(ENTRIES)
+    if cal_image:
+        cal = cal_image.read_bytes()[CAL_OFFSET:CAL_OFFSET + CAL_SIZE]
+    elif BODY.exists():
+        cal = BODY.read_bytes()[ROM_CAL:ROM_CAL + CAL_SIZE]
+    else:
+        cal = b""
+        print(f"no {BODY}: calibration and transmit band edges stay zero (no S-meter, no transmit)")
+    if cal:
+        entries.append((CAL_OFFSET, cal))
+    if BODY.exists():
+        rom = BODY.read_bytes()[ROM_EDGES:ROM_EDGES + 4 * EDGE_MAX]
+        entries.append((EDGE_OFFSET, rom[:rom.index(b"\xff\xff\xff\xff")]))
     if pwrk_hold:
         # riic2_eeprom_pwrk_test.img: bit 7 of 0x3e00 clear takes the PWRK-hold power-on
         # branch (FUN_2002b29c), see README.md
@@ -102,11 +129,16 @@ def build(output_path: Path, size: int = DEFAULT_SIZE, pwrk_hold: bool = False) 
 def main(argv: list[str]) -> int:
     pwrk = "--pwrk-hold" in argv
     argv = [a for a in argv if a != "--pwrk-hold"]
+    cal_image = None
+    if "--cal" in argv:
+        i = argv.index("--cal")
+        cal_image = Path(argv[i + 1])
+        del argv[i:i + 2]
     output_path = Path(argv[0]) if argv else (
         Path(__file__).resolve().parent.parent /
         ("riic2_eeprom_pwrk_test.img" if pwrk else "riic2_eeprom.img")
     )
-    build(output_path, pwrk_hold=pwrk)
+    build(output_path, pwrk_hold=pwrk, cal_image=cal_image)
     print(f"\nUsage: pass this as RIIC2's backing image, e.g.\n"
          f"  qemu-src/build/qemu-system-arm -M rz-a1h ... \\\n"
          f"    -global rza1h-riic.image={output_path}")

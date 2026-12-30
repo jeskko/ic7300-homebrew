@@ -88,7 +88,7 @@ whose class nibble it is waiting for.
   3. `C6.stamp != L6.stamp` → send C6.word (identity reply)
   4. otherwise, round-robin fallback:
      - byte DP+0x1eb == 0 (the flash-update mode flag, cleared by E2) → send **C5** (0xE… page verify)
-     - else if counter `L[18]` (0x118185d0) != 0 → send **C4** (class 8); reset it when it reaches 8
+     - else if `L[18]` (0x118185d0) != 0 → send **C4** (class 8); if it is 8, clear it (the last one)
      - else bit 23 of P[0x00] (0x11817b20) clear → **C1** (class 1), set → **C2** (class 2)
 
 ### TX slots (initialised by 0x118131f8)
@@ -99,7 +99,7 @@ whose class nibble it is waiting for.
 | C1 | 0x11817bb0 | 1 (9) | **bits 25..16 = received signal level → the S-meter** ✅; bit 31 = in-band flag from the FPGA (makes class 9); low 16 bits only used in RTTY (tuning), byte 3 bits 27..26 a 2-bit state |
 | C2 | 0x11817bb8 | 2 | sent instead of C1 while transmitting; **byte 2 = speech compression → COMP meter** ✅ DSP side (0 with the compressor off), 🟢 CPU side (state +0x9e) |
 | C3 | 0x11817bc0 | 7 | no writer seen running. CPU unpacks bit 15 and a signed 10-bit value |
-| C4 | 0x11817bc8 | 8 | bits 25..16 = the same level as C1; sent while L[18] ≠ 0 (setter not found). Planted alone it doesn't move the S-meter |
+| C4 | 0x11817bc8 | 8 | sent instead of C1 while the receive gain calibration (`6b`) runs ✅. Bits 25..16 = the same level as C1; byte 1 bit 0 = busy, bit 1 = failed; byte 0 = the gain found. The CPU reads it only in adjustment mode (0x200b0ea8) |
 | C5 | 0x11817bd0 | E | firmware page verify: page counter + −checksum |
 | C6 | 0x11817bd8 | F | identity reply, stamp at 0x11817bdc |
 
@@ -108,8 +108,8 @@ filter and including the 0x27 receive gain. With gain 0xff: −90 dBFS = 51, −
 
 **S-meter path on the CPU** ✅ live: `FUN_200b4f4c` copies the field to 0x203df100+0xcc; 0x20044230 maps it through a
 3-point table of **per-unit calibration values at 0x203dee04** (S0, S9, S9+60 dB) → 0..16383, and CI-V `15 02` / the bar show it. The factory adjustment
-steps at 0x20008180 store the current level there. Our synthetic EEPROM leaves the table at zero, which pins the meter at S9 (`15 02` = 0120)
-whatever the DSP says: that's why planting fields never moved it. With the table set to 100/300/900 in RAM, planted levels
+steps at 0x20008180 store the current level there. With the table at zero (our test EEPROM until 2026-12-31) the meter is pinned at S9 (`15 02` = 0120)
+whatever the DSP says. With the default calibration, level 220 reads 0120 and 786 reads 0241 ✅. With the table set to 100/300/900 in RAM, planted levels
 50/200/300/600/900 read 0/60/120/181/241. RF gain adds the raised-meter effect separately (0x2039024c).
 The other meters (Po, SWR, ALC, Id, Vd) come from the CPU's own ADC (0xe8005800), not from the DSP.
 
@@ -144,7 +144,7 @@ The earlier table (subagent readings, several wrong) is in [[dsp-protocol-histor
 | **0x23** gain | b3c | byte 1 = RF gain: goes out on the AGC DAC word only, the level field and audio don't change ✅; low nibble = AGC time index ✅ (recovery below) |
 | **0x24** noise blanker | b40 | byte 0 level, byte 1 width (item 0190), bits 19..16 depth (item 0189) ✅ for level |
 | **0x25** manual notch | b44 | bits 9..0 = offset / 5 Hz, bit 23 = other side of the carrier, bits 17..16 = width: 0/1/2 = 320 / 520 / 750 Hz at −6 dB, 50 dB+ deep ✅ (CI-V width 0/1/2 → 2/1/0) |
-| **0x27** calibration | b48 | **byte 1 = receive gain, byte 0 = transmit gain** (∝ byte²) ✅. Per-unit values from the calibration block (0x203dee04 + 0x8c..). Zero = no RX audio / no TX output. The emulator's synthetic EEPROM has zeros there |
+| **0x27** calibration | b48 | **byte 1 = receive gain, byte 0 = transmit gain** (∝ byte²) ✅. Per-unit values from the [calibration](calibration.md) block (0x203dee04 + 0x8c..). Zero = no RX audio / no TX output. The preamp picks the receive gain: 0x8e off, 0x4b P.AMP1 and P.AMP2 (defaults) ✅ live |
 | **0x40** tone, compressor | b4c | nibbles from bit 15 down: SSB RX bass, RX treble, TX bass, TX treble (items 0002, 0003, 0012, 0013; 5 = flat); bits 19..16 = compressor level 0..10 ✅ for the compressor, 🟢 the rest |
 | **0x41** CW/RTTY | b50 | bits 15..8 = CW pitch, (pitch − 300)/5 ✅; bits 3..2 / 1..0 = **RTTY mark / shift index** (items 0036/0037 → the tables at 0x11825048 / 0x11825250) 🟢; bit 7 twin peak 🟢; bits 19..16 a decay constant 🟡 |
 | **0x42** speaker | b54 | byte 0 = AF gain ✅; bytes 2 and 1 = items 0021 and 0158 levels, limited by AF gain 🟢 |
@@ -156,16 +156,28 @@ The earlier table (subagent readings, several wrong) is in [[dsp-protocol-histor
 | **0x4b** | b6c | byte 1 = level of the CPU's playback into the transmitter (DR_AF R) |
 | **0x4c** | b70 | NR level 0..15 ✅ |
 | **0x61** | b80 | byte 2 = CTCSS tone index (8 = 88.5 Hz), sent for TX tone and TSQL 🟢 |
-| 0x4d, 0x4e, 0x4f, 0x62, 0x6b, 0x80, 0x81 | | no setting found that changes them |
+| **0x6b** receive gain calibration | b88 | bit 1 = start / stop, bit 0 = 0 measure the reference, 1 find the gain; bits 7..2 = target. Adjustment mode only, see below ✅ |
+| 0x4d, 0x4e, 0x4f, 0x62, 0x80, 0x81 | | no setting found that changes them |
 | 0xA0–0xAF, 0xE1 | ba0, b98 | second route for a DSP Program update, via the staging area 0x28000–0x4FFFF: `buf[byte1] = byte0`, byte1 = 0xFF commits the page, bit 27 with the last page starts the copy to 0; E1 erases |
 | 0xB0–0xBF, 0xE2, 0xE3 | ba4.. | firmware page data (3 bytes/word, checksum into C5), begin, end |
 | 0xE0 | b94 | identity query, below |
 
-**No DSP word seen for:** attenuator, P.AMP, key speed, RF power. For P.AMP that may be an artefact: the CPU picks one of two 0x27 receive gains
-by a flag, and both are zero here. RIT only moves 0x10.
+**No DSP word seen for:** attenuator, key speed, RF power. RIT only moves 0x10.
 
-**The emulated radio never finishes keying:** PTT gives `00000100` with neither bit 23 nor bit 4, so
-in the emulator the DSP is told to stop receiving but never to transmit. The words above for TX come from the CPU code
+### Receive gain calibration (`6b`) (2026-12-31)
+
+CPU side: 0x200b14e0 sends it, 0x200b0ea8 reads the answers. DSP side: 0x11804e68 starts and stops it, 0x11803b08 runs it on the audio.
+
+- Start (bit 1 set): the DSP keeps the current settings, puts the receive gain (`27` byte 1) at 0x80, sets "busy" and answers with C4 only.
+- Reference (bit 0 clear): stores the audio level of the test signal. Fails below −25 on its dB scale.
+- Set (bit 0 set): puts the gain at 0, waits, and fails unless the level is at least 10 dB below the reference. Then it raises the gain in steps of 32, 16 and 8, goes back to the last good step and continues in ones until
+  the level is no more than (target − 2) dB below the reference. Target = bits 7..2 × 0.5 + 17.3 dB (0x1f from the CPU = 32.8 dB). Fails if the gain reaches 255.
+- Stop (bit 1 clear): one last C4, then normal answers.
+
+The emulator's fake DSP answers with the default gains.
+
+**Keying in the emulator** ✅ (2026-12-31): PTT in USB gives `00000100`, then `00800100` and `00800110`, so bit 23 and then bit 4. Before that the test EEPROM had no
+transmit band edges and the firmware blocked transmit ([calibration.md](calibration.md)). The TX meanings above come from the CPU code
 (0x200b1a20: bit 23 from flag 0x203906c8, bit 22 from +1, bit 4 from 0x2039077e bit 2) and the DSP code, and were tested in `c6xsim`.
 
 ## Signal paths, measured (2026-12-30)
@@ -279,11 +291,11 @@ the three version tags.
   - class 2: byte 2 → +0x9e
 - Traffic in a 150 s boot: ~2000 frames, but only **42 command words** (25 opcodes, sent on change
   only). Opcodes seen: 00 01 10 20 21 22 23 24 25 27 40 41 42 43 44 49 4a 4b 4c 4d 4e 4f 61 62 e0.
-  Never seen at boot: 48, 6b, 80, 81 (and the flash family).
+  Never seen at boot: 48, 6b (adjustment mode only), 80, 81 (and the flash family).
 
 **Experiment knobs:** `RZA1H_DSP_SLOT="k=0xWORD,..."` plants slot values, and
-`RZA1H_DSP_SWEEP="k:lo:width"` ramps a field. The S-meter needs C1 bits 25..16 **and** a non-zero calibration
-table in guest RAM (see "TX slots").
+`RZA1H_DSP_SWEEP="k:lo:width"` ramps a field. For the S-meter, `qom-set /machine/adc s-meter LEVEL` is simpler.
+It needs a calibrated EEPROM image.
 
 ## McASP pin directions and audio format (DSP init 0x11813d24, 2026-09-24)
 

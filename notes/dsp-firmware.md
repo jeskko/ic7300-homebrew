@@ -11,7 +11,7 @@ from the code and unambiguous, 🟡 inferred. **Nothing here has been tried on a
   could not be evaluated).
 - 166 functions have names (`tools/dsp/symbols.tsv`). Of the 135 without, 112 have no caller: the compiler inlined
   them and left the original behind. The other 23 are library parts, constructor wrappers and the `62` handler.
-- Not understood: who sets `L18`/C4 outside the calibration command, what GP7[0] drives, and the purpose of modes 0x0b, 0x0d–0x10.
+- Not understood: what GP7[0] drives, and the purpose of modes 0x0b, 0x0d–0x10.
 
 | Tool (`tools/dsp/`) | Does |
 |---|---|

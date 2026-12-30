@@ -511,6 +511,7 @@ static void rza1h_init(MachineState *machine)
      * derivation in adc.c's own file comment. Overlap-mapped: sits inside the broader
      * "io-e8000000" unimplemented-device catch-all above. */
     adc = qdev_new(TYPE_RZA1H_ADC);
+    object_property_add_child(OBJECT(machine), "adc", OBJECT(adc));
     sysbus_realize_and_unref(SYS_BUS_DEVICE(adc), &error_fatal);
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(adc), 0, RZA1H_ADC_BASE, 1);
 

@@ -20,6 +20,7 @@
 /* frames between a command's arrival and its effect: >= 2 (the CPU discards the first two
  * reads after a query), <= ~19 (it gives up after 18 more) */
 #define FAKE_DSP_CMD_LATENCY_FRAMES 2
+#define FAKE_DSP_CAL_FRAMES 60       /* length of a 0x6b run, a guess (the DSP averages over 0.1-0.6 s per step) */
 
 typedef struct FakeDsp {
     /* DSP-side state */
@@ -34,6 +35,8 @@ typedef struct FakeDsp {
     uint8_t  fw_sum, fw_page[256];
     bool     fw_program, fw_fpga_tag;     /* what E3 has to finish */
     uint8_t  fpga_tag[8];
+    uint8_t  cal_send;        /* DSP L18: 0 = C4 not sent, 1 = C4 in every frame, 8 = once more */
+    unsigned cal_frames;      /* frames left until the calibration run is finished */
     uint32_t rx_freq_hz;      /* opcode 0x10, incl. the 36 kHz IF offset the CPU adds */
 
     /* observability */

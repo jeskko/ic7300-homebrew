@@ -497,10 +497,10 @@ the netlist, sources from the 1.42 code. "Live" = seen in the emulator with test
 | 2 | `DIDV` | Driver bias (`DRIDV`) | calibration 0x203dee9a, same condition ✅ live |
 | 3 | `IREFV` | Tuner reference | worked out at 0x2002c82c ✅ code |
 | 4 | `POCV` | RF unit, power control by its name | 0x203def2b |
-| 5 | `ICCV` | RF unit, current limit by its name | calibration 0x203dee9b + band group (from 0x20062ad4) ✅ live (group 0) |
+| 5 | `ICCV` | RF unit, PA current limit ("ID APC") | calibration 0x203dee9b + band group (from 0x20062ad4) ✅ live (group 0) |
 | 6 | `FANV` | Fan | temperature steps at 0x2018c576, speeds 76/114/158 (0x2018c58e), started with 114 for a moment ✅ live |
 | 7 | `BANV` | Band voltage for the accessory socket | byte 0x10 of the band table 0x2019b9e8 (24 bytes a row) ✅ live: 192 / 157 / 131 / 0 / 105 / 82 / 57 on 1.9 / 3.6 / 7.1 / 10.12 / 14.1 / 18.1 / 24.9 MHz |
-| 8 | `REFV` | Reference frequency adjustment 🟢 | setting 0x203de513; calibration 0x203dee95 while in adjustment mode ✅ live (setting) |
+| 8 | `REFV` | Reference oscillator frequency ("REF OSC") | setting 0x203de513; calibration 0x203dee95 while in adjustment mode ✅ live (setting) |
 | 9 | `DRIV` | Transmit drive | 0x203def2e; forced to 0 by several transmit blocks (0x200b35ac) |
 | 10, 11 | - | Not connected | always 0 |
 
@@ -522,8 +522,7 @@ Preamp off / 1 / 2 = `HPOFS` / `HPR1S` / `HPR2S`; attenuator on = `HATTS` instea
 Byte 0x2039077e (copied to 0x203903f1). The state number 0x203def59 picks it from 0x2033601a: 40 (receive), 80, b0, be, bc, b0, b0.
 
 - Bit 4 drives `TXS` (0x200b7eac) and switches the bias outputs on. Bit 2 marks the state in which drive is allowed. Bit 6 = receive.
-- When 0x203906ef is set, bits 4, 2 and 1 are removed, so there is no transmit supply and no bias. The value comes from the frequency code
-  (0x200b56b0), so it is probably the transmit band limits 🟡.
-- ⚠️ With our test EEPROM that block is set on 14.1 MHz: the emulator "transmits" with state 0xa8 only. With the branch at 0x200b7d90 bypassed in
-  memory it reaches 0xbe, `TXS` goes high and the bias outputs get the calibration values.
+- When 0x203906ef is set, bits 4, 2 and 1 are removed, so there is no transmit supply and no bias. It is the transmit band limit ✅
+  (0x200b56b0): set outside the user's band edges when "Band Edge Beep" is at "ON (User) & TX Limit". See [calibration.md](calibration.md).
+- In the emulator transmit reaches state be, `TXS` goes high and the bias outputs get the calibration values ✅.
 - Going back to receive with `REFL` at 186 or more keeps the receiver disconnected (0x200b7e1c).

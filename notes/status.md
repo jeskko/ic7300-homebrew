@@ -62,6 +62,8 @@ live-tested in the emulator.
   radio ([dsp-firmware.md](dsp-firmware.md))
 - A safe DSP startup that survives a dead FPGA and still takes updates: works in the simulator (`tools/dsp/hook/hook.py safe`), and in the
   emulator the stock CPU firmware then repairs the FPGA from a stock update file; not tried on a radio
+- Calibration data: all registers in the EEPROM block at 0x3ec0 are named, and the factory adjustment mode runs from start to finish in the emulator
+  against a guessed PA board model ([calibration.md](calibration.md)). Not compared with a real radio's EEPROM.
 - FPGA pins: receive ADC, transmit DAC, clocks and CPU/DSP links are mapped ball by ball from schematic and board copper ([fpga-pins.md](fpga-pins.md)), not
   measured. The FPGA's own logic remains closed
 - Unfitted parts on all boards: a JTAG connector for the DSP (J902), an expansion connector at the FPGA (J1411, with USB), a transmit frequency

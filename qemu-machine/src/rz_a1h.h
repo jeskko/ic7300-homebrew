@@ -271,5 +271,12 @@
 #define RZA1H_ADC_BASE 0xE8005800
 #define RZA1H_ADC_SIZE 0x00000100
 #define TYPE_RZA1H_ADC "rza1h-adc"
+/* Analog side shared by gpio.c (IC121 outputs, TXS), adc.c (the PA board stand-in) and
+ * fake_dsp.c (S-meter level, < 0 = not set). */
+uint8_t rza1h_dac_value(int channel);
+bool rza1h_txs(void);
+bool rza1h_preamp1(void);
+int rza1h_irefv_threshold(void);
+int rza1h_s_meter(void);
 
 #endif

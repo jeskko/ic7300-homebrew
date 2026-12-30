@@ -61,6 +61,26 @@ static const struct GpioGroupRow gpio_group_table[] = {
     { G_PIPC,  RZA1H_GPIO_IBC_REL_OFFSET + 0x200, 1, 11 },
 };
 
+/* Last values sent to IC121, and TXS (P9_0): adc.c's stand-in for the PA board reads them. */
+static uint8_t dac_value[12];
+static bool txs_high;
+static bool preamp1_on;
+
+uint8_t rza1h_dac_value(int channel)
+{
+    return dac_value[channel];
+}
+
+bool rza1h_txs(void)
+{
+    return txs_high;
+}
+
+bool rza1h_preamp1(void)
+{
+    return preamp1_on;
+}
+
 struct RZA1HGpioState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
@@ -68,6 +88,7 @@ struct RZA1HGpioState {
     uint16_t p[NUM_PORTS];         /* P: output data latch */
     uint16_t pm[NUM_PORTS];        /* PM: direction, reset all-input (0xffff) */
     uint16_t pmc[NUM_PORTS];       /* PMC: GPIO vs. alternate function */
+    bool remote_shorted;
     uint16_t pin_level[NUM_PORTS]; /* PPR: simulated real pin level, read-only */
     /* Fallback plain storage for every other register (PFC/PFCE/PFCAE/
      * PBDC/PIPC/SNCR) -- keyed by raw offset within this device, like
@@ -271,7 +292,19 @@ static uint64_t rza1h_gpio_read(void *opaque, hwaddr offset, unsigned size)
     case G_P:
         return s->p[port];
     case G_PPR:
-        return s->pin_level[port] | ssif_ws_pins(port);
+    {
+        uint16_t level = s->pin_level[port] | ssif_ws_pins(port);
+
+        if (port == 6 && s->remote_shorted) {
+            level &= ~0x400;
+        }
+        /* P7_9 = IMPI: a comparator on the tuner board, low once IREFV is above the level the
+         * forward power gives. The calibration raises IREFV until it flips (0x200081c8). */
+        if (port == 7 && txs_high && dac_value[3] < rza1h_irefv_threshold()) {
+            level |= 0x200;
+        }
+        return level;
+    }
     case G_PM:
         return s->pm[port];
     case G_PMC:
@@ -326,6 +359,9 @@ static void gpio_dac_log(uint32_t v)
 {
     int ch = (v >> 11 & 1) | (v >> 9 & 2) | (v >> 7 & 4) | (v >> 5 & 8);
 
+    if (ch >= 1 && ch <= 12) {
+        dac_value[ch - 1] = v & 0xff;
+    }
     rza1h_debug("sr595", "DSTB(IC121) latch %03x: %s=%u", v & 0xfff,
                 ch >= 1 && ch <= 12 ? sr_dac_names[ch - 1] : "?", v & 0xff);
 }
@@ -353,6 +389,7 @@ static void gpio_p2_update(RZA1HGpioState *s)
         s->sr_shift = s->sr_shift << 1 | (now & 1);
     }
     if (rise & (1 << 2)) {
+        preamp1_on = s->sr_shift >> 19 & 1;     /* HPR1S */
         gpio_sr_log("MSTB1(IC1301-1303)", s->sr_shift, 24, sr_mstb1_names);
     }
     if (rise & (1 << 3)) {
@@ -432,6 +469,9 @@ static void rza1h_gpio_write(void *opaque, hwaddr offset, uint64_t value,
     }
     if (port == 2) {
         gpio_p2_update(s);
+    }
+    if (port == 9) {
+        txs_high = s->p[9] & 1;
     }
 }
 
@@ -567,6 +607,18 @@ static void rza1h_gpio_set_civ_bus_busy(Object *obj, bool busy, Error **errp)
     }
 }
 
+/* The [REMOTE] jack shorted with a plug: the CI-V receive line P6_10 reads low. Together with
+ * MENU + FUNCTION at power-on this opens the adjustment mode (0x2002ae18). */
+static bool rza1h_gpio_get_remote_shorted(Object *obj, Error **errp)
+{
+    return RZA1H_GPIO(obj)->remote_shorted;
+}
+
+static void rza1h_gpio_set_remote_shorted(Object *obj, bool on, Error **errp)
+{
+    RZA1H_GPIO(obj)->remote_shorted = on;
+}
+
 /* P8_7 = RTD, the DSP's RTTY receive data (demodulated FSK mark/space, 1 = mark), driven by
  * ssif.c's fake-DSP demodulator through the "rtd" GPIO line; sampled by the firmware at 1 kHz
  * from MTU2 TGI1A (rtty_rx_tgi1a_sample_rtd, 0x200b0ad8). See notes/dsp-protocol.md. */
@@ -599,6 +651,8 @@ static void rza1h_gpio_init(Object *obj)
 
     object_property_add_bool(obj, "pwrk-pressed", rza1h_gpio_get_pwrk_pressed,
                              rza1h_gpio_set_pwrk_pressed);
+    object_property_add_bool(obj, "remote-shorted", rza1h_gpio_get_remote_shorted,
+                             rza1h_gpio_set_remote_shorted);
     object_property_add_bool(obj, "civ-bus-busy", rza1h_gpio_get_civ_bus_busy,
                              rza1h_gpio_set_civ_bus_busy);
 }

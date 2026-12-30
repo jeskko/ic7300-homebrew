@@ -1,6 +1,6 @@
 /*
- * RZ/A1H 10-bit wired A/D converter (ADC, 0xE8005800) -- minimal fixed-reading stub, same
- * permissive spirit as rspi2.c/riic.c/openvg.c.
+ * RZ/A1H 10-bit wired A/D converter (ADC, 0xE8005800) with a rough PA board
+ * stand-in behind it (see "What is modeled").
  *
  * 2026-09-21, continued (OpenVG-rendering thread). Why this exists:
  *
@@ -33,15 +33,19 @@
  *   subsystem most likely to feed a "does the screen need to redraw" decision, so worth fixing on
  *   its own merits regardless of whether it turns out to be the missing link.
  *
- * What is modeled: DRA-DRH each return a fixed, quiescent 10-bit-in-top-6-bits reading (mid-scale,
- * 0x8000 raw = 0x200 =512/1023) -- plausible neither pegged high nor low, deliberately NOT
- * per-channel-differentiated since no traced code has identified which of the 8 channels maps to
- * which real front-panel control yet. Exception: DRE (AN4, P1_12) is REFL, the reflected power, and
- * reads 0: mid-scale makes the firmware's receiver protection hold the T/R relay in the transmit
- * position (notes/ic7300-signal-chain.md, "T/R relay"). ADCSR/ADCMPER/ADCMPSR/the ADCMPx compare registers are
- * plain read/write storage, matching this project's existing "no behavior modeled yet" convention
- * for registers nothing traced gives meaning to (see cpg's own comment in rz_a1h.c) -- the real
- * driver here never reads any of them back anyway.
+ * What is modeled (2026-12-31): a rough stand-in for the RF and PA boards, so that transmitting and
+ * the factory adjustment routine have something to measure. Inputs AN0-AN7 are VDL, IDL, THML, FORL,
+ * REFL, ALCL, TPWRL, SWRL (notes/ic7300-signal-chain.md). The numbers are GUESSES fitted to the default
+ * calibration block in the firmware's ROM (0x20189740, notes/calibration.md), not measurements:
+ *   - receive: no power, no current; REFL must read low there, or the receiver protection holds the
+ *     T/R relay in the transmit position.
+ *   - transmit (TXS high): forward power is the lowest of what POCV allows, what the drive (DRIV)
+ *     gives and what the current limit ICCV allows; ALCL is how far the drive is above POCV; the
+ *     current is the idle current of each transistor (from its bias) plus a part for the power.
+ * Every input can be fixed from outside with the properties an0..an7 (0xffff = use the model):
+ *   qom-set /machine/adc an2 700
+ * audio-pct scales the drive (transmit audio level), refl-pct is reflected / forward, and s-meter
+ * is the DSP's S-meter field (0xffff = leave it alone).
  */
 
 #include "qemu/osdep.h"
@@ -57,15 +61,82 @@ struct RZA1HAdcState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     uint8_t regs[RZA1H_ADC_SIZE];
+    uint16_t fixed[8];
+    uint16_t audio_pct, refl_pct;
 };
 
-#define ADC_DRA 0x00
-#define ADC_DRE 0x08
-#define ADC_DRH 0x0e
+static uint16_t s_meter = 0xffff, irefv_threshold = 186;
 
-/* Mid-scale 10-bit reading (0x200 of 0-0x3ff), left-justified per the real register's own
- * bits-15:6 layout -- see the file comment for why >>6 in the real driver confirms this. */
-#define ADC_QUIESCENT_READING 0x8000
+int rza1h_s_meter(void)
+{
+    return s_meter == 0xffff ? -1 : s_meter;
+}
+
+int rza1h_irefv_threshold(void)
+{
+    return irefv_threshold;
+}
+
+enum { VDL, IDL, THML, FORL, REFL, ALCL, TPWRL, SWRL };         /* analog inputs */
+enum { HFID1V, HFID2V, DIDV, IREFV, POCV, ICCV, FANV, BANV, REFV, DRIV };  /* IC121 outputs */
+
+/* Straight lines between points (x rising). */
+static double interp(const double (*p)[2], int n, double x)
+{
+    for (int i = 1; i < n; i++) {
+        if (x <= p[i][0] || i == n - 1) {
+            return p[i - 1][1] + (x - p[i - 1][0]) * (p[i][1] - p[i - 1][1]) /
+                   (p[i][0] - p[i - 1][0]);
+        }
+    }
+    return 0;
+}
+
+/* Idle current in A: nothing below a threshold, then a straight line. */
+static double idle_amps(int bias)
+{
+    return bias > 60 ? (bias - 60) * 0.025 : 0;
+}
+
+static int adc_model(RZA1HAdcState *s, int ch)
+{
+    /* FORL for the default calibration's POCV values, and FORL for DRIV */
+    static const double pocv[][2] = { { 0, 71 }, { 63, 209 }, { 147, 511 }, { 215, 756 }, { 255, 900 } };
+    static const double driv[][2] = { { 0, 0 }, { 60, 200 }, { 76, 354 }, { 118, 587 }, { 175, 718 }, { 255, 900 } };
+    double limit, drive, icc, forward, amps;
+
+    switch (ch) {
+    case VDL:
+        return 744;
+    case THML:
+        return 150;
+    case TPWRL:
+    case SWRL:
+        return 0x200;
+    }
+    if (!rza1h_txs()) {
+        return 0;
+    }
+    limit = interp(pocv, ARRAY_SIZE(pocv), rza1h_dac_value(POCV));
+    drive = interp(driv, ARRAY_SIZE(driv), rza1h_dac_value(DRIV)) * s->audio_pct / 100;
+    icc = 6.8 * rza1h_dac_value(ICCV);                          /* full limit = no effect */
+    forward = MAX(0, MIN(MIN(limit, drive), icc));
+    switch (ch) {
+    case FORL:
+        return MIN(1023, forward);
+    case REFL:
+        return MIN(1023, forward * s->refl_pct / 100);
+    case ALCL:
+        return CLAMP((drive - limit) * 0.5, 0, 1023);
+    default:                                                    /* IDL: 10.42 A per volt, 3.3 V */
+        amps = idle_amps(rza1h_dac_value(HFID1V)) + idle_amps(rza1h_dac_value(HFID2V)) +
+               idle_amps(rza1h_dac_value(DIDV)) + forward / 756 * 18;
+        return MIN(1023, amps * 1000 / 10.42 * 1023 / 3300);
+    }
+}
+
+#define ADC_DRA 0x00
+#define ADC_DRH 0x0e
 
 static uint64_t rza1h_adc_read(void *opaque, hwaddr offset, unsigned size)
 {
@@ -73,7 +144,10 @@ static uint64_t rza1h_adc_read(void *opaque, hwaddr offset, unsigned size)
     uint64_t val = 0;
 
     if (offset <= ADC_DRH && (offset % 2) == 0) {
-        return offset == ADC_DRE ? 0 : ADC_QUIESCENT_READING;
+        int ch = offset / 2;
+
+        /* the 10-bit result is left-aligned in bits 15:6 */
+        return (s->fixed[ch] == 0xffff ? adc_model(s, ch) : s->fixed[ch] & 0x3ff) << 6;
     }
 
     memcpy(&val, &s->regs[offset], size);
@@ -110,6 +184,18 @@ static void rza1h_adc_init(Object *obj)
 
     memory_region_init_io(&s->iomem, obj, &rza1h_adc_ops, s,
                           TYPE_RZA1H_ADC, RZA1H_ADC_SIZE);
+    for (int i = 0; i < 8; i++) {
+        g_autofree char *name = g_strdup_printf("an%d", i);
+
+        s->fixed[i] = 0xffff;
+        object_property_add_uint16_ptr(obj, name, &s->fixed[i], OBJ_PROP_FLAG_READWRITE);
+    }
+    s->audio_pct = 110;
+    s->refl_pct = 1;
+    object_property_add_uint16_ptr(obj, "audio-pct", &s->audio_pct, OBJ_PROP_FLAG_READWRITE);
+    object_property_add_uint16_ptr(obj, "refl-pct", &s->refl_pct, OBJ_PROP_FLAG_READWRITE);
+    object_property_add_uint16_ptr(obj, "irefv-threshold", &irefv_threshold, OBJ_PROP_FLAG_READWRITE);
+    object_property_add_uint16_ptr(obj, "s-meter", &s_meter, OBJ_PROP_FLAG_READWRITE);
     sysbus_init_mmio(sbd, &s->iomem);
 }
 

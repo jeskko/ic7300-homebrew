@@ -24,3 +24,4 @@ __pycache__/
 qemu-machine/qemu-src/
 qemu-machine/flash.bin
 qemu-machine/riic2_eeprom.img
+qemu-machine/riic2_eeprom_cal.img

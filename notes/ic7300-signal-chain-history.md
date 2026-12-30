@@ -221,3 +221,13 @@ From `ic7300-hardware.md` (tuner relays):
 > code that presumably drives this network; the exact code path that serializes a relay pattern out over
 > `TDAT`/`TCLK` hasn't been located yet — the raw `P7` port data register is touched only by the generic
 > one-time boot GPIO init, so the runtime path must go through a different (not yet found) indirection).
+
+## 2026-12-31: transmit block in the emulator, solved
+
+Text replaced in the main note:
+
+- ⚠️ With our test EEPROM that block is set on 14.1 MHz: the emulator "transmits" with state 0xa8 only. With the branch at 0x200b7d90 bypassed in
+  memory it reaches 0xbe, `TXS` goes high and the bias outputs get the calibration values.
+
+Cause: the test EEPROM had no user transmit band edges (0x1798), so every frequency was outside them. Bias values (0x94-0x96) were suspected first and ruled out:
+transmit works with them at zero. Found by copying regions of a firmware-initialised EEPROM into the test image one at a time.

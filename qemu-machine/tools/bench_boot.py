@@ -34,7 +34,8 @@ from vdc5_framebuffer_peek import GPIO_PATH  # noqa: E402
 
 OSTM0_CNT = 0xFCFEC004
 OSTM_HZ = 32_000_000
-REF = HERE / "screenshots" / "2026-09-24-main-screen-factory-defaults.png"  # factory-default EEPROM
+REF = HERE / "screenshots" / "2026-12-31-main-screen-calibrated.png"  # factory-default EEPROM with a calibration
+CLOCK = (slice(0, 20), slice(360, 416))      # the time of day, not compared
 FB_ADDR, FB_STRIDE, W, H = 0x20974FE0, 960, 480, 272
 
 
@@ -115,7 +116,9 @@ def main():
             raw = tmp / "fb.bin"
             q.cmd("pmemsave", val=FB_ADDR, size=FB_STRIDE * H, filename=str(raw))
             fb = np.frombuffer(raw.read_bytes(), dtype="<u2").reshape(H, W)
-            diff = int(np.count_nonzero(fb != ref))
+            same = fb == ref
+            same[CLOCK] = True
+            diff = int(np.count_nonzero(~same))
             samples.append((round(now - t0, 1), round(emu_s, 2), round(ratio, 3), diff))
             print(f"wall {now - t0:6.1f}s  emu {emu_s:7.2f}s  speed {ratio:6.3f}x  "
                   f"fb-diff-pixels {diff}", flush=True)
