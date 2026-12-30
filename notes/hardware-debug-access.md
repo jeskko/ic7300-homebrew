@@ -39,6 +39,20 @@ used on their non-ARM MCU families (RL78/78K/RX), distinct from the main
 CPU's ARM JTAG. Drives the front panel: buttons, rotary encoders, LCD
 ("To the MAIN UNIT").
 
+**Connector: `J301` on the front unit, fitted** (parts list; 6 pins, bottom side, next to IC501) ✅ netlist, and pins 3 and 4 also on copper up to R301 and R302:
+
+| Pin | Name | Goes to |
+|---|---|---|
+| 1 | VDD | 3.3 V |
+| 2 | RESET_IN | `RESETI`: the reset the main CPU drives (`FRES`, through R611); 10 kΩ (R301) to pin 3 |
+| 3 | RESET_OUT | IC501 pin 6 (RESET) |
+| 4 | TOOL0 | IC501 pin 5, 1 kΩ pull-up (R302) |
+| 5 | VSS | ground |
+| 6 | NC | – |
+
+With the debugger on pin 3 it can hold IC501 in reset against the main CPU, through R301. The schematic also seems to join pin 3 to the microphone's up/down
+line; the board doesn't (see [tools/README](../tools/README.md)).
+
 **Resolved (later session, [[ic7300-hardware]]/[[multi-cpu-images]]):** this IC is `IC501`
 (`R5F104LCAFB`, Renesas RL78), confirmed via the service manual's Display Unit parts list and
 independently visible marked `(SX-3765C)` on the schematic itself — the `(UX-3765C)` reading above was a

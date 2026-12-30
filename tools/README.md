@@ -228,8 +228,8 @@ earlier session's own by-hand "no English counterpart" claim) are in `notes/diod
 
 | Script | Question it answers |
 |---|---|
-| `netlist.py` | What does the schematic connect to this part or signal? |
-| `crosscheck.py` | Does the main board's copper agree with the schematic? What does the copper join to this part? |
+| `netlist.py` | What does the schematic connect to this part or signal, also through the cables to other boards? |
+| `crosscheck.py` | Does a board's copper agree with the schematic? What does the copper join to this part (main board)? |
 | `empty.py` | Where are part positions with nothing fitted, and what are they connected to? |
 | `board.py` | Library: what is on this piece of copper? (example below) |
 | `extract.py`, `svgprim.py` | Internals: the drawing rules (wires, dots, symbols), and reading lines and text from the PDF |
@@ -244,13 +244,36 @@ real text, so nothing is guessed from pixels. **The output is derived from Icom'
 
 ```
 cd tools/schematic
-python3 netlist.py build SCHEMATIC.pdf ../../scratch/netlist.json      # main unit: 1169 parts, 1285 nets
-python3 netlist.py part ../../scratch/netlist.json IC201 R202          # pins, and what each connects to
+python3 netlist.py build SCHEMATIC.pdf ../../scratch/netlist.json --all   # all boards: 2759 parts, 2229 nets (main unit only without --all)
+python3 netlist.py part ../../scratch/netlist.json IC201 PA:IC751      # pins, and what each connects to
 python3 netlist.py net ../../scratch/netlist.json DCCLK
+python3 netlist.py cables ../../scratch/netlist.json                   # signal names at the two ends of every cable
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json            # schematic against the board's copper
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --show IC1301   # what the copper joins to a part
+python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --unit RF  # FRONT, RF, TUNER or PA
 python3 empty.py MANUAL.pdf 53 54 --netlist ../../scratch/netlist.json --marked ../../scratch/empty   # empty positions, in red on empty-53.png
 ```
+
+**Board names.** The same reference is used on several boards. Main unit parts are written plainly (`J301`), all others as `BOARD:REF`: `FRONT`, `RF`,
+`TUNER`, `PA`, and the small boards `PHONE`, `MIC`, `PBT`, `RIT`, `VR`, `SD`. `part J301` shows that part on every board. Nets run through the cables, pin
+to pin as in the general wiring sheets (pages 1 and 2; table `CABLES` in `netlist.py`), so `part PA:J301` shows the parts on both ends. A series resistor or
+bead still separates two nets, as on the drawing. Relay pins are `1com`, `1nc` (closed as drawn), `1no`, ... and `coil1a`, `coil1b`, ...
+
+**What was checked** (2026-12-31):
+
+| Board | Copper areas that agree with the netlist | that don't |
+|---|---|---|
+| Main | 423 | 5, looked at one by one |
+| RF | 250 | 0 |
+| Tuner | 120 | 0 |
+| PA | 122 | 1: parts drawn over the gap between ground and the output transistors' copper |
+| Front, with its small boards | 60 | 0 |
+
+This finds nets that should be joined on paper but aren't, not the reverse: **a net joined by mistake stays unnoticed**. Seen by hand: the front sheet draws the
+reset line of IC501 and the microphone's up/down line (`MUD`) on top of each other with dots, so the netlist has them as one net; on the board they are
+separate. Also checked: all 25 keys end at a pin or resistor ladder of IC501 or at the power line, and 21 display lines keep one name from the display plug
+through the cable to one CPU pin. No cable has contradicting names, but the phone plug, W11 and the coax cables have too few common names to prove
+anything; those follow the wiring sheets.
 
 `--cache DIR` (`crosscheck.py`, `empty.py`) keeps the converted pages, which saves time on repeated runs.
 
@@ -281,10 +304,10 @@ To look at a place, cut it out of the page: `pdftoppm -singlefile -png -r 720 -f
 
 - Only the outer copper layers are in the manual. A trace that goes through a via to an inner layer looks like it ends there.
 - Unfitted parts are in neither the schematic nor the netlist; only the copper shows them.
-- Only the main unit's netlist has been checked. `--first 6 --last 17` reads all units, untested.
-- 44 small symbols and about 15 references (X1201, Q746, CP121, ...) in the netlist aren't matched to each other, and pins of resistor arrays are
-  numbered by position.
-- `empty.py` also lists through-hole pins and some pins of fitted parts, so check the picture. It needs one board per page, so it can't do
-  pages 47 and 48.
+- About 100 small symbols (mostly parts of jacks, plugs and test points) and about 15 references (X1201, Q746, CP121, ...) in the netlist aren't matched
+  to each other, and pins of resistor packs, transistors and op-amps are named by position (`L`, `R`, `T`, `B`).
+- The general wiring sheet and sheet 7 number the SD board's plug in opposite directions; the signal names fit sheet 7. The wiring sheet also calls the main
+  board's coax socket J1231 "J8".
+- `empty.py` also lists through-hole pins and some pins of fitted parts, so check the picture.
 
 Results: [fpga-pins.md](../notes/fpga-pins.md), [unpopulated-parts.md](../notes/unpopulated-parts.md), [diode-matrix.md](../notes/diode-matrix.md).

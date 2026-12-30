@@ -171,3 +171,15 @@ doesn't reach — worth keeping in mind as a possible role for the still-unexpla
 consumer once that's pinned down, or it genuinely never gets released in software and something else
 (fixed hardware timing, a one-shot power-on RC delay wired directly to the DSP rather than through the
 CPU) brings the DSP out of reset independently of this GPIO.
+
+## 2026-12-31: RF unit shift register numbers
+
+The all-board netlist has the three registers as IC1301–IC1303 on the RF sheet, as in the parts list. The text that flagged the conflict, moved here:
+
+> **Flagged, not resolved**: [[ic7300-hardware]]'s RF Unit
+> parts-list table (sourced from a separate service-manual screenshot) gives these same 3 RF-unit shift
+> registers as `IC1301`/`IC1302`/`IC1303` instead — a straight designator conflict, not obviously explained by
+> either source retracting the other. That table also reuses `IC1301` a second time for one of the two RF
+> ADCs, an internal collision that suggests its own OCR read may be the less reliable one here, but this isn't
+> confirmed either way — worth checking directly against the schematic sheet (sheet 3 or 13) next time this
+> area is touched.

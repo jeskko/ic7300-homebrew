@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Compare the main board's copper (service manual) with the netlist made from the schematic.
+"""Compare a board's copper (service manual) with the netlist made from the schematic.
 
     crosscheck.py MANUAL.pdf NETLIST.json                      every copper area that joins two schematic nets
+    crosscheck.py MANUAL.pdf NETLIST.json --unit RF            another board (FRONT, RF, TUNER, PA); needs a netlist made with --all
     crosscheck.py MANUAL.pdf NETLIST.json --show IC1301 C763    what the copper joins to each pin of a part
 
 Two parts on one piece of copper must be on one net in the schematic. The opposite isn't checked: a net can
@@ -9,14 +10,17 @@ be in several pieces here, because the inner layers aren't in the manual. Which 
 which isn't printed on the board, so each part is turned the way that agrees best with its neighbours.
 The four-sided packages and the FPGA are placed by hand (PACKAGES, FPGA), each with the only orientation
 that agrees with the schematic; the ADC isn't in the schematic, so its corner is from the pin-1 mark.
+On the other boards only two-pin parts are compared, on both sides, starting from the ground copper.
 """
 import argparse, json, re, sys
 from collections import Counter, defaultdict
 from board import Board
+from netlist import BOARDS
 
 PACKAGES = {'IC301': (64, 'tl'), 'IC1301': (16, 'tr')}       # pins per side, corner of pin 1 on the page
 FPGA = 'IC1351'                                              # 22 x 22 balls, A1 at the bottom left on the page
 ROWS = 'A B C D E F G H J K L M N P R T U V W Y AA AB'.split()
+PAGES = {'MAIN': (53, 54), 'RF': (51, 52), 'TUNER': (49, 50), 'PA': (55, 56), 'FRONT': (47, 48)}
 GROUND = ('GND', 'GND=')                                     # two grounds in the schematic, joined on the board
 
 
@@ -54,7 +58,22 @@ def collect(board):
     return pins, two
 
 
-def compare(net, pins, two):
+def two_pin(board):
+    """reference -> (copper, copper) for the two-pin parts on both sides."""
+    import empty
+    two = {}
+    for side, net in ((board.top, board.net), (board.bot, lambda x, y: (l := board.bot.at(x, y)) and board.find(l + board.off))):
+        for r, b in empty.outlines(side)[0].items():
+            w, h = b[2] - b[0], b[3] - b[1]
+            if re.match(r'^(R|C|EP|L)\d', r) and min(w, h) > 1.2:
+                cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+                ends = ((b[0] + .6, cy), (b[2] - .6, cy)) if w > h else ((cx, b[1] + .6), (cx, b[3] - .6))
+                two[r] = tuple(net(*e) for e in ends)
+    seen = Counter(w.text for side in (board.top, board.bot) for w in side.words)
+    return {r: v for r, v in two.items() if seen[r] == 1}       # the front pages hold several boards with an R1
+
+
+def compare(net, pins, two, ground=None):
     P = net['parts']
     g = lambda t: 'GND' if t in GROUND else t
     on = defaultdict(list)                  # copper -> [(net, part)]
@@ -64,7 +83,10 @@ def compare(net, pins, two):
                 on[c].append((g(q['net']), f'{r}.{no}'))
     ends = {r: [g(q['net']) for q in P[r]['pins']] for r in two if r in P and len(P[r]['pins']) == 2 and all(two[r])}
     votes = {c: Counter(t for t, _ in v) for c, v in on.items()}
-    fit = lambda c, t: 2 * votes.get(c, {}).get(t, 0) - sum(votes.get(c, {}).values())
+    if ground:
+        votes[ground] = Counter(GND=9)
+    share = Counter((c, t) for r, e in ends.items() for c in set(two[r]) for t in set(e))     # parts that touch both: breaks ties
+    fit = lambda c, t: 2 * votes.get(c, {}).get(t, 0) - sum(votes.get(c, {}).values()) + share[c, t] / 100
     todo = set(ends)
     while todo:                             # the clearest part first
         def rank(r):
@@ -83,14 +105,21 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('manual')
     ap.add_argument('netlist')
-    ap.add_argument('--top', type=int, default=53, help='page of the top side')
-    ap.add_argument('--bottom', type=int, default=54, help='page of the bottom side')
+    ap.add_argument('--unit', choices=PAGES, default='MAIN')
     ap.add_argument('--show', nargs='+', metavar='REF')
     ap.add_argument('--cache')
     a = ap.parse_args()
     net = json.load(open(a.netlist))
-    board = Board(a.manual, a.top, a.bottom, a.cache)
-    pins, two = collect(board)
+    board = Board(a.manual, *PAGES[a.unit], a.cache)
+    ground = None
+    if a.unit == 'MAIN':
+        pins, two = collect(board)
+    else:
+        pins, two = {}, {}
+        for r, c in two_pin(board).items():     # the front pages also show the small boards
+            k = [k for k in net['parts'] if k.endswith(f':{r}') and (k.split(':')[0] in (a.unit, *BOARDS) if a.unit == 'FRONT' else k == f'{a.unit}:{r}')]
+            two[k[0] if len(k) == 1 else f'{a.unit}:{r}'] = c
+        ground = Counter(c for r, v in two.items() if ':C' in r for c in v if c).most_common(1)[0][0]
     if a.show:
         there = defaultdict(list)
         for (r, no), c in pins.items():
@@ -105,7 +134,7 @@ def main():
                 o = [t for t in there[c] if t.split('.')[0] != r] if c else []
                 print(f"  {no:>4}  {' '.join(o[:12]) or '-'}{f' ... {len(o)}' if len(o) > 12 else ''}")
         return
-    on, n = compare(net, pins, two)
+    on, n = compare(net, pins, two, ground)
     good = 0
     for c, v in on.items():
         by = defaultdict(list)
@@ -114,7 +143,7 @@ def main():
         good += len(by) == 1 and len(v) > 1
         if len(by) > 1:
             print(' | '.join(f"{t}: {' '.join(r[:6])}{' ...' if len(r) > 6 else ''}" for t, r in sorted(by.items(), key=lambda x: -len(x[1]))))
-    print(f'{n} two-pin parts and {len(pins)} pins of {", ".join([FPGA, *PACKAGES])} compared')
+    print(f'{n} two-pin parts' + (f' and {len(pins)} pins of {", ".join([FPGA, *PACKAGES])}' if pins else '') + ' compared')
     print(f'copper areas with two or more parts: {good} agree with the schematic, {sum(len({t for t, _ in v}) > 1 for v in on.values())} join different nets')
     print('on the board but not in the netlist:', ' '.join(sorted((r for r in two if r not in net['parts']), key=lambda r: (re.sub(r'\d', '', r), int(re.sub(r'\D', '', r))))))
 

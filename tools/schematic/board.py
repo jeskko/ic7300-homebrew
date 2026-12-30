@@ -89,7 +89,38 @@ class Board:
         a, b = np.polyfit(k, v[:, ax], 1)
         return ax, a, b
 
+    def align_by_vias(self):
+        """For pages without usable rulers (several boards on a page): the shift at which most round pads meet."""
+        round_ = lambda side: np.array([p[:2] for p in side.pads if abs(p[2] - p[3]) < 0.1])
+        a, b = round_(self.top), round_(self.bot)
+        tree, best = cKDTree(a), (0,)
+        for sign in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+            q = b * sign
+            step = np.round((a[None] - q[:, None]).reshape(-1, 2)).astype(int)
+            u, n = np.unique(step, axis=0, return_counts=True)
+            for shift in u[np.argsort(-n)[:3]].astype(float):
+                for tol in (1.5, .8, .4):
+                    d, i = tree.query(q + shift)
+                    if (d < tol).any():
+                        shift = shift + np.median((a[i] - q - shift)[d < tol], 0)
+                n_fit = int((tree.query(q + shift)[0] < 0.3).sum())
+                if n_fit > best[0]:
+                    best = n_fit, sign, shift
+        n_fit, (sx, sy), shift = best
+        self.tpad = [p[:2] for p in self.top.pads]
+        self.tree = cKDTree(self.tpad)
+        self.fit = (n_fit, len(b))
+        self.to_top = lambda x, y: (x * sx + shift[0], y * sy + shift[1])
+
     def align(self):
+        try:
+            self.align_by_rulers()
+        except (TypeError, ValueError, np.linalg.LinAlgError):
+            self.fit = (0, 1)
+        if self.fit[0] < self.fit[1] / 2:
+            self.align_by_vias()
+
+    def align_by_rulers(self):
         rt = [self.ruler(self.top, c) for c in 'VH']
         rb = [self.ruler(self.bot, c) for c in 'VH']
         self.mm = lambda x, y: tuple(((x, y)[ax] - b) / a for ax, a, b in rt)      # page point -> V, H in mm (top side)
@@ -105,6 +136,8 @@ class Board:
             q = np.array([to_top(p[0], p[1]) for p in self.bot.pads])
             d, i = self.tree.query(q)
             g = d < tol
+            if not g.any():
+                raise ValueError('the rulers do not line up')
             shift += np.median(np.array(self.tpad)[i[g]] - q[g], 0)
         d, _ = self.tree.query([to_top(p[0], p[1]) for p in self.bot.pads])
         self.fit = (int((d < 0.3).sum()), len(d))

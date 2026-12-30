@@ -71,7 +71,7 @@ almost entirely band-filter/relay switching driven from the main board.
 |---|---|---|
 | IC1031 | BGA2866115 | RF gain-block MMIC amplifier |
 | IC1061 | XC6209F502MR-G | Voltage regulator |
-| IC1301 / IC1302 / IC1303 | SN74AHC595PWR ×3 | 8-bit serial-in/parallel-out shift registers — almost certainly driving the band-pass-filter/antenna relay bank from a handful of main-board control lines, same idiom as the diode-matrix-adjacent GPIO control elsewhere on this radio (see [[diode-matrix]]) |
+| IC1301 / IC1302 / IC1303 | SN74AHC595PWR ×3 | 8-bit serial-in/parallel-out shift registers — almost certainly driving the band-pass-filter/antenna relay bank from a handful of main-board control lines, same idiom as the diode-matrix-adjacent GPIO control elsewhere on this radio (see [[diode-matrix]]). Output bits: [[ic7300-signal-chain]], "Relay/filter band-switching signal chain" |
 | IC1501 | NJM13403V-TE1 | Dual comparator |
 | IC1502 | NJM2904CRB1-TE1 | Dual op-amp |
 
@@ -106,13 +106,14 @@ is a **relay-switched stepped L-network**, not a continuously-variable motor-dri
 
 ### Tuner relay network (living reference)
 
-Each `BU2092FV-E2` drives a fixed group of the network's relays, one active-low output per relay
-(`[signal]RS` naming per the schematic). `TSTBn` latches that chip's shifted-in byte to its outputs.
+Each `BU2092FV-E2` (12 outputs) drives six relays. The relays are latching (EC2-9TNU, two coils), so each one has **two outputs**, set (`...S`) and reset
+(`...R`) ✅ netlist: outputs Q0/Q1 are set/reset of the first relay in the row below, Q2/Q3 of the second, and so on. `TSTBn` latches the shifted-in bits.
+*Corrected 2026-12-31: the table had one output per relay and `NC12RS`→RL2121 in place of `NC1` and `NC2`.*
 
 | Chip | Latch | Outputs → relay |
 |---|---|---|
 | IC2811 | `TSTB1` | `NL0RS`→RL2211+RL2221 (bypass), `NL1RS`→RL2011, `NL2RS`→RL2021, `NL3RS`→RL2031, `NL4RS`→RL2041, `NL5RS`→RL2051 |
-| IC2821 | `TSTB2` | `NL6RS`→RL2061, `NL7RS`→RL2071, `NL8RS`→RL2081, `NL9RS`→RL2091, `NC12RS`→RL2121 |
+| IC2821 | `TSTB2` | `NL6RS`→RL2061, `NL7RS`→RL2071, `NL8RS`→RL2081, `NL9RS`→RL2091, `NC1RS`→RL2111, `NC2RS`→RL2121 |
 | IC2831 | `TSTB3` | `NC3RS`→RL2131, `NC4RS`→RL2141, `NC5RS`→RL2151, `NC6RS`→RL2161, `NC7RS`→RL2171, `NC8RS`→RL2181 |
 | IC2841 | `TSTB4` | `NC9RS`→RL2191, `NCINRS`→RL2251, `NCOUTRS`→RL2261, `NCREDRS`→RL2281, `NATT1RS`→RL1011, `NATT2RS`→RL1021 |
 

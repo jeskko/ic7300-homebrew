@@ -81,8 +81,9 @@ The corner next to J1001 (from the PA) holds a complete unfitted circuit ✅:
 4. Its own three-pin regulator, from the 14 V line.
 
 The output goes to J1801 pin 9, with ground on both sides, and the counter's clear line comes from pin 11. On the main board those are J51 pins 22 and 20,
-**bare pads without a trace** (pin n ↔ 31 − n, checked on supplies, grounds and IREFV). So the CPU could once have measured the transmit frequency at the tuner 🟢.
-In a radio that knows its own frequency that's not needed; it may come from a stand-alone tuner design 🟡.
+**bare pads without a trace** (pin n ↔ 31 − n, checked on supplies, grounds and IREFV). So the CPU could once have measured the transmit frequency at the tuner ✅:
+the general wiring sheet still names these two wires `RFCNT(EXT)` (count) and `CNTRS(EXT)` (reset).
+In a radio that knows its own frequency that's not needed; it may come from a stand-alone tuner design 🟡 ("EXT" would fit that).
 
 ## PA unit
 

@@ -98,6 +98,7 @@ class Sheet:
         self.wires, self.dots, self.buses, self.syms, self.dashed = [], [], [], [], []
         self.warn = []
         self.classify()
+        self.find_relays()
         self.connect()
         self.group()
         self.pins()
@@ -133,6 +134,8 @@ class Sheet:
                 b = bbox(flat)
                 w, h = b[2] - b[0], b[3] - b[1]
                 if not p.stroke:
+                    if s.curved and abs(w - h) < 0.06 and 0.3 < min(w, h) and max(w, h) < 0.42:      # a dot drawn as a disc
+                        self.dots.append(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
                     if max(w, h) < 4:
                         self.fills.append(b)
                     continue
@@ -153,6 +156,7 @@ class Sheet:
                     curved, pts = False, [flat[0], flat[-1]]     # a straight wire written as a curve
                 closed = s.closed or (len(pts) > 3 and near(pts[0], pts[-1], 0.03))
                 if curved:
+                    pts = pts[:1] + [q for p, q in zip(pts, pts[1:]) if not near(p, q, 0.005)]
                     entries.append((order, pts, flat))
                 elif closed and len(pts) == 5 and all(hv(pts[i], pts[i + 1]) for i in range(4)):
                     self.boxes.append((order, b))
@@ -169,7 +173,10 @@ class Sheet:
         self.entries = []
         for order, pts, flat in entries:
             for q, end in ((pts, 0), (pts[::-1], 1)):       # a wire that ends in a curve on a bus
-                if any(pdist(q[-1], a, b) < 0.06 for a, b in self.buses) and not hv(q[-2], q[-1]):
+                onbus = lambda p: any(pdist(p, a, b) < 0.06 for a, b in self.buses)
+                while len(q) > 2 and onbus(q[-1]) and onbus(q[-2]) and hv(q[-2], q[-1]):     # drawn on along the bus
+                    q = q[:-1]
+                if onbus(q[-1]) and not hv(q[-2], q[-1]):
                     node = self.poly(q[:-1], order) if len(q) > 2 else self.dsu.new()
                     if len(q) == 2:
                         self.add_wire(q[0], q[0], node, order)
@@ -177,6 +184,30 @@ class Sheet:
                     break
             else:
                 self.strokes.append((order, 'curve', flat))
+
+    def find_relays(self):
+        """Relays: a dashed frame around square coils and contacts with arrow heads. An arrow that rests on an
+        arm is a closed contact, not a joint."""
+        self.relays = []
+        for d in self.dashed:
+            coils = [b for _, b in self.boxes if inside(b[:2], d) and inside(b[2:], d)
+                     and all(0.8 < v < 1.25 for v in (b[2] - b[0], b[3] - b[1]))]
+            heads = [s for s in self.strokes if s[1] in ('diag', 'shape', 'curve', 'bar') and all(inside(p, d) for p in s[2])]
+            if coils and len(heads) >= 4:
+                self.relays.append((d, coils))
+
+    def rests(self, p):
+        """An end inside a relay with no dot on it."""
+        return any(inside(p, d) for d, _ in self.relays) and not any(near(p, q, 0.08) for q in self.dots)
+
+    def crossing(self, b, m=0.1):
+        """Wires that enter a frame: (end inside, other end, node)."""
+        out = []
+        for w in self.wires:
+            for p, q in ((w.a, w.b), (w.b, w.a)):
+                if inside(p, b, m) and not inside(q, b, m):
+                    out.append((p, q, w.node))
+        return out
 
     def close_boxes(self):
         """Boxes drawn as three sides and a separate fourth one."""
@@ -216,7 +247,7 @@ class Sheet:
 
     # -- 2: which wires are joined ---------------------------------------------------------------
     def connect(self):
-        T = 0.05
+        T = 0.06
         # Free bars (capacitor plates, ground bars, transistor bases) are symbols: both ends touch
         # nothing. Find them first.
         ends = defaultdict(list)
@@ -281,7 +312,7 @@ class Sheet:
             for p in (w.a, w.b):
                 for o in index.at(p, 0.1):
                     if o is not w and pdist(p, o.a, o.b) < T and self.dsu.find(o.node) != self.dsu.find(w.node) \
-                            and not self.passes(index, w, p, o):
+                            and not self.passes(index, w, p, o) and not self.rests(p):
                         self.dsu.join(o.node, w.node)
                         self.tjoins += 1
                         self.warn.append(f'T without dot at {self.pt(p)}')
@@ -296,6 +327,8 @@ class Sheet:
         the two pieces cross o without touching it."""
         if near(p, o.a, 0.05) or near(p, o.b, 0.05) or any(near(p, d, 0.08) for d in self.dots):
             return False
+        if any(near(p, e[0], 0.05) for e in self.entries):      # goes on as the curve into a bus
+            return True
         q = w.b if near(p, w.a, 0.001) else w.a
         for x in index.at(p, 0.1):
             if x is w or x is o:
@@ -418,7 +451,8 @@ class Sheet:
             seen = set()
             for w in self.index.box(s.box, 0.1):
                 for p, q in ((w.a, w.b), (w.b, w.a)):
-                    if not any(pdist(p, a, b) < (0.15 if s.kind == 'arrow' else T) for a, b in s.lines):
+                    if not any(pdist(p, a, b) < (0.15 if s.kind == 'arrow' else T) for a, b in s.lines) \
+                            and not (s.kind == 'arrow' and s.box[3] - s.box[1] < 0.8 and inside(p, s.box) and not inside(q, s.box)):
                         continue
                     if s.kind == 'box' and inside(q, s.box, -0.05) and w.len() > 0.02:
                         continue                    # drawn inside the box
@@ -466,7 +500,7 @@ class Sheet:
                         s.pins.append(dict(node=w.node, at=p, dir=((q[0] - p[0]) / n, (q[1] - p[1]) / n), inner=False))
 
     def connect_again(self):
-        T = 0.05
+        T = 0.06
         index = Grid(4)
         for w in self.wires:
             index.add(bbox([w.a, w.b]), w)
@@ -475,8 +509,10 @@ class Sheet:
                 for o in index.at(p, 0.1):
                     if o is w or pdist(p, o.a, o.b) >= T or self.passes(index, w, p, o):
                         continue
-                    if not (near(p, o.a, T) or near(p, o.b, T)) and self.dsu.find(o.node) != self.dsu.find(w.node) \
-                            and not any(near(p, d, 0.08) for d in self.dots):
+                    mid = not (near(p, o.a, T) or near(p, o.b, T))
+                    if mid and self.rests(p):
+                        continue
+                    if mid and self.dsu.find(o.node) != self.dsu.find(w.node) and not any(near(p, d, 0.08) for d in self.dots):
                         self.warn.append(f'T without dot at {self.pt(p)}')
                     self.dsu.join(o.node, w.node)
         for d in self.dots:

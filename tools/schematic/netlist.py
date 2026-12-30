@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Netlist from the IC-7300 schematic PDF: parts, pins and nets of all sheets, as JSON.
 
-    netlist.py build PDF OUT.json [--first 7 --last 12]    read the sheets, join them, write the netlist (default: MAIN unit)
-    netlist.py part  OUT.json IC1351 [R202 ...]            a part's pins and what each one connects to
-    netlist.py net   OUT.json DCCLK [...]                  everything on a net (any of its names)
+    netlist.py build PDF OUT.json [--all]            read the sheets, join them, write the netlist (default: MAIN unit)
+    netlist.py part  OUT.json IC1351 PA:J301 [...]   a part's pins and what each one connects to
+    netlist.py net   OUT.json DCCLK [...]            everything on a net (any of its names)
+
+The same reference is used on several boards, so parts outside the main unit are written BOARD:REF (boards: FRONT,
+RF, TUNER, PA, and the small ones PHONE, MIC, PBT, RIT, VR, SD). Main unit parts have no prefix. Nets are joined
+through the cables between the boards.
 
 The drawing rules are in extract.py. The output is derived from Icom's schematic: keep it out of git.
 """
@@ -16,10 +20,22 @@ from extract import DSU, REF, Sheet, Grid, bbox, inside, near, pdist
 
 SHEETS = {6: 'FRONT', 7: 'MAIN-1', 8: 'MAIN-2', 9: 'MAIN-3', 10: 'MAIN-4', 11: 'MAIN-5', 12: 'MAIN-6',
           13: 'RF', 14: 'TUNER-1', 15: 'TUNER-2', 16: 'PA-1', 17: 'PA-2'}
+# Small boards drawn inside another unit's sheet: name -> sheet, area (points).
+BOARDS = {'PHONE': ('FRONT', (53, 407, 288, 492)), 'MIC': ('FRONT', (53, 577, 302, 685)), 'PBT': ('FRONT', (323, 154, 418, 205)),
+          'RIT': ('FRONT', (856, 152, 981, 201)), 'VR': ('FRONT', (309, 344, 408, 392)), 'SD': ('MAIN-1', (922, 685, 1127, 778))}
+# Cables, from the two general wiring sheets (pages 1 and 2). With n pins, 'x' = pin 1 goes to pin n, '=' = pin 1 to pin 1.
+# Coax connectors have no pin numbers: 'c' joins the inner conductors (the pin on the side of the symbol).
+CABLES = [('W21', 'J21', 'RF:J1311', 30, 'x'), ('W22', 'J1', 'PA:J301', 40, 'x'), ('W23', 'J51', 'TUNER:J1801', 30, 'x'),
+          ('W24', 'J71', 'FRONT:J601', 40, 'x'), ('W25', 'J101', 'SD:J2', 12, '='), ('W11', 'J761', 'FRONT:J421', 4, '='),
+          ('mic', 'FRONT:J451', 'MIC:J2', 10, 'x'), ('phone', 'FRONT:J401', 'PHONE:J2', 4, '='),
+          ('rit', 'FRONT:J71', 'RIT:J1', 6, 'x'), ('vr', 'FRONT:J61', 'VR:J1', 6, 'x'), ('pbt', 'FRONT:J51', 'PBT:J1', 6, 'x'),
+          ('W7', 'RF:J1001', 'PA:J101', 0, 'c'), ('W3', 'RF:J1071', 'PA:J801', 0, 'c'), ('W1', 'PA:J961', 'TUNER:J1001', 0, 'c'),
+          ('W5', 'J1231', 'RF:J1431', 0, 'c')]
+# J1231 is called J8 on the wiring sheet. That sheet also numbers SD:J2 the other way round than sheet 7, which is used here.
 OTHER = re.compile(r'^(MAIN|TUNER|PA|RF|FRONT)(-\d(,\d)*)?$')
 FITS = {'res': 'R', 'cap': 'C', 'bead': 'EP L R', 'box': 'IC J FI X CP EP MP DS BT S SP MC T RL',
-        'other': 'D Q L X RL S F BT J DS FI CP C IC T R W MC SP', 'circle': 'J CP TP W', 'array': 'R D C'}
-VALUE = re.compile(r'^((TC7|RX-|MAIN-|TUNER-|PA-)\w+|IC\d+|[A-Z]|\d+(\.\d+)?[PUNKMR]?|0|F93|CE-LX|SHORT|JPW|B|F|K|G|S|D|E|C|N\.?C\.?|[A-Z]{2,4}\d{2,}[A-Z0-9]*[A-Z]+\d*[A-Z]*)$')
+        'other': 'D Q L X RL S F BT J DS FI CP C IC T R W MC SP', 'circle': 'J CP TP W', 'array': 'R D C L Q RL', 'relay': 'RL', 'fet': 'Q'}
+VALUE = re.compile(r'^((TC7|L?[12]S[A-Z]?|FTR-|EC2-|LA-|LR-|AS\d\d|DZ\d|SHORT\d|RX-|MAIN-|TUNER-|PA-)\w+|IC\d+|[A-Z]|\d+(\.\d+)?[PUNKMR]?|0|F93|CE-LX|SHORT|JPW|B|F|K|G|S|D|E|C|N\.?C\.?|[A-Z]{2,4}\d{2,}[A-Z0-9]*[A-Z]+\d*[A-Z]*)$')
 PREFIX = re.compile(r'^[A-Z]+')
 
 
@@ -38,6 +54,7 @@ class Named(Sheet):
         super().__init__(pdf, n, cache)
         self.name = SHEETS.get(n) or SHEETS.get(n - 56, f'p{n}')     # +56: the same sheets in the service manual
         self.texts = [t for t in self.texts if t.h < 3.2 or t.vert]
+        self.mend()
         self.pin_numbers()
         self.arrows()
         self.circles()
@@ -45,12 +62,30 @@ class Named(Sheet):
         self.power()
         self.labels()
 
+    def mend(self):
+        """Put references together that the PDF has in pieces (Q 1 5 13)."""
+        flat = sorted((t for t in self.texts if not t.vert), key=lambda t: t.box[0])
+        gone = set()
+        for t in flat:
+            if not re.fullmatch('R|C|Q|D|L|IC|EP|X', t.t):
+                continue
+            for o in flat:
+                if o.t.isdigit() and abs(o.c[1] - t.c[1]) < 0.05 and abs(o.box[0] - t.box[2]) < 0.2:
+                    t.t += o.t
+                    t.box = (*t.box[:2], *o.box[2:])
+                    t.c, t.w = center(t.box), t.box[2] - t.box[0]
+                    gone.add(id(o))
+        self.texts = [t for t in self.texts if id(t) not in gone]
+
     # Pin numbers sit outside the box just above the wire (left of it for vertical pins), names inside.
     def pin_numbers(self):
         cand = []
         tg = Grid(4)
+        # J2 is a plug and never a pin, except on the sheet where the FPGA has a row J
+        ball = sum(bool(re.fullmatch(r'J\d\d?', t.t)) for t in self.texts) > 15
         for t in self.texts:
-            tg.add(t.box, t)
+            if not re.fullmatch(r'EP\d+' if ball else r'(J|EP)\d+', t.t):
+                tg.add(t.box, t)
         for s in self.syms:
             if s.kind == 'box':
                 for p in s.pins:
@@ -93,6 +128,10 @@ class Named(Sheet):
             for p, t in best[1]:
                 p['no'], t.role = t.t, 'no'
                 used.add(id(t))
+        for s in self.syms:             # numbers printed inside the box, as on plugs
+            for p in s.pins:
+                if p.get('no') is None and re.fullmatch(r'\d{1,2}', p.get('name') or ''):
+                    p['no'] = p.pop('name')
 
     @staticmethod
     def perp(p, t):
@@ -153,7 +192,7 @@ class Named(Sheet):
                     if no:
                         t = min(no, key=lambda x: x[0])[1]
                         t.role, p['no'] = 'no', t.t
-                    nm = [(gap(t.box, s.box), t) for t in self.texts if t.role is None and not inside(t.c, b.box)
+                    nm = [(gap(t.box, s.box), t) for t in self.texts if t.role is None and not inside(t.c, b.box) and not re.match(r'EP\d', t.t)
                           and gap(t.box, s.box) < 1.2 and -0.75 < ((t.c[1] - c[1]) if horiz else (t.c[0] - c[0])) < -0.1]
                     if nm:
                         t = min(nm, key=lambda x: x[0])[1]
@@ -163,11 +202,60 @@ class Named(Sheet):
                     s.kind = 'pin'
                     break
 
+    def whole(self, kind, box, pins):
+        """One part out of the symbols in a frame; pins: (name, end inside, end outside, node)."""
+        for s in self.syms:
+            if inside(center(s.box), box, 0.05):
+                s.inarray = True
+        a = type('A', (), {})()
+        a.kind, a.box = kind, box
+        a.pins = [dict(node=n, at=p, dir=(q[0] - p[0], q[1] - p[1]), inner=False, name=t) for t, p, q, n in pins]
+        return a
+
+    def relay_parts(self):
+        """Relay pins: 1com, 1nc (closed as drawn), 1no, 2com, ... and coil1a, coil1b, coil2a, ..."""
+        out = []
+        for d, coils in self.relays:
+            arms = sorted((w for w in self.wires if inside(w.a, d, -0.1) and inside(w.b, d, -0.1) and 0.7 < w.len() < 2.5
+                           and not any(inside(w.a, b, 0.1) or inside(w.b, b, 0.1) for b in coils)), key=lambda w: w.a[::-1])
+            pins = []
+            for p, q, n in self.crossing(d, -0.1):
+                c = [i for i, b in enumerate(sorted(coils)) if inside(p, b, 0.1)]
+                if c:
+                    name = f"coil{c[0] + 1}{'ab'[(q[0] + q[1]) > (p[0] + p[1])]}"
+                elif arms:
+                    k = min(range(len(arms)), key=lambda i: pdist(p, arms[i].a, arms[i].b))
+                    w = arms[k]
+                    name = f'{k + 1}' + ('com' if near(p, w.a, 0.1) or near(p, w.b, 0.1) else 'nc' if pdist(p, w.a, w.b) < 0.1 else 'no')
+                else:
+                    continue
+                pins.append((name, p, q, n))
+            out.append(self.whole('relay', d, pins))
+        return out
+
+    def fets(self):
+        """MOSFET in a circle: the gate ends on the plate, the source is on the side of the small circle."""
+        out = []
+        for c in self.syms:
+            b = c.box
+            if c.kind != 'circle' or not 2.1 < b[2] - b[0] < 2.4:
+                continue
+            small = [s for s in self.syms if s.kind == 'circle' and s is not c and inside(center(s.box), b)]
+            ends = self.crossing(b)
+            if len(small) != 1 or len(ends) != 3:
+                continue
+            m, o = center(b), center(small[0].box)
+            gate = min(ends, key=lambda e: math.dist(e[0], m))
+            s, dr = sorted((e for e in ends if e is not gate), key=lambda e: math.dist(e[0], o))
+            out.append(self.whole('fet', b, [('G', *gate), ('S', *s), ('D', *dr)]))
+        return out
+
     def refs(self):
         """Give every symbol its reference (one-to-one, smallest total distance)."""
-        arrays = []
+        arrays = self.relay_parts() + self.fets()
         for d in self.dashed:           # resistor/diode arrays: symbols in a dashed frame
-            sub = [s for s in self.syms if s.kind in ('res', 'other', 'cap') and inside(center(s.box), d, 0.05)]
+            sub = [s for s in self.syms if s.kind in ('res', 'other', 'cap') and inside(center(s.box), d, 0.05)
+                   and not getattr(s, 'inarray', False)]
             if len(sub) > 1:
                 a = type('A', (), {})()
                 a.kind, a.box, a.sub, a.pins = 'array', d, sub, [p for s in sub for p in s.pins]
@@ -204,6 +292,10 @@ class Named(Sheet):
     def power(self):
         """Supply arrows (open triangles) and named test circles: a net name next to the symbol."""
         self.names = []                 # (node, name, kind)
+        units = [t.box for t in self.texts if t.t == 'UNIT']
+        for t in self.texts:            # "To the PA UNIT" is a note, not a supply called PA
+            if t.role is None and OTHER.match(t.t) and any(gap(t.box, b) < 1.5 for b in units):
+                t.role = 'note'
         for s in self.syms:
             if s.kind in ('gnd/', 'gnd='):
                 for p in s.pins:
@@ -225,8 +317,9 @@ class Named(Sheet):
             entry.setdefault(self.dsu.find(node), []).append((p, q))
         cand = []
         for t in self.texts:
-            if t.role or VALUE.match(t.t) or not re.fullmatch(r"[/A-Z][A-Za-z0-9_/+.*-]*|\d+(R\d+)?V[A-Z]*\d*|[A-Z0-9_/-]+", t.t) or REF.match(t.t):
+            if t.role or VALUE.match(t.t) or not re.fullmatch(r"[/A-Z][A-Za-z0-9_/+.*-]*|\d+(R\d+)?V[A-Z]*\d*|[A-Z0-9_/-]+", t.t):
                 continue
+            ref = REF.match(t.t)        # a signal may look like a reference (L1, R3), but only at a bus
             for w in self.index.box(t.box, 0.5):
                 if t.vert and not w.horiz():
                     d, lap = w.a[0] - t.c[0], min(max(w.a[1], w.b[1]), t.box[3]) - max(min(w.a[1], w.b[1]), t.box[1])
@@ -239,11 +332,26 @@ class Named(Sheet):
                 if 0.1 < d < 0.75 and lap > 0.5 * ln:
                     root = self.dsu.find(w.node)
                     e = min((gap(t.box, (p[0], p[1], p[0], p[1])) for p, q in entry.get(root, ())), default=99)
+                    if ref:
+                        if e > 3:
+                            continue
+                        e = 0
                     cand.append((abs(d - 0.35) + (0 if e < 1.2 else 0.6), e, t, root))
         for c, e, t, root in sorted(cand, key=lambda c: c[0]):
             if t.role is None:
                 t.role = 'label'
                 self.names.append((root, t.t, 'bus' if e < 1.2 else 'wire'))
+
+        # A bus wire still without a name: a name beside its end that also stands on another wire
+        named = {self.dsu.find(n) for n, _, _ in self.names}
+        known = {t for _, t, k in self.names if k == 'bus'}
+        for root, ends in entry.items():
+            if root not in named:
+                ts = [(min(gap(t.box, (*p, *p)) for p, _ in ends), t) for t in self.texts if t.role is None and t.t in known]
+                e, t = min(ts, key=lambda x: x[0], default=(9, None))
+                if e < 1:
+                    t.role = 'label'
+                    self.names.append((root, t.t, 'bus'))
 
     def result(self):
         f = self.dsu.find
@@ -262,7 +370,7 @@ class Named(Sheet):
                     if p['inner']:
                         continue
                     name = p.get('name')
-                    if s.kind != 'box':
+                    if s.kind not in ('box', 'relay', 'fet'):
                         name = self.side(p, b)
                     pins.append(dict(net=f(p['node']), no=p.get('no'), name=name))
             parts.append(dict(ref=getattr(s, 'ref', None), kind=s.kind, sheet=self.name, at=[round(v * self.g) for v in center(b)],
@@ -292,9 +400,20 @@ def read_all(pdf, pages, cache=None):
         return list(ex.map(read, [(pdf, n, cache) for n in pages]))
 
 
+def board(p):
+    """The board a part is on."""
+    for b, (sheet, box) in BOARDS.items():
+        if p['sheet'] == sheet and inside(p['at'], box):
+            return b
+    return re.sub(r'-\d$', '', p['sheet'])
+
+
+def full(b, name): return name if b == 'MAIN' else f'{b}:{name}'
+
+
 def join(sheets):
-    """One netlist from the sheets. Nets join by name (within a unit) at bus entries, wire labels,
-    supply and ground signs, and at sheet-to-sheet arrows (within a unit)."""
+    """One netlist from the sheets. Nets join by name (within a board) at bus entries, wire labels, supply and
+    ground signs, at sheet-to-sheet arrows (within a unit), and pin to pin through the cables between boards."""
     d, ids = DSU(), {}
     def node(s, n):
         k = (s['sheet'], n)
@@ -304,13 +423,23 @@ def join(sheets):
     first, open_ports = {}, []
     unit = lambda sh: re.sub(r'-\d$', '', sh)
     names = defaultdict(Counter)
+    plugs = {c for _, a, b, *_ in CABLES for c in (a, b)}
+    small = {}                          # nets on a small board
+    for s in sheets:
+        for p in s['parts']:
+            p['board'] = board(p)
+            if p['ref'] and full(p['board'], p['ref']) in plugs:        # the line between two plugs is the cable, not a wire
+                p['pins'] = [q for q in p['pins'] if q['no'] or q['name']]
+            if p['board'] in BOARDS:
+                small.update({(s['sheet'], q['net']): p['board'] for q in p['pins']})
+    on = lambda s, n: small.get((s['sheet'], n)) or unit(s['sheet'])
     for s in sheets:
         for n in s['nets']:
             node(s, n)
         for n, t, k in s['names']:
             if k == 'wire':
                 continue                # below, after the arrows
-            key = ('unit', unit(s['sheet']), t)
+            key = ('unit', on(s, n), t)
             if key in first:
                 d.join(first[key], node(s, n))
             first.setdefault(key, node(s, n))
@@ -341,17 +470,23 @@ def join(sheets):
     for s in sheets:
         for n, t, k in s['names']:
             if k == 'wire':
-                key, m = ('unit', unit(s['sheet']), t), node(s, n)
+                key, m = ('unit', on(s, n), t), node(s, n)
                 o = d.find(first.setdefault(key, m))
                 if all({d.find(x), d.find(y)} != {o, d.find(m)} for x, y in bridge):
                     d.join(o, m)
     weight = {'power': 5, 'gnd': 9, 'bus': 3, 'wire': 1}
+    cables = through_cables(d, sheets, node)
     for s in sheets:
         for n, t, k in s['names']:
             names[d.find(node(s, n))][t] += weight[k]
         for p in s['ports']:
             if p['name']:
                 names[d.find(node(s, p['node']))][p['name']] += 2
+    where = defaultdict(set)
+    for s in sheets:
+        for p in s['parts']:
+            for q in p['pins']:
+                where[d.find(node(s, q['net']))].add(p['board'])
     title, used = {}, Counter()
     parts = defaultdict(lambda: dict(sheets=[], pins=[]))
     nets = defaultdict(lambda: dict(names=[], pins=[], nc=False))
@@ -359,6 +494,8 @@ def join(sheets):
         if r not in title:
             best = names[r].most_common(1)
             t = best[0][0] if best else f'N{len(title)}'
+            if where[r] and 'MAIN' not in where[r]:
+                t = full(min(where[r], key=lambda b: (b in BOARDS, b)), t)
             used[t] += 1
             title[r] = t if used[t] == 1 else f'{t}~{used[t]}'
             nets[title[r]]['names'] = sorted(names[r])
@@ -368,7 +505,7 @@ def join(sheets):
         for i, p in enumerate(s['parts']):
             if not p['pins']:
                 continue
-            ref = p['ref'] or f"?{p['kind']}{s['page']}_{i}"
+            ref = full(p['board'], p['ref']) if p['ref'] else f"?{p['kind']}{s['page']}_{i}"
             P = parts[ref]
             P['kind'] = p['kind']
             P['sheets'].append(s['sheet'])
@@ -382,10 +519,76 @@ def join(sheets):
             if p['sheet'] is None or p['name'] is None:
                 nets[name(d.find(node(s, p['node'])))].setdefault('unnamed', []).append(f"{s['sheet']} {p['dir']} {p['sheet']}")
     return dict(parts=dict(sorted(parts.items(), key=lambda x: (re.sub(r'\d', '', x[0]), int(re.sub(r'\D', '', x[0]) or 0)))),
-                nets=dict(nets), open_ports=sorted(open_ports))
+                nets=dict(nets), open_ports=sorted(open_ports), cables=cables)
+
+
+def through_cables(d, sheets, node):
+    """Join nets through the cables whose both ends were read. Returns, per cable, each wire with its names on the two
+    boards (empty if none) as they were before joining, so a cable read the wrong way round shows there. A wire's names
+    are those of its net, of the plug's pin, and of the nets behind one resistor or coil."""
+    at, called, pin, behind = defaultdict(dict), defaultdict(set), defaultdict(set), defaultdict(set)
+    for s in sheets:
+        for n, t, k in s['names']:
+            called[d.find(node(s, n))].add(t)
+        for p in s['ports']:
+            if p['name']:
+                called[d.find(node(s, p['node']))].add(p['name'])
+        for p in s['parts']:
+            if re.match('R\\d|L|EP', p['ref'] or ''):
+                one = defaultdict(list)             # of a resistor pack, each resistor
+                for q in p['pins']:
+                    one[(q['name'] or '')[:-1]].append(d.find(node(s, q['net'])))
+                for v in one.values():
+                    if len(v) == 2:
+                        behind[v[0]].add(v[1])
+                        behind[v[1]].add(v[0])
+            if p['ref']:
+                for q in p['pins']:
+                    if q['no'] and q['name']:
+                        pin[full(p['board'], p['ref']), q['no']].add(q['name'])
+                    # coax: the shield pins are above and below, the inner conductor to the side
+                    at[full(p['board'], p['ref'])][q['no'] or ('in' if q['name'] in ('L', 'R') else q['name'])] = node(s, q['net'])
+    def known(plug, no, v):
+        t = set(called[v]) | pin[plug, no]
+        if not t & {'GND', 'GND='}:
+            t = t.union(*(called[x] for x in behind[v])) - {'GND', 'GND='}
+        return sorted({x.strip('_') for x in t if not REF.match(x) and not x.isdigit()})
+    out, todo = {}, []
+    for w, a, b, n, how in CABLES:
+        if a not in at or b not in at:
+            continue
+        pairs = [('in', 'in')] if how == 'c' else [(str(i), str(n + 1 - i if how == 'x' else i)) for i in range(1, n + 1)]
+        out[w] = dict(ends=[a, b], wires=[])
+        for i, j in pairs:
+            x, y = at[a].get(i), at[b].get(j)
+            out[w]['wires'].append([i, j] + [None if v is None else known(c, k, d.find(v)) for c, k, v in ((a, i, x), (b, j, y))])
+            if x is not None and y is not None:
+                todo.append((x, y))
+    for x, y in todo:
+        d.join(x, y)
+    return out
+
+
+def cables(n):
+    """Compare the names at the two ends of every cable wire."""
+    for w, c in n['cables'].items():
+        same, bad, one, open_ = 0, [], [], 0
+        for i, j, x, y in c['wires']:
+            if x is None and y is None:
+                open_ += 1
+            elif x is None or y is None:
+                one.append(f"{i}-{j} ({' '.join(x or y or ['?'])}, no wire at {c['ends'][x is not None]})")
+            elif set(x) & set(y):
+                same += 1
+            else:
+                bad.append(f"{i}-{j} ({' '.join(x) or 'no name'} / {' '.join(y) or 'no name'})")
+        print(f"{w:<6} {c['ends'][0]} - {c['ends'][1]}: {same} wires with the same name, {open_} unused"
+              + ''.join(f'\n       {t}: ' + ', '.join(v) for t, v in (('other names', bad), ('one end only', one)) if v))
 
 
 def show(n, ref):
+    if ref not in n['parts']:
+        return print(f'{ref}: no such part')
     p = n['parts'][ref]
     print(f"{ref}  {p.get('value', '')}  ({', '.join(dict.fromkeys(p['sheets']))})")
     order = lambda q: (re.sub(r'\d', '', q['no'] or 'zz'), int(re.sub(r'\D', '', q['no'] or '') or 0))
@@ -405,14 +608,17 @@ def main():
         b.add_argument('out')
         b.add_argument('--first', type=int, default=7)
         b.add_argument('--last', type=int, default=12)
+        b.add_argument('--all', action='store_true', help='all units (sheets 6 to 17)')
         b.add_argument('--cache')
     for c in ('part', 'net'):
         b = sub.add_parser(c)
         b.add_argument('file')
         b.add_argument('what', nargs='+')
+    b = sub.add_parser('cables', help='compare the signal names at the two ends of each cable')
+    b.add_argument('file')
     a = ap.parse_args()
     if a.cmd in ('raw', 'build'):
-        r = read_all(a.pdf, range(a.first, a.last + 1), a.cache)
+        r = read_all(a.pdf, range(6, 18) if a.all else range(a.first, a.last + 1), a.cache)
         if a.cmd == 'build':
             r = join(r)
             real = [k for k in r['parts'] if k[0] != '?']
@@ -421,9 +627,13 @@ def main():
         json.dump(r, open(a.out, 'w'), indent=1)
         return
     n = json.load(open(a.file))
+    if a.cmd == 'cables':
+        return cables(n)
     for w in a.what:
         if a.cmd == 'part':
-            show(n, w)
+            for r in [w] + [r for r in n['parts'] if ':' not in w and r.endswith(':' + w)]:     # a bare name: all boards
+                if r in n['parts'] or r == w and not any(k.endswith(':' + w) for k in n['parts']):
+                    show(n, r)
         else:
             for t, v in n['nets'].items():
                 if t == w or w in v['names']:

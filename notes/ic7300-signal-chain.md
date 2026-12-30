@@ -446,13 +446,22 @@ The PA/Tuner/RF-unit block diagram shows **two separate shift-register chains sh
 bus**, each latched by its own strobe: `IC751` (`SN74AHC595PW`, single 8-bit) in the **PA unit**, driving
 `L1S`-`L7S` (the PA's own low-pass filter bank relay selects) and the T/R relay (next section), and `IC1101`-`IC1103` (`SN74AHC595PW`×3, 24
 bits) in the **RF unit**, driving `B0S`-`B12`/`TX` (the 15-filter RX/TX bandpass bank already documented in
-this file's "Precise filter-bank cutoffs" section). **Flagged, not resolved**: [[ic7300-hardware]]'s RF Unit
-parts-list table (sourced from a separate service-manual screenshot) gives these same 3 RF-unit shift
-registers as `IC1301`/`IC1302`/`IC1303` instead — a straight designator conflict, not obviously explained by
-either source retracting the other. That table also reuses `IC1301` a second time for one of the two RF
-ADCs, an internal collision that suggests its own OCR read may be the less reliable one here, but this isn't
-confirmed either way — worth checking directly against the schematic sheet (sheet 3 or 13) next time this
-area is touched.
+this file's "Precise filter-bank cutoffs" section). (*IC1301–IC1303 on the schematic sheet ✅, the
+block diagram's IC1101–IC1103 is a different numbering; settled 2026-12-31, see history*).
+
+Output bits ✅ (netlist, [tools/schematic](../tools/README.md)); QA is the last bit shifted in, QH of the last register the first:
+
+| Register | Strobe | QA QB QC QD QE QF QG QH |
+|---|---|---|
+| RF `IC1301` | `MSTB1` | `B0S` `B1S` `B2S` `B3S` `B4S` `B5S` `B6S` `B7S` |
+| RF `IC1302` | `MSTB1` | `B8S` `B9S` `B10S` `B11S` `B11TXS` `B12S` `B12TXS`, QH not connected |
+| RF `IC1303` | `MSTB1` | `NASBS` `AMS` `HPR2S` `HPR1S` `HPOFS` `HATTS` `HATOFS`, QH not connected |
+| PA `IC751` | `PSTB` | `L1S` ... `L7S`, T/R relay |
+
+The PA's low-pass filters by bit of the `PSTB` byte ✅ (band labels on the PA sheet): 0 = 1.8 MHz, 1 = 3.5/3.8, 2 = 4.63/5/7, 3 = 10/14, 4 = 18/21,
+5 = 24/28, 6 = 50/70 MHz, 7 = T/R relay. Each filter has a relay at both ends. The drive line reaches
+the input-side relay directly, and the output-side relay through the resting contacts and coils of another filter ✅ (3.5 MHz: `L2` → RL920; `L2` → RL840 → L841,
+L842 → RL841 → L931 → RL921). So a filter is only switched in completely while that other one is off.
 
 This is the concrete hardware mechanism behind the
 band-segmented filter selection this file already described from the service-manual text alone — now with
