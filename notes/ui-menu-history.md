@@ -234,3 +234,22 @@ there needs re-checking.
 `screen_desc_0x6d_MY_CALL` (`0x20190694`), `reset_item_0x71_MY_CALL` (`0x20192b0c`),
 `s_my_call_factory_default_10_spaces` (`0x2035962c`); PLATE comments on all of the above with the full
 derivation.
+
+## 2026-12-30: the u8 catalog-index truncation was not harmless (PR #3)
+
+Cristiano (IZ0IEN) reported in PR #3 that the truncation noted on 2026-09-25 makes the flags lookup read the
+wrong byte for the homebrew rows. Checked in the 1.42 disassembly, then live in the emulator on master and on
+the PR build: on master, QUICK offered exactly the Edit/Clear/Default entries predicted from the aliased flag
+bytes on Homebrew Apps (`0x881`) and all 14 picker rows; with the fix, none. The eight stock SD CARD rows were
+the same on both builds. The earlier note's mistake was checking only that the aliased index hit no *real
+record*, not what a consumer would do with the bytes there. Superseded text from `ui-menu.md`:
+
+> The flags' byte 1 was described as "bits for command IDs `0x14`-`0x16`, likely softkey enables". They are
+> QUICK-menu item ids, and a set bit hides the entry.
+>
+> **Correction, 2026-09-25**: indices are **not** cleanly u16 everywhere — one consumer,
+> `FUN_2003fd6c`, truncates a type-3 `val` to a **u8** before using it (`cVar8 = pcVar4[2]`, the low byte
+> only). For `sdk/examples/homebrew-apps-menu/`'s own index `0x881`, the truncated value is `0x81`,
+> confirmed to land on a genuinely blank catalog record in the 1.42 image (no collision with any other
+> slot's own low byte in the `0x81`-`0x92` neighborhood) — harmless there, but version-dependent, and worth
+> checking again before reusing an index above `0xff` against a different firmware release.

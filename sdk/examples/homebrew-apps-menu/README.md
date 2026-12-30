@@ -108,9 +108,9 @@ loader_hook.s`. Fixed and **re-verified through the real UI afterward** (same sc
 example calls the identical wrapper functions): `RPC_WAIT`'s unbounded wait, no SD-ready/recorder-
 busy gate, no `APP.BIN` content validation, cache maintenance unverified on real hardware. One
 finding specific to this example: `homebrew_menu_action`'s catalog index (`0x881`) is read as a
-truncated `u8` by one consumer (`FUN_2003fd6c`) — confirmed harmless in the 1.42 image checked
-(the truncated value, `0x81`, doesn't collide with any other slot's own low byte), but worth
-re-checking against any other firmware version before reusing this technique there.
+truncated `u8` by one consumer (`FUN_2003fd6c`). This was first recorded here as harmless, which
+was wrong: the row gets another address's flags, so QUICK on it offers bogus Edit, Clear and
+Default entries. `sdk/loader/` fixes this (its patch 5); this example is kept as it was.
 
 ## Known limitations
 

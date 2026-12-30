@@ -130,19 +130,26 @@ checked this session against decompiles, listings and byte reads of the 1.42 ima
    own entry leaves it `0`, which is correct (no wrap) and was left unchanged by `sdk/examples/
    homebrew-apps-menu/`'s own patch.
 3. **`g_settings_item_catalog`** `0x2018ed48`: 39 × 20-byte records `{action, query, flags, en, jp}`. The
-   flags low byte is the "kind" used by `settings_list_item_kind_renderer` (0 = plain label); byte 1 (bits
-   for command IDs `0x14`-`0x16`, likely softkey enables) is also read by `FUN_20041448`, one confirmed real
-   consumer beyond the renderer — bytes 2-3 have no confirmed consumer. This is the table earlier notes
+   flags low byte is the "kind" used by `settings_list_item_kind_renderer` (0 = plain label); byte 1
+   hides QUICK-menu entries (below), read through `FUN_20041448` — bytes 2-3 have no confirmed consumer. This is the table earlier notes
    placed "around `0x2018eebc`". **The earlier `{en, jp, cb_action, cb_query, flags}` framing was off by one
    field group**: each name goes with the action/query *before* it. Every consumer uses base `0x2018ed48`
    (literal pools `0x2003fab0`, `0x2004196c`, `0x20086674`, `0x2008abec`).
 
-   **Correction, 2026-09-25**: indices are **not** cleanly u16 everywhere — one consumer,
-   `FUN_2003fd6c`, truncates a type-3 `val` to a **u8** before using it (`cVar8 = pcVar4[2]`, the low byte
-   only). For `sdk/examples/homebrew-apps-menu/`'s own index `0x881`, the truncated value is `0x81`,
-   confirmed to land on a genuinely blank catalog record in the 1.42 image (no collision with any other
-   slot's own low byte in the `0x81`-`0x92` neighborhood) — harmless there, but version-dependent, and worth
-   checking again before reusing an index above `0xff` against a different firmware release.
+   **Flags byte 1 (`+9`) hides QUICK-menu entries**: bit 2 = Edit (item `0x14`), bit 1 = Clear (`0x15`),
+   bit 0 = Default (`0x16`); a set bit hides the entry, so ordinary action rows carry `0x07` ✅ (emulator,
+   2026-12-30). Path: QUICK item predicates → `FUN_20041448` → `FUN_200413c4`, which returns the address of
+   the byte for the row under the cursor (`*(u16*)0x20390222`). The QUICK state is at `0x203dca40`
+   (`+0` open, `+4..+7` visible item ids, `0xff` = none).
+
+   **Indices above `0xff` need a patch.** `FUN_2003fd6c` loads a type-3 `val` with `ldrb` (`0x2003fe28`), and
+   `FUN_200413c4` uses that u8 to find the flags. Stock rows only go up to 38, so stock is unaffected, but
+   the homebrew rows (`0x881`-`0x88f`) read flags `0xa000` bytes too low and got bogus Edit/Clear/Default
+   entries, confirmed live on all 15 rows. Fixed in `sdk/loader/` by `hb_catalog_flags_index` at `0x20041430`
+   (PR #3, found by IZ0IEN). `sdk/examples/homebrew-apps-menu/` still has the bug. The other four callers of
+   `FUN_2003fd6c` don't index the catalog with the truncated value; they only compare it (`0x24`, `0x27`) or
+   ignore it. An index whose low byte is `0x27` would still be taken for "no item". What choosing one of the
+   bogus entries does was not tested.
 
 **SD CARD menu (category 0x18, count 8, list `0x201990bc`)**: Load Setting (3,9) · Save Setting (3,8) ·
 Save Form (2,325) · SD Card Info (1,0x34) · Screen Capture View (3,20) · Firmware Update (3,18) · Format

@@ -13,6 +13,8 @@ Patches, all checked against the expected stock bytes first:
   - main_idle_loop's `bl ui_input_poll_tick` (0x20052f24) -> `bl hb_input_hook` (input grab)
   - ssif0_rx_pump_dx_rec's `bl ssif_rx0L_ring_push36` (0x200606d8) -> `bl hb_audio_hook`
     (RX audio for the app, ABI v4; runs in the tick ISR)
+  - the settings-row flags lookup's index multiply (0x20041430) -> `bl hb_catalog_flags_index`
+    (stock code reads the catalog index as a u8; our rows are 0x881..0x88f)
   - SD CARD menu (g_settings_category_registry[0x18]): 8 -> 9 items, list pointer -> a copy
     with a "Homebrew Apps" row appended, whose catalog record's action is hb_menu_action.
     The list, label and record live in a confirmed-unused padding gap inside the image, so

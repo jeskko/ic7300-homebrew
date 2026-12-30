@@ -43,6 +43,9 @@ PICKER_REGISTRY_STOCK = (1, 0x20199314)
 PICKER_TITLE = 0x2018fe24 + (0x63 - 0x13) * 24 + 8
 PICKER_TITLE_STOCK = 0x2035a4f0          # "PLAYER SET"
 CURRENT_SCREEN = 0x203de17f
+CURSOR = 0x20390222                     # u16, absolute row in the current settings list
+QUICK_MENU = 0x203dca40                 # {u8 open; ...; u8 item[4] at +4, 0xff = none}
+QUICK_DEFAULT = 0x16                    # item ids: 0x14 Edit, 0x15 Clear, 0x16 Default
 SAVED_CURSOR = 0x203de4cc + 0x288 + 0x40 * 4    # the borrowed category's saved cursor
 ROW_Y = (55, 117, 180, 240)
 GR3 = 0xfcff7780
@@ -105,6 +108,37 @@ def picker_labels(emu: Emu) -> list[bytes]:
         val = emu.word(lst + 4 * i) >> 16
         labels.append(emu.cstr(emu.word(CATALOG + val * 20 + 12)))
     return labels
+
+
+def move_cursor(emu: Emu, row: int) -> None:
+    """Turn MULTI until the list cursor is on `row` (paging by touch doesn't move it)."""
+    for _ in range(30):
+        cur = struct.unpack("<H", emu.read(CURSOR, 2))[0]
+        if cur == row:
+            return
+        emu.fp.multi(1 if cur < row else -1)
+        time.sleep(0.35)
+    check(False, f"MULTI moves the cursor to row {row}")
+
+
+def quick_items(emu: Emu, row: int) -> list[int]:
+    """The QUICK menu's items for a settings-list row; [] if the menu doesn't open."""
+    move_cursor(emu, row)
+    emu.press("QUICK", 0.7)
+    state = emu.read(QUICK_MENU, 8)
+    if not state[0]:
+        return []
+    emu.press("EXIT", 0.7)
+    check(emu.read(QUICK_MENU, 1)[0] == 0, "QUICK menu closed again")
+    return [i for i in state[4:] if i != 0xff]
+
+
+def check_quick_on_picker(emu: Emu, rows: int) -> None:
+    """Rows 0x882.. have catalog indices above 0xff; the stock flags lookup truncated those to
+    8 bits and offered bogus Edit/Clear/Default entries (fixed by hb_catalog_flags_index)."""
+    bogus = {r: items for r in range(rows) if (items := quick_items(emu, r))}
+    check(not bogus, f"QUICK offers nothing on any of the {rows} picker rows {bogus or ''}")
+    move_cursor(emu, 0)                     # back to page 1 for the taps that follow
 
 
 def dismiss_dialog(emu: Emu, runtime: dict[str, int], text: bytes, name: str) -> None:
@@ -318,12 +352,17 @@ def main() -> None:
         check(struct.unpack("<2I", emu.read(PICKER_REGISTRY, 8)) == PICKER_REGISTRY_STOCK,
               "borrowed screen is stock before the tap")
 
+        check(quick_items(emu, 2) == [QUICK_DEFAULT],
+              "QUICK on Save Form (a stock value row) offers Default")
+        check(quick_items(emu, 8) == [], "QUICK on Homebrew Apps offers nothing")
+
         emu.touch(150, 55, 3.0)                 # Homebrew Apps
         emu.shot("2-picker")
         check(emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "picker screen is up")
         check(emu.cstr(emu.word(PICKER_TITLE)) == b"HOMEBREW APPS", "titled HOMEBREW APPS")
         labels = picker_labels(emu)
         print(f"     rows: {labels}")
+        check_quick_on_picker(emu, len(labels))
 
         if args.expect_no_apps:
             check(labels == [b"No apps in \\homebrew"], "only the placeholder row")

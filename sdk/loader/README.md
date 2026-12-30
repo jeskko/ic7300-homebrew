@@ -40,6 +40,10 @@ adds what a real app needs:
    becomes `bl hb_audio_hook`. It runs from the 250 µs tick ISR. The hook queues the
    36-sample 48 kHz block for the firmware's own reader as before, then passes it to the
    app's `api->audio_hook`, if set. The runtime wraps this as `hb/audio.h` (12 kHz, gap-filled).
+5. **Catalog index width** (PR #3, by IZ0IEN): the `add r0, r0, r0, lsl #2` at `0x20041430`
+   becomes `bl hb_catalog_flags_index`, which re-reads the row's index as a u16. The stock code
+   cuts it to 8 bits, so our rows (`0x881`–`0x88f`) got another address's flags and the QUICK
+   menu offered bogus Edit/Clear/Default entries on them (`notes/ui-menu.md`).
 
 ## The app picker
 
@@ -154,7 +158,11 @@ python3 sdk/loader/test_emu.py                                # scripted end-to-
 python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bin --sd $D/sdcard.img
 ```
 
-`test_emu.py` scenarios, all passing on 2026-09-25 (`--icount off`):
+Every scenario also presses QUICK on Save Form (offers Default), on Homebrew Apps and on each
+picker row (both offer nothing).
+
+`test_emu.py` scenarios, all passing on 2026-09-25 (`--icount off`); the first three re-run with
+the QUICK checks on 2026-12-30:
 
 | Card | Flags | Checks |
 |---|---|---|
