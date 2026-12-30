@@ -9,9 +9,9 @@ actually use:
   installs as a one-time firmware update) — a GUI "Hello world", a spinning 3D cube, Minesweeper, and
   an SSTV receiver all run in the emulator.
 
-**On a real radio:** Cristiano (IZ0IEN) reports running his
+**On a real radio:** Cristiano (IZ0IEN) reports running
 [IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port), built on this project's loader and SDK, on
-his own European IC-7300 since December 2026, with a live CW decoder as its first application.
+a European IC-7300 since December 2026, with a live CW decoder as its first application.
 
 Underneath both is an extensive set of reverse-engineering notes. For how the RE stands, see
 [notes/status.md](notes/status.md); for the full narrative, the `*-history.md` files.
@@ -28,7 +28,7 @@ path" only ever matters to someone with the radio physically in hand and an SD c
 > **Flashing modified firmware can brick your radio, and no recovery method has been proven.**
 > The builds in this repository have been tested in the emulator only. A firmware derived from the
 > loader is reported to work on one real radio (above), which doesn't show that it's safe on yours,
-> and even there going back to stock firmware hasn't been tried.
+> even though going back to stock firmware with the normal SD-card updater is reported to work there.
 >
 > **Before you flash any modified firmware, prepare and verify a way to re-flash a radio that no
 > longer boots** — and test that method on your unit *before* you need it. Don't rely on the

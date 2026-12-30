@@ -94,10 +94,11 @@ See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/lo
 ## Open / next
 
 - **Phase 0 on real hardware** — reported done by Cristiano (IZ0IEN), 2026-12-12: a repacked 1.42 built on
-  our loader, installed with the stock SD updater, runs on his EU radio
+  our loader, installed with the stock SD updater, runs on an EU radio
   ([IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port), `sdk/roadmap.md` Phase 0). Owner-reported,
-  not reproduced here; this repo's own builds are still emulator-tested only. Still open anywhere: a
-  physical rollback to stock, and recovery of a radio that no longer boots.
+  not reproduced here; this repo's own builds are still emulator-tested only. Going back
+  to stock with the same updater is also reported to work ([PR #3](https://github.com/jeskko/ic7300-homebrew/pull/3), 2026-12-30). Still open
+  anywhere: recovery of a radio that no longer boots.
 - `-icount` stall on heavy SD mounts (use `--icount off` for SD work).
 - The CI-V `27 00` scope-waveform output and fixed-mode (VFO-offset) scope behaviour are not yet checked
   against the fake FPGA.

@@ -93,10 +93,10 @@ phase is done**; only the live hardware test itself remains.
 
 **2026-12-12 — reported done on real hardware, by someone else.** Cristiano (IZ0IEN) installed a
 modified, repacked 1.42 image, built on `sdk/loader/`, on a physical European IC-7300 with the stock
-SD-card updater. He reports that it boots, survives a cold restart and runs apps
-([his report](https://github.com/crisemme/IC7300-ICAP-Port/blob/main/docs/validation/001-first-physical-hardware-validation.md)).
-That is the success criterion above, but owner-reported and not reproduced here. A physical rollback to
-stock is still untried.
+SD-card updater. The report says it boots, survives a cold restart and runs apps
+([validation report](https://github.com/crisemme/IC7300-ICAP-Port/blob/main/docs/validation/001-first-physical-hardware-validation.md)).
+That is the success criterion above, but owner-reported and not reproduced here. On 2026-12-30
+Cristiano also reported going back to stock firmware successfully with the same updater ([PR #3](https://github.com/jeskko/ic7300-homebrew/pull/3)).
 
 **2026-09-24 — the emulator half of this test now passes end to end.** Took a real `7300_142.dat`,
 `cli.py unpack`ed it, changed the version display literal `IC-7300 Ver\x001.42` → `...\x009.99` (a same-
