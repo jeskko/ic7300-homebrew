@@ -101,7 +101,8 @@ building the loader and the full end-to-end test. Worked examples are under `sdk
   `<topic>-history.md` narrative companion — read the active file first. Local RE setup (Ghidra base
   address, the MCP server, firmware/manual paths) is in [notes/re-workflow.md](notes/re-workflow.md).
 - `tools/` — `icom_fw`, a clean firmware (un)packer, plus cross-version verification and
-  disassembly helpers. See [tools/README.md](tools/README.md).
+  disassembly helpers; `tools/schematic` turns the schematic PDF into a netlist and follows copper on the
+  service manual's board drawings. See [tools/README.md](tools/README.md).
 - `emu/` — a minimal Unicorn Engine-based emulator; the fast tool for everything not
   interrupt-dependent. See [emu/README.md](emu/README.md).
 - `qemu-machine/` — the custom QEMU machine (the main emulator). See

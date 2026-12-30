@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Follow copper on the board drawings of the service manual (vector PDF, outer layers only).
 
-The drawing has every trace as a stroke of its real width and every pad and via as a filled shape. This
+The drawing has every trace as a stroke of its real width and pads and vias as filled shapes
+(pads of unfitted parts as small closed strokes). This
 draws just the copper of one side as a bitmap, labels the connected areas, and answers "what touches what".
 Inner layers are not in the manual: a net that leaves through a via is followed to the other side only.
 """

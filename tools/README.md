@@ -226,8 +226,21 @@ earlier session's own by-hand "no English counterpart" claim) are in `notes/diod
 
 # `schematic/` — netlist from the schematic PDF, traces from the board drawings
 
-Needs your own schematic PDF and service manual, plus poppler (`pdftocairo`, `pdftotext`), numpy, scipy and Pillow. The PDFs are vector drawings with real text, so
-nothing is guessed from pixels. **The output is derived from Icom's drawings: keep it in `scratch/`, not in git.**
+| Script | Question it answers |
+|---|---|
+| `netlist.py` | What does the schematic connect to this part or signal? |
+| `crosscheck.py` | Does the main board's copper agree with the schematic? What does the copper join to this part? |
+| `empty.py` | Where are part positions with nothing fitted, and what are they connected to? |
+| `board.py` | Library: what is on this piece of copper? (example below) |
+| `extract.py`, `svgprim.py` | Internals: the drawing rules (wires, dots, symbols), and reading lines and text from the PDF |
+
+**Needs**: your own PDFs, poppler (`pdftocairo`, `pdftotext`, `pdftoppm`), Python with numpy, scipy and Pillow. The PDFs are vector drawings with
+real text, so nothing is guessed from pixels. **The output is derived from Icom's drawings: keep it in `scratch/`, not in git.**
+
+| PDF | Pages |
+|---|---|
+| `SCHEMATIC.pdf`: IC-7300 schematic diagram | 6 front, 7–12 main (MAIN-1 to MAIN-6), 13 RF, 14–15 tuner, 16–17 PA |
+| `MANUAL.pdf`: IC-7300 service manual, board drawings (top, bottom) | 47, 48 display and small boards; 49, 50 tuner; 51, 52 RF; 53, 54 main; 55, 56 PA |
 
 ```
 cd tools/schematic
@@ -236,12 +249,42 @@ python3 netlist.py part ../../scratch/netlist.json IC201 R202          # pins, a
 python3 netlist.py net ../../scratch/netlist.json DCCLK
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json            # schematic against the board's copper
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --show IC1301   # what the copper joins to a part
+python3 empty.py MANUAL.pdf 53 54 --netlist ../../scratch/netlist.json --marked ../../scratch/empty   # empty positions, in red on empty-53.png
 ```
 
-`svgprim.py` reads the PDF's lines and text, `extract.py` has the drawing rules (wires, dots, symbols), `netlist.py` adds names and joins the sheets, `board.py` makes copper areas and
-joins both sides through the vias. `--first 6 --last 17` reads all units, but only the main unit has been checked. Known gaps: 44 small symbols and about 15 references (X1201, Q746, CP121, ...) aren't matched to
-each other, pins of resistor arrays are numbered by position, and only the outer copper layers are in the manual. Results: [../notes/fpga-pins.md](../notes/fpga-pins.md).
+`--cache DIR` (`crosscheck.py`, `empty.py`) keeps the converted pages, which saves time on repeated runs.
 
-`empty.py MANUAL.pdf TOP BOTTOM [--netlist FILE] [--marked OUT]` lists part positions that nothing is fitted to, with the parts on their copper, and
-paints them red on a picture (about 10 s per board). Through-hole pins show up too, so check the picture. It needs one board per page: not for the
-display unit's pages. Results: `notes/unpopulated-parts.md`.
+**Following one trace.** Positions are PDF points (1/72 inch) from the page's top left corner. This starts at one end of R221 and lists the parts on
+that copper (`EP1364 R221 R251`, the DCCLK net):
+
+```python
+from board import Board                       # run in tools/schematic
+from empty import outlines
+
+b = Board('MANUAL.pdf', 53, 54)               # top and bottom page; third argument: cache folder
+box, _ = outlines(b.top)                      # part -> (x0, y0, x1, y1)
+
+def ends(r):                                  # copper under the two ends of a two-pin part
+    x0, y0, x1, y1 = box[r]
+    x, y = (x0 + x1) / 2, (y0 + y1) / 2
+    p = [(x0 + .6, y), (x1 - .6, y)] if x1 - x0 > y1 - y0 else [(x, y0 + .6), (x, y1 - .6)]
+    return [b.net(*q) for q in p]             # 0: no copper there
+
+n = ends('R221')[0]
+print([r for r in box if n in ends(r)], b.vias[n])
+```
+
+To look at a place, cut it out of the page: `pdftoppm -singlefile -png -r 720 -f 53 -l 53 -x X -y Y -W 1000 -H 1000 MANUAL.pdf out`, with X and Y in pixels
+(points × 10 at 720 dpi).
+
+**Limits**
+
+- Only the outer copper layers are in the manual. A trace that goes through a via to an inner layer looks like it ends there.
+- Unfitted parts are in neither the schematic nor the netlist; only the copper shows them.
+- Only the main unit's netlist has been checked. `--first 6 --last 17` reads all units, untested.
+- 44 small symbols and about 15 references (X1201, Q746, CP121, ...) in the netlist aren't matched to each other, and pins of resistor arrays are
+  numbered by position.
+- `empty.py` also lists through-hole pins and some pins of fitted parts, so check the picture. It needs one board per page, so it can't do
+  pages 47 and 48.
+
+Results: [fpga-pins.md](../notes/fpga-pins.md), [unpopulated-parts.md](../notes/unpopulated-parts.md), [diode-matrix.md](../notes/diode-matrix.md).
