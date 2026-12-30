@@ -64,8 +64,8 @@ live-tested in the emulator.
   emulator the stock CPU firmware then repairs the FPGA from a stock update file; not tried on a radio
 - FPGA pins: receive ADC, transmit DAC, clocks and CPU/DSP links are mapped ball by ball from schematic and board copper ([fpga-pins.md](fpga-pins.md)), not
   measured. The FPGA's own logic remains closed
-- Unfitted parts on the main board: a JTAG connector for the DSP (J902), an expansion connector at the FPGA (J1411, with USB) and more, from
-  board copper only ([unpopulated-parts.md](unpopulated-parts.md))
+- Unfitted parts on all boards: a JTAG connector for the DSP (J902), an expansion connector at the FPGA (J1411, with USB), a transmit frequency
+  divider on the tuner unit and more, from board copper only ([unpopulated-parts.md](unpopulated-parts.md))
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
   ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.

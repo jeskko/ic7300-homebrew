@@ -1,8 +1,9 @@
-# Empty part positions on the main board
+# Empty part positions on the boards
 
-Found by listing pads on the top-side board drawing that no part outline covers, and following their copper on the outer layers (2026-12-31).
+Found by listing pads on the board drawings that no part outline covers (`tools/schematic/empty.py`), and following their copper on the outer
+layers (2026-12-31). All boards, both sides. Sections without another unit's name are about the main board.
 None of this is in the schematic. What connects to what is read from copper (✅); purposes are inferred from pinouts (🟢/🟡). Nothing was
-measured on a radio. The PA unit has one too, for `P7_10`: [[ic7300-signal-chain]], "T/R relay".
+measured on a radio.
 
 ## J902: JTAG of the DSP
 
@@ -65,4 +66,38 @@ configured with a PNP; the drawing can't tell.
 ## Small ones
 
 - Empty pull-ups to the DSP's supply at several DSP pins (left and lower side), not matched to pin names yet.
-- Not looked at: bottom side, RF unit, front unit, tuner.
+- J51 (to the tuner): pins 18, 19, 20, 22, 24 and 27 are bare pads ✅.
+- Bottom sides of main, tuner, PA and RF unit: only pins of through-hole parts, and on the RF unit six drawn but unnamed parts near the rear jacks. No
+  empty part positions.
+
+## Tuner unit: frequency divider for the transmitted signal
+
+The corner next to J1001 (from the PA) holds a complete unfitted circuit ✅:
+
+1. The RF line next to J1001 goes through coupling and biasing positions to a 5-pin gate or comparator, which makes a square wave.
+2. A 14-pin part wired like a **74x74**: two flip-flops in a row, divide by 2 and by 4.
+3. A 14-pin part wired like a **74x393**, both counters in a row, divide by up to 256. Empty 0402 positions choose its input (÷1, ÷2, ÷4) and the output
+   (÷2 of the flip-flop, ÷16 or ÷256 of the counter).
+4. Its own three-pin regulator, from the 14 V line.
+
+The output goes to J1801 pin 9, with ground on both sides, and the counter's clear line comes from pin 11. On the main board those are J51 pins 22 and 20,
+**bare pads without a trace** (pin n ↔ 31 − n, checked on supplies, grounds and IREFV). So the CPU could once have measured the transmit frequency at the tuner 🟢.
+In a radio that knows its own frequency that's not needed; it may come from a stand-alone tuner design 🟡.
+
+## PA unit
+
+- **P7_10**: series part and capacitor at J301 pin 17, see [[ic7300-signal-chain]], "T/R relay".
+- **Coax socket** near C158, same footprint as J101 ✅: its centre goes through an empty series position to `FILI`, the amplifier's output **before the low-pass
+  filters** ✅. Test or tap point for the unfiltered output 🟡. Full transmit power is on that line.
+- Spare positions in parallel with parts of the driver and output stage and of the low-pass filters: for tuning the design.
+
+## RF unit
+
+- Next to most capacitors of the 15 band-pass filters there's a second position in parallel, for trimming.
+- At J1431 (cable to the main unit) and J1001 (transmit signal to the PA unit) larger positions in parallel with the series resistors R1432 and R1016.
+- Around IC1502 and Q1511: extra capacitors in parallel with C1565 and C1551 and at Q1511, probably time constants of the power and ALC control 🟡.
+
+## Display unit and small boards
+
+Only filter capacitors at the cable to the main unit (J601), protection parts on the SD card lines, and a few single positions near the microphone and phone parts.
+Two positions next to the front-panel CPU (IC501) weren't followed.

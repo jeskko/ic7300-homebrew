@@ -241,3 +241,7 @@ python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --show IC1301   # wh
 `svgprim.py` reads the PDF's lines and text, `extract.py` has the drawing rules (wires, dots, symbols), `netlist.py` adds names and joins the sheets, `board.py` makes copper areas and
 joins both sides through the vias. `--first 6 --last 17` reads all units, but only the main unit has been checked. Known gaps: 44 small symbols and about 15 references (X1201, Q746, CP121, ...) aren't matched to
 each other, pins of resistor arrays are numbered by position, and only the outer copper layers are in the manual. Results: [../notes/fpga-pins.md](../notes/fpga-pins.md).
+
+`empty.py MANUAL.pdf TOP BOTTOM [--netlist FILE] [--marked OUT]` lists part positions that nothing is fitted to, with the parts on their copper, and
+paints them red on a picture (about 10 s per board). Through-hole pins show up too, so check the picture. It needs one board per page: not for the
+display unit's pages. Results: `notes/unpopulated-parts.md`.
