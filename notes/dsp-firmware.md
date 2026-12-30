@@ -101,6 +101,10 @@ FPGA tag is held back and written last, so a broken FPGA transfer leaves no vali
   then waits without a timeout for reset bits that need the external audio clock, which comes from the FPGA (below). It
   sets up the audio port before the command link, so the DSP would never listen for an update. The DSP core has its own crystal (X901) and the CPU clocks
   the command link, so a DSP image with a changed startup could still take updates with a dead FPGA.
+  It can even make the audio clock itself 🟢 (TI manual SPRUH91D, not tried): the McASP's internal clock AUXCLK is the crystal,
+  12.288 MHz, before the PLL, and 12.288 / 2 = 6.144 MHz is exactly BCLK, / 64 = 96 kHz exactly FRM. Two changed values in `init_mcasp` do it: ACLKXCTL
+  0x81 → 0xA0, AFSXCTL 0x111 → 0x113, AHCLKXCTL stays 0x8001. With PDIR left at 85 the pins stay inputs, so nothing
+  fights the FPGA on the net. Only a fallback for when the external clock is missing: in normal use the DSP must follow the FPGA.
 
 **Safer order of work, if someone does this on a radio**
 
@@ -136,6 +140,11 @@ CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a 
 
 ## Open
 
+- **Unpopulated oscillator circuit** on the board that could supply the audio clock the FPGA now makes (user, from memory of an earlier
+  schematic session; no record in these notes) 🟡. Wanted: its designator, the marked frequency and the net it joins (CPU AUDIO_X1/X2, `MCLK`, or
+  `BCLK_`/`FRM_`). The firmware has matching leftovers, unused because both ports are set as listeners: the DSP's dividers (/2, /2) would give
+  12.288 → 3.072 MHz = 48 kHz × 64, and the CPU's SSICR has divider code 3 (/8 in the SH7264 manual, same register layout; not checked for the RZ/A1H), which gives the same 3.072 MHz from a 24.576 MHz
+  crystal or today's 6.144 MHz from 49.152 MHz.
 - Which FPGA pin drives the audio `MCLK` net (SCKI of IC1001). Same name as the shift-register clock on CPU P2_1, which can't be the same signal: SCKI needs a steady clock.
 - Cache and bus stalls: the real CPU margin can only be measured on hardware.
 - How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).
