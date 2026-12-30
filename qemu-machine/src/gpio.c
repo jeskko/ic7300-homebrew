@@ -293,10 +293,12 @@ static uint64_t rza1h_gpio_read(void *opaque, hwaddr offset, unsigned size)
 
 /*
  * Port-2 serial shift-register bus (2026-09-23, from the user's schematic
- * reading): MDAT (P2_0) = SI, MCK (P2_1) = SCK, DRESH (P2_7) = /G, latch
+ * reading; the rest from the netlist, 2026-12-31): MDAT (P2_0) = SI, MCK
+ * (P2_1) = SCK, DRESH (P2_7) = /G of every register, latch
  * strobes MSTB1 (P2_2) -> IC1301-IC1303 (3x SN74AHC595 in series, RF-unit
- * band-pass filters etc.), PSTB (P2_5) -> IC751 (PA-unit LPF relays), plus
- * MSTB2 (P2_3) / DSTB (P2_4) to further, not yet identified latches. The
+ * band-pass filters etc.), PSTB (P2_5) -> IC751 (PA-unit LPF relays),
+ * MSTB2 (P2_3) -> IC141 (main-unit audio switches), DSTB (P2_4) -> IC121
+ * (12-channel 8-bit D/A converter, 12-bit frames: address, value). The
  * firmware streams it by DMA (FUN_200b5dc0 -> FUN_200b5c60 writes one PSR2
  * word per half clock, MSB first). Nothing downstream is modeled; each latch
  * is decoded into the schematic signal names and logged (RZA1H_DEBUG=sr595).
@@ -304,12 +306,29 @@ static uint64_t rza1h_gpio_read(void *opaque, hwaddr offset, unsigned size)
 static const char *const sr_mstb1_names[24] = {
     "B0S", "B1S", "B2S", "B3S", "B4S", "B5S", "B6S", "B7S",
     "B8S", "B9S", "B10S", "B11S", "B11TXS", "B12S", "B12TXS", NULL,
-    "NSBS", "AMS", "HPR2S", "HPR1S", "HPOFS", "HATTS", "HATOFS", NULL,
+    "NASBS", "AMS", "HPR2S", "HPR1S", "HPOFS", "HATTS", "HATOFS", NULL,
 };
 static const char *const sr_pstb_names[8] = {
     "LPF0.03-2", "LPF2-4", "LPF4-7.3", "LPF7.3-14.35", "LPF14.35-21.45",
     "LPF21.45-33", "LPF33-76", "TRRELAY",
 };
+
+static const char *const sr_mstb2_names[8] = {
+    "AFONS", "SPS", "UMODS", "USQLS", "ASQLS", "HTRAS", NULL, NULL,
+};
+static const char *const sr_dac_names[12] = {
+    "HFID1V", "HFID2V", "DIDV", "IREFV", "POCV", "ICCV",
+    "FANV", "BANV", "REFV", "DRIV", "Ao11(unused)", "Ao12(unused)",
+};
+
+/* IC121 frame: 4 address bits, least significant first, then 8 value bits. */
+static void gpio_dac_log(uint32_t v)
+{
+    int ch = (v >> 11 & 1) | (v >> 9 & 2) | (v >> 7 & 4) | (v >> 5 & 8);
+
+    rza1h_debug("sr595", "DSTB(IC121) latch %03x: %s=%u", v & 0xfff,
+                ch >= 1 && ch <= 12 ? sr_dac_names[ch - 1] : "?", v & 0xff);
+}
 
 static void gpio_sr_log(const char *strobe, uint32_t v, int nbits,
                         const char *const *names)
@@ -337,10 +356,10 @@ static void gpio_p2_update(RZA1HGpioState *s)
         gpio_sr_log("MSTB1(IC1301-1303)", s->sr_shift, 24, sr_mstb1_names);
     }
     if (rise & (1 << 3)) {
-        gpio_sr_log("MSTB2", s->sr_shift, 32, NULL);
+        gpio_sr_log("MSTB2(IC141)", s->sr_shift, 8, sr_mstb2_names);
     }
     if (rise & (1 << 4)) {
-        gpio_sr_log("DSTB", s->sr_shift, 32, NULL);
+        gpio_dac_log(s->sr_shift);
     }
     if (rise & (1 << 5)) {
         gpio_sr_log("PSTB(IC751)", s->sr_shift, 8, sr_pstb_names);

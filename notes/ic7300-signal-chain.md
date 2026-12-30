@@ -404,22 +404,22 @@ diagram just independently re-confirms it, not a new find):
 | `P1_5` | `EDT` | EEPROM I2C data |
 | `P1_6` | `PDV` | Confirmed last session: `VOUT` of `IC361` (`NJU7704F3`) — power-fail/brownout detector input, see [[firmware-update]] |
 | `P1_7` | `PWRK` | Front-panel power key (user's own label; matches earlier finding) |
-| `P1_8` | `VDL` | PA voltage sense |
-| `P1_9` | `IDL` | PA idle-current sense |
-| `P1_10` | `THML` | PA heatsink temperature sense |
-| `P1_11` | `FORL` | Forward power sense |
-| `P1_12` | `REFL` | Reflected power sense |
-| `P1_13` | `ALCL` | ALC level sense |
-| `P1_14` | `TPWRL` | Transmit power level sense |
-| `P1_15` | `SWRL` | SWR sense |
+| `P1_8` | `VDL` | PA supply voltage. CPU analog input 0 ✅, 10-bit value stored at 0x203df19c by 0x200b4e80 |
+| `P1_9` | `IDL` | PA current. CPU analog input 1 ✅, 10-bit value stored at 0x203df19a by 0x200b4e80 |
+| `P1_10` | `THML` | PA temperature (drives the fan). CPU analog input 2 ✅, 10-bit value stored at 0x203df1a0 by 0x200b4e80 |
+| `P1_11` | `FORL` | Forward power, read in transmit only. CPU analog input 3 ✅, 10-bit value stored at 0x203df194 by 0x200b4e80 |
+| `P1_12` | `REFL` | Reflected power; also receiver protection, see "T/R relay". CPU analog input 4 ✅, 10-bit value stored at 0x203df196 by 0x200b4e80 |
+| `P1_13` | `ALCL` | ALC level, read in transmit only. CPU analog input 5 ✅, 10-bit value stored at 0x203df198 by 0x200b4e80 |
+| `P1_14` | `TPWRL` | Tuner power level. CPU analog input 6 ✅, 10-bit value stored at 0x203df1a2 by 0x200b4e80 |
+| `P1_15` | `SWRL` | Tuner SWR level. CPU analog input 7 ✅, 10-bit value stored at 0x203df1a4 by 0x200b4e80 |
 | `P2_0` | `MDAT` | Shift-register serial data — see "relay/filter band-switching" below |
 | `P2_1` | `MCLK` | Shift-register serial clock — same bus as `MDAT` |
 | `P2_2` | `MSTB1` | Shift-register latch strobe for the RF unit's 24-bit chain (3 × 74AHC595). *Corrected 2026-12-30: not `IC751`, see `PSTB`* |
-| `P2_3` | `MSTB2` | Shift-register latch strobe 2 — a second register on the same `MDAT`/`MCLK` bus (RF unit's own filter-bank register, `IC1101`-`IC1103` on the block diagram, uses the identical `MDAT`/`MCK`/`MSTB1`-labeled bus — `MSTB2` most likely selects this one instead) |
-| `P2_4` | `DSTB` | A third shift-register/latch strobe on the same style of bus (exact register not pinned down individually) |
+| `P2_3` | `MSTB2` | Latch strobe of `IC141`, the audio switch register on the main board ✅, see "Audio switches" |
+| `P2_4` | `DSTB` | Load strobe of `IC121`, the 12-channel 8-bit D/A converter on the main board ✅, see "Analog control outputs" |
 | `P2_5` | `PSTB` | Latch strobe of the PA unit's relay register `IC751` ✅ (PA schematic; firmware's 8-bit chain): low-pass filters and T/R relay, see "T/R relay" |
 | `P2_6` | `DRESD` | DSP reset, confirmed prior sessions |
-| `P2_7` | `DRESH` | Not yet traced individually — name suggests a second, related DSP reset/halt-style line, distinct from `DRESD` |
+| `P2_7` | `DRESH` | Output enable (active low) of every shift register: `IC141`, RF `IC1301`-`IC1303`, PA `IC751` ✅. Not a DSP line. The firmware fills the registers, then drives it low (0x2002b070), then releases `DRESD` |
 | `P2_8`-`P2_11` | `BCLK_`/`FRM_`/`DX_REC`/`DR_AF` | SSIF0 audio link to the DSP, confirmed prior sessions |
 | `P3_0`-`P3_3` | `LCD_CLK`/`LCD_VS`/`LCD_HS`/`LCD_DE` | LCD panel timing signals. **Correction (same session, user corrected the block-diagram read)**: these go **directly to the front panel**, not through the FPGA — retracting the "FPGA sits between the main CPU and the LCD" claim below; the FPGA is not part of the LCD path. |
 | `P3_4`/`P3_5` | `BCLK_`/`FRM_` | Same signal *names* as `P2_8`/`P2_9` — almost certainly SSIF1's own bit-clock/frame-sync inputs (SSIF1 shares SSIF0's timing in this pairing mode, per the already-confirmed audio-link finding — this is the CPU-side pin pair that carries that shared clock to SSIF1 specifically, completing the 8-signal SSIF0+SSIF1 link across `P2_8`-`P2_11` and `P3_4`-`P3_7`) |
@@ -432,12 +432,12 @@ diagram just independently re-confirms it, not a new find):
 | `P6_4`-`P6_6`, `P6_8`, `P6_11`-`P6_13`, `P6_15` | `USSENI`/`USKI`/`SDPWS`/`VBUS`/`UCLKS`/`UDTXD`/`UDRXD`(`/UDBSY`)/`UPWS` | **The USB subsystem** — the block diagram shows a `USB HUB` + `USB BRIDGE` + `USB CODEC` cluster fed by exactly this group of `U`-prefixed signals (plus `VBUS`, literally USB bus power sense). Reads as: USB audio (via the CODEC) and a USB-to-serial bridge (very plausibly CI-V-over-USB) combined behind one hub, presented as the single external USB-B port. **Correction, next session**: `P6_12`/`P6_13` specifically are confirmed by code (and now by the user's own PCB layout check) as **`SCIF1`** (the service/calibration link, see [[kernel-rtos]]), not this USB group's own signal — `P6_13` (`UDRXD`/`UDBSY`) is tied on the PCB to `P7_12` (same net) and both go to `IC641` `CP2102` pin 26 (`TXD`, bridge→CPU = `SCIF1` RX); `P6_12` (`UDTXD`) goes to `CP2102` pin 25 (`RXD`, CPU→bridge = `SCIF1` TX, enabled only at runtime — see [[kernel-rtos]]'s "SCIF1 TX/RX pin turnaround" section). This also independently confirms `SCIF1`'s calibration link is reachable over USB via this second `CP2102` channel, not just the REMOTE jack. The rest of this group (`P6_4-6/8/11/15`) is unaffected. |
 | `P6_7` | `LCD_ON` | LCD panel power/enable |
 | `P6_9`/`P6_10`, `P7_11` | `CTXD`/`CRXD`(`/CBSY`) | **Confirmed at both the hardware and code level.** Hardware: `CTXD`/`CRXD`/`CBSY` (main CPU) → `IC701` → `Q711`(`L2SC4081`)/`Q712`(`L2SA1576`) → fans out to **both** the `[REMOTE]` jack directly **and** a USB-side path through `Q691`(`L2SC4081`)/`Q602`(`L2SA1576`) → `IC701`(`TC74VHC04FT`, hex inverter) → `IC691`(`TC7W66FU`, analog switch) → **`IC641` (`CP2102GMR`, a genuine USB-to-UART bridge IC)** — CI-V really is available both over the physical `[REMOTE]` jack and over USB. Code (2026-08-29, 29th session): `P6_9`/`P6_10` are SCIF0's `TxD0`/`RxD0` alt-functions (RZ/A1H manual, base `0xE8007000`); `scif0_civ_rx_isr`→`civ_frame_rx_statemachine` (`0x20010b6c`/`0x2001099c`) is a genuine CI-V `FE`/`FD` byte-framing receiver with real destination-address filtering — proves this is CI-V, not just a hypothesis from pins. **Correction**: `civ_command_dispatch_task` (`0x200b9c00`) turned out NOT to be this protocol's consumer — retracted and renamed `sdcard_file_rpc_dispatch_task` (a generic internal file-access RPC service, confirmed unrelated to CI-V). The real consumer of parsed CI-V frames (the documented frequency/mode/etc. command processor) is still unfound — see [[kernel-rtos]]'s "civ_command_dispatch_task retraction" section for the full trace and open items. |
-| `P6_14` | `PWRS` | Not yet traced individually |
+| `P6_14` | `PWRS` | Enables the regulator `IC216` and goes to the PA unit (J1 pin 26) ✅ netlist |
 | `P7_1`-`P7_6`, `P7_8`/`P7_9` | `TSTB1`-`TSTB4`/`TCLK`/`TDAT`/`PHASEI`/`IMPI` | **Tuner interface** — matches the PA/Tuner block diagram's own `TDAT`/`TCLK`/`TCON`/`TSTB1`-`4`/`IMPI`/`PHASEI` cluster feeding the antenna tuner control logic, alongside `P0_4`'s `TCON` and `P6_2`/`P6_3`'s `EKEY`/`ESTA` |
 | `P7_10` | (none, "NC") | J1 pin 24 to the PA unit. Never used by any firmware version; abandoned T/R relay line, see "T/R relay" |
 | `P7_12` | `UDRXD`(`/UDBSY`) | **Resolved, next session**: ~~same signal name as `P6_13` — likely a second reference/alias to the same USB-bridge receive line on a different pin, or a transcription duplicate; not resolved further~~ — it isn't a duplicate, and it isn't a coincidence either. `scif1_svc_driver_init` activates `P6_13` and `P7_12` **together** (different function codes — 4 on `P6_13`, 7 on `P7_12` — but both with `PMCn` genuinely enabled). **User-confirmed via PCB layout**: `P6_13` and `P7_12` are the literal same net, tied together on the board — both are `SCIF1`'s single RX line (`UDRXD`/`UDBSY`, into `IC641` `CP2102` pin 26/`TXD`), redundantly wired to two CPU pins, not a TX+RX pair. See [[kernel-rtos]]'s "SCIF1 and SCIF5 physical pins resolved" and "SCIF1 TX/RX pin turnaround" sections. |
 | `P8_0`-`P8_15` | `DSPCK`/`DSPR`/`DSPX`/`SCPCK`/`SCPSS`/`CSPR`/`SCPX`/`RTD`/`HSK0`/`HSK1`/`FRWT`/`FPDX`/`DCSX`/`DCSR`/`FPSX`/`FPSR` | All confirmed prior sessions (McASP1 DSP link, RSPI2/FPGA differential I/O, `HSK1` handshake) — `CSPR` here is almost certainly the same signal previously called `SCPR` (`P8_5`), a transcription variant, not a new pin |
-| `P9_0`/`P9_1` | `TXS`/`RXS` | Not yet traced individually — plausibly TX/RX band-state strobes given the naming pattern, unconfirmed |
+| `P9_0`/`P9_1` | `TXS`/`RXS` | `TXS` switches the transmit supplies on the RF and PA units (RF `Q1062`, PA `Q341`) ✅; it is bit 4 of the transmit state, see "Transmit state". `RXS` is high in receive ✅ emulator, but nothing is connected to it ✅ netlist |
 | `P9_2`-`P9_7` | `SFLCK`/`SFLSS`/`SFLD0`/`SFLD1`/`SFLD2`/`SFLD0`(likely `SFLD3`, repeated label) | **The main CPU's own boot/program flash** (`IC391`, `EN25Q64`) — the block diagram shows this exact `SFLSS`/`SFLCK`/`SFLD0`-`SFLD3` naming for `IC391`'s quad-SPI bus, confirming Port 9 carries the CPU's own XIP flash interface (separate from the boot-mode-3 SPI Multi I/O controller signals already documented in [[base-loader]] — worth reconciling which is the real XIP path vs. a secondary/parallel access route if this matters later) |
 
 ### Relay/filter band-switching signal chain (new)
@@ -465,9 +465,8 @@ L842 → RL841 → L931 → RL921). So a filter is only switched in completely w
 
 This is the concrete hardware mechanism behind the
 band-segmented filter selection this file already described from the service-manual text alone — now with
-real CPU pins (`MDAT`/`MCLK`/`MSTB1`/`MSTB2`, plus `DSTB`/`PSTB` for additional latches not individually
-resolved) attached to it. Worth a `body.bin` reference search on `MSTB1`/`MSTB2`'s literal port bits if the
-band-switching logic itself is ever traced.
+real CPU pins (`MDAT`/`MCLK` and a strobe per register) attached to it. In the firmware the wanted register values are at 0x20390700 (24-bit `MSTB1` word,
+`MSTB2` byte, `PSTB` byte), the last sent ones at 0x20390708; 0x200b5cdc builds the bit stream and 0x200b5dc0 sends it by DMA ✅.
 
 ### T/R relay, and the unused CPU line to it (2026-12-30)
 
@@ -487,11 +486,44 @@ band-switching logic itself is ever traced.
   the spare pins.
 - **Don't just bridge the empty position**: in transmit `T9V` puts about 8 V on that node, and the CPU pin is a 3.3 V one.
 
-### Notable non-finding
+### Analog control outputs (`IC121`, `DSTB`) (2026-12-31)
 
-`P1_8`-`P1_15` (`VDL`/`IDL`/`THML`/`FORL`/`REFL`/`ALCL`/`TPWRL`/`SWRL`) read, from their names, like direct
-analog PA-protection measurements — but the MAIN UNIT block diagram shows the *actual* analog readings
-(`AGCV`, `REFL`, etc.) going through dedicated A/D converter chips elsewhere on the board, not raw into
-`Port 1`. **These are more likely fast digital threshold/fault flags** (e.g. "SWR over limit" as a single
-bit) supplementing the slower, precise ADC path, rather than raw analog values read directly by a GPIO
-port — a plausible dual-path protection design, not confirmed by any firmware reference yet.
+One function, 0x200b31b4 (index, value), sets all of them; the values are kept at 0x20415314. Index *i* is converter output Ao(*i*+1). Names from
+the netlist, sources from the 1.42 code. "Live" = seen in the emulator with test values planted.
+
+| Index | Name | Controls | Value comes from |
+|---|---|---|---|
+| 0, 1 | `HFID1V`, `HFID2V` | Bias of the two final transistors | calibration 0x203dee98, 0x203dee99; 0 unless transmit state bit 4 ✅ live |
+| 2 | `DIDV` | Driver bias (`DRIDV`) | calibration 0x203dee9a, same condition ✅ live |
+| 3 | `IREFV` | Tuner reference | worked out at 0x2002c82c ✅ code |
+| 4 | `POCV` | RF unit, power control by its name | 0x203def2b |
+| 5 | `ICCV` | RF unit, current limit by its name | calibration 0x203dee9b + band group (from 0x20062ad4) ✅ live (group 0) |
+| 6 | `FANV` | Fan | temperature steps at 0x2018c576, speeds 76/114/158 (0x2018c58e), started with 114 for a moment ✅ live |
+| 7 | `BANV` | Band voltage for the accessory socket | byte 0x10 of the band table 0x2019b9e8 (24 bytes a row) ✅ live: 192 / 157 / 131 / 0 / 105 / 82 / 57 on 1.9 / 3.6 / 7.1 / 10.12 / 14.1 / 18.1 / 24.9 MHz |
+| 8 | `REFV` | Reference frequency adjustment 🟢 | setting 0x203de513; calibration 0x203dee95 while in adjustment mode ✅ live (setting) |
+| 9 | `DRIV` | Transmit drive | 0x203def2e; forced to 0 by several transmit blocks (0x200b35ac) |
+| 10, 11 | - | Not connected | always 0 |
+
+**Filter change interlock** ✅ code: while transmitting, a new low-pass filter is only selected once `DRIV` is 0 (0x200b61c0), and "no filter" is
+sent for a few ticks first (✅ live). That fits the relay wiring above.
+
+### Audio switches (`IC141`, `MSTB2`) (2026-12-31)
+
+Bits: 0 `AFONS` (audio output on), 1 `SPS`, 2 `UMODS`, 3 `USQLS`, 4 `ASQLS`, 5 `HTRAS`, 6-7 not connected ✅ netlist. Start value 0x21 plus `SPS`.
+`ASQLS` drops when the squelch closes, `ASQLS` and `HTRAS` drop in transmit ✅ live. `SPS` is the inverse of front-panel status byte 0x10 bit 1
+(0x200b5ec4) ✅ code; probably headphones plugged in, since the front CPU has the headphone line `PHK` 🟡.
+
+### RF unit switches seen live (2026-12-31)
+
+Preamp off / 1 / 2 = `HPOFS` / `HPR1S` / `HPR2S`; attenuator on = `HATTS` instead of `HATOFS`; in transmit both are off, which cuts the receiver off ✅.
+
+### Transmit state (2026-12-31)
+
+Byte 0x2039077e (copied to 0x203903f1). The state number 0x203def59 picks it from 0x2033601a: 40 (receive), 80, b0, be, bc, b0, b0.
+
+- Bit 4 drives `TXS` (0x200b7eac) and switches the bias outputs on. Bit 2 marks the state in which drive is allowed. Bit 6 = receive.
+- When 0x203906ef is set, bits 4, 2 and 1 are removed, so there is no transmit supply and no bias. The value comes from the frequency code
+  (0x200b56b0), so it is probably the transmit band limits 🟡.
+- ⚠️ With our test EEPROM that block is set on 14.1 MHz: the emulator "transmits" with state 0xa8 only. With the branch at 0x200b7d90 bypassed in
+  memory it reaches 0xbe, `TXS` goes high and the bias outputs get the calibration values.
+- Going back to receive with `REFL` at 186 or more keeps the receiver disconnected (0x200b7e1c).

@@ -124,11 +124,11 @@ differently from the `NL` group) switch **capacitance** steps; `RL2211`/`RL2221`
 `NL0RS`) bypass the added L/C network entirely (straight-through); `RL1011`/`RL1021` (`NATT1`/`NATT2`)
 bypass TX-related measuring components, plausibly disabled/don't-care during receive. This gives 9
 inductance steps + 9 capacitance steps + a bypass + 2 measurement-bypass relays = the tuner's real
-switched-element inventory — not yet matched against a firmware-side relay-pattern table (see
-`notes/kernel-rtos.md`'s CI-V section for the `tuner_engage_gpio_toggle`/`tuner_start_tuning_sequence`
-code that presumably drives this network; the exact code path that serializes a relay pattern out over
-`TDAT`/`TCLK` hasn't been located yet — the raw `P7` port data register is touched only by the generic
-one-time boot GPIO init, so the runtime path must go through a different (not yet found) indirection).
+switched-element inventory.
+
+**Matched to the firmware ✅ (1.42, code and netlist, 2026-12-31)**: 0x200b3d34 builds four 12-bit words at 0x203906e2, one per chip, two bits (set and
+reset coil) per relay, from 24 target bytes. Byte index = chip x 6 + relay, in the order of the table above. See [[kernel-rtos]] for the serial side.
+
 
 ## Notably absent from this list
 

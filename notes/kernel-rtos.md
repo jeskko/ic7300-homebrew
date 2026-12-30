@@ -161,7 +161,7 @@ Full derivation, search order, and retracted intermediate guesses in the history
   confirmed as literally "the tuner command."
 - **Tuner relay network, bit-level, confirmed against the schematic (2026-09-09)**: `TSTB1`=`P7_1`,
   `TSTB2`=`P7_2`, `TSTB3`=`P7_5`, `TSTB4`=`P7_6`, `TCLK`=`P7_3`, `TDAT`=`P7_4`, `TOE`=`P7_7`;
-  `PHASEI`/`IMPI` read as `P7_8` (unconfirmed whether genuinely shared/muxed or a transcription slip).
+  `PHASEI`=`P7_8`, `IMPI`=`P7_9`, two separate comparator outputs of tuner `IC1701` (✅ netlist).
   `TCLK`/`TDAT` are **not** bit-banged — `tuner_relay_serial_bus_init` (`FUN_200b3a30`) routes
   `P7_3`/`P7_4` to a real on-chip serial-shift peripheral at `0xE800A800`-`0xE800A814` (register shape
   matches RSPI2's poll-then-write pattern, not yet identified against the RZ/A1H manual). `TSTB1`-`4`

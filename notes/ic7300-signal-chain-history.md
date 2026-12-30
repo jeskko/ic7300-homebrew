@@ -183,3 +183,41 @@ The all-board netlist has the three registers as IC1301–IC1303 on the RF sheet
 > ADCs, an internal collision that suggests its own OCR read may be the less reliable one here, but this isn't
 > confirmed either way — worth checking directly against the schematic sheet (sheet 3 or 13) next time this
 > area is touched.
+
+
+## 2026-12-31: netlist against the firmware
+
+The netlist names every control line, so the pins below could be matched to code and checked live (`RZA1H_DEBUG=sr595`). Text replaced in the current note:
+
+> | `P1_8` | `VDL` | PA voltage sense |
+> | `P1_9` | `IDL` | PA idle-current sense |
+> | `P1_10` | `THML` | PA heatsink temperature sense |
+> | `P1_11` | `FORL` | Forward power sense |
+> | `P1_12` | `REFL` | Reflected power sense |
+> | `P1_13` | `ALCL` | ALC level sense |
+> | `P1_14` | `TPWRL` | Transmit power level sense |
+> | `P1_15` | `SWRL` | SWR sense |
+> | `P2_3` | `MSTB2` | Shift-register latch strobe 2 — a second register on the same `MDAT`/`MCLK` bus (RF unit's own filter-bank register, `IC1101`-`IC1103` on the block diagram, uses the identical `MDAT`/`MCK`/`MSTB1`-labeled bus — `MSTB2` most likely selects this one instead) |
+> | `P2_4` | `DSTB` | A third shift-register/latch strobe on the same style of bus (exact register not pinned down individually) |
+> | `P2_7` | `DRESH` | Not yet traced individually — name suggests a second, related DSP reset/halt-style line, distinct from `DRESD` |
+> | `P6_14` | `PWRS` | Not yet traced individually |
+> | `P9_0`/`P9_1` | `TXS`/`RXS` | Not yet traced individually — plausibly TX/RX band-state strobes given the naming pattern, unconfirmed |
+> ### Notable non-finding
+> 
+> `P1_8`-`P1_15` (`VDL`/`IDL`/`THML`/`FORL`/`REFL`/`ALCL`/`TPWRL`/`SWRL`) read, from their names, like direct
+> analog PA-protection measurements — but the MAIN UNIT block diagram shows the *actual* analog readings
+> (`AGCV`, `REFL`, etc.) going through dedicated A/D converter chips elsewhere on the board, not raw into
+> `Port 1`. **These are more likely fast digital threshold/fault flags** (e.g. "SWR over limit" as a single
+> bit) supplementing the slower, precise ADC path, rather than raw analog values read directly by a GPIO
+> port — a plausible dual-path protection design, not confirmed by any firmware reference yet.
+> (`MDAT`/`MCLK`/`MSTB1`/`MSTB2`, plus `DSTB`/`PSTB` for additional latches not individually
+> resolved) attached to it. Worth a `body.bin` reference search on `MSTB1`/`MSTB2`'s literal port bits if the
+> band-switching logic itself is ever traced.
+
+From `ic7300-hardware.md` (tuner relays):
+
+> switched-element inventory — not yet matched against a firmware-side relay-pattern table (see
+> `notes/kernel-rtos.md`'s CI-V section for the `tuner_engage_gpio_toggle`/`tuner_start_tuning_sequence`
+> code that presumably drives this network; the exact code path that serializes a relay pattern out over
+> `TDAT`/`TCLK` hasn't been located yet — the raw `P7` port data register is touched only by the generic
+> one-time boot GPIO init, so the runtime path must go through a different (not yet found) indirection).

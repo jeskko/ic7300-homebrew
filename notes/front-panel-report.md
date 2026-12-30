@@ -33,7 +33,7 @@ scanners diff against to find what changed.
 | 0x00 | unknown | — | no reader found | ✅ (negative result) |
 | 0x01–0x0c | front-CPU version | ASCII, bytes 1–3 shown as `d.dd` | latched at 0x2002af94 | ✅ |
 | 0x0d–0x11 | key bitfield, 40 bits | active-high; bit *n* = byte `0x0d+n/8` bit `n%8` | `scif3_key_bitfield_scan_and_resolve` (0x2002fbc8), one byte/tick, rotating, lowest newly-set bit per byte only; table 0x2018d980 | ✅ |
-| 0x10 b0/b1 | two status flags | single bits | b0 read at 0x2006562c; b1 at 0x200209f0 → 0x203def00+0x2af and 0x200b5ec4 | 🟡 meaning unknown |
+| 0x10 b0/b1 | two status flags | single bits | b0 read at 0x2006562c; b1 at 0x200209f0 → 0x203def00+0x2af and 0x200b5ec4, which sets the audio switch `SPS` to its inverse ([[ic7300-signal-chain]]) | 🟡 b1 probably headphones plugged in; b0 unknown |
 | 0x12 | unknown | — | no reader found | ✅ (negative result) |
 | 0x13 | touch tag | 0 = calibrated pixel coords; 1 = raw coords (calibration only); other = no touch | `FUN_200640c8` (returns 9999/9999 on tag mismatch) | ✅ |
 | 0x14–0x15 | touch X | BE16, pixels 0..479 (tag 0) or raw 12-bit (tag 1) | | ✅ |
