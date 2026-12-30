@@ -46,6 +46,9 @@ DONE (VIS 56, 256 lines), and compares the image in guest RAM with `host_test`'s
 same file. EXIT must clear the hook. Without `-icount` the guest falls behind and about 19% of
 the audio blocks are lost.
 
+On a busy computer the test can stay at LISTENING: audio blocks are lost even with `-icount` (8–20% seen at load 9–17), and
+with them the picture's start code. Look at the "lost blocks" line, and run it on one idle core: `taskset -c N python3 ...`.
+
 ## Audio gaps
 
 Even under `-icount`, the emulated firmware's own pump misses about 0.1–0.4% of the 0.75 ms
