@@ -8,13 +8,17 @@ stamped inside that step's window. Log timestamps are g_get_monotonic_time(), th
 clock as Python's time.monotonic().
 
 Usage: civ_dsp_sweep.py [--addr 0x94] [--settle S] [--out FILE]
-Steps are the STEPS table below: (label, CI-V bytes).
+Steps are the STEPS table below: (label, CI-V bytes), or a JSON list of the same given with --steps.
+In a JSON file, ["probe", n] reads set-mode item 1A 05 n, writes a few other values, then restores it.
+The EEPROM image is copied first, so a sweep never changes the project's one.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -121,7 +125,7 @@ STEPS: list[tuple[str, tuple[int, ...]]] = [
     ('tuner off', (0x1c, 0x01, 0x00,)),
 ]
 
-LOG_RE = re.compile(r"\[rza1h:(\w+) t=([0-9.]+)\] (.*)")
+LOG_RE = re.compile(r"\[rza1h:(\w+) t=([0-9.]+)[^\]]*\] (.*)")
 
 
 def main():
@@ -132,32 +136,59 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--debug", default="dsp", help="RZA1H_DEBUG devices to log and collect")
     ap.add_argument("--only", help="regex: run only steps whose label matches")
+    ap.add_argument("--steps", help="JSON step list to use instead of STEPS")
     args = ap.parse_args()
+    steps = json.loads(Path(args.steps).read_text()) if args.steps else STEPS
 
     tmp = Path(tempfile.mkdtemp(prefix="civsweep"))
     sock, log = tmp / "civ.sock", tmp / "qemu.log"
+    eeprom = tmp / "eeprom.img"
+    shutil.copy(HERE / "riic2_eeprom.img", eeprom)
     env = dict(**__import__("os").environ, RZA1H_DEBUG=args.debug)
     proc = subprocess.Popen(
         [str(QEMU), "-M", "rz-a1h", "-nographic", "-kernel", str(FLASH), "-monitor", "none",
-         "-global", f"rza1h-riic.image={HERE / 'riic2_eeprom.img'}",
+         "-global", f"rza1h-riic.image={eeprom}",
          "-icount", "shift=1,sleep=off",
          "-chardev", f"socket,id=civ,path={sock},server=on,wait=off", "-serial", "chardev:civ"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(log, "w"), env=env)
     results = []
     try:
-        time.sleep(0.5)
+        while not sock.exists() and proc.poll() is None:
+            time.sleep(0.1)
+        time.sleep(0.2)
         c = Civ(str(sock), radio=args.addr)
         t0 = time.time()
-        while time.time() - t0 < 60 and not c.cmd(0x03, timeout=0.5):
+        while time.time() - t0 < 90 and not c.cmd(0x03, timeout=2.0):
             time.sleep(0.5)
         time.sleep(3)  # let boot-time traffic finish
-        for label, cmd in STEPS:
-            if args.only and not re.search(args.only, label):
-                continue
+        results.append(("boot", (), [], 0, time.monotonic()))
+
+        def do(label, cmd):
             a = time.monotonic()
-            reply = c.cmd(*cmd, timeout=1.0)
+            reply = c.cmd(*cmd, timeout=4.0)                    # slow host: the reply can take over a second
             time.sleep(args.settle)
             results.append((label, cmd, reply, a, time.monotonic()))
+            return reply
+
+        for label, cmd in steps:
+            if args.only and not re.search(args.only, label):
+                continue
+            if label == "probe":
+                item = (0x1A, 0x05, int(f"{cmd // 100:02d}", 16), int(f"{cmd % 100:02d}", 16))
+                r = c.cmd(*item, timeout=4.0)
+                if not r or len(r[0]) < 7:
+                    continue
+                old = r[0][6:]                                  # E0 94 1A 05 hh ll data
+                if len(old) == 1:
+                    new = [bytes([v]) for v in (0, 1, 2, 3, 4, 5, 9, 0x10) if v != old[0]]
+                elif len(old) == 2:
+                    new = [bytes([int(f"{v // 100:02d}", 16), int(f"{v % 100:02d}", 16)]) for v in (0, 50, 128, 200, 255)]
+                else:
+                    continue
+                for v in [*new, old]:
+                    do(f"item {cmd:04d} = {v.hex()} (was {old.hex()})", (*item, *v))
+            else:
+                do(label, cmd)
     finally:
         proc.terminate()
         proc.wait(timeout=10)

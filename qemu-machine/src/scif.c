@@ -311,6 +311,13 @@ struct RZA1HScifState {
     /* CI-V bus echo (channel 0 only, 2026-09-24): the last transmitted byte, fed back into RX
      * when its byte time ends -- see rza1h_scif_tx_complete. */
     int      echo_byte;   /* -1 = none */
+    /* Channel 0 host input queue (2026-12-30): bytes from the chardev are handed to the
+     * guest one byte time apart in *virtual* time. Without it the gap between two bytes of
+     * one CI-V frame was however long the host's main loop took, which on a busy host is
+     * long enough in guest time for the firmware to drop the frame (about 4 of 5 lost). */
+    uint8_t  hostq[256];
+    unsigned hostq_len;
+    QEMUTimer *hostq_timer;
 };
 
 #define REG_SMR  0x00
@@ -1327,6 +1334,46 @@ static const MemoryRegionOps rza1h_scif_ops = {
     .endianness = DEVICE_LITTLE_ENDIAN,
 };
 
+#define HOSTQ_BYTE_NS 521000   /* 10 bits at 19200 Bd */
+
+static void rza1h_scif_receive(void *opaque, const uint8_t *buf, int size);
+
+static void rza1h_scif_hostq_tick(void *opaque)
+{
+    RZA1HScifState *s = RZA1H_SCIF(opaque);
+
+    /* hold off while the guest has not read the last byte or is transmitting (bus busy) */
+    if (s->hostq_len && !s->rx_pending && !s->tx_busy && s->echo_byte < 0 &&
+        (s->scr & SCR_RE)) {
+        uint8_t b = s->hostq[0];
+
+        memmove(s->hostq, s->hostq + 1, --s->hostq_len);
+        rza1h_scif_receive(s, &b, 1);
+        qemu_chr_fe_accept_input(&s->chr);
+    }
+    if (s->hostq_len) {
+        timer_mod(s->hostq_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + HOSTQ_BYTE_NS);
+    }
+}
+
+static int rza1h_scif_hostq_can_receive(void *opaque)
+{
+    RZA1HScifState *s = RZA1H_SCIF(opaque);
+
+    return (s->scr & SCR_RE) ? (int)(sizeof(s->hostq) - s->hostq_len) : 0;
+}
+
+static void rza1h_scif_hostq_receive(void *opaque, const uint8_t *buf, int size)
+{
+    RZA1HScifState *s = RZA1H_SCIF(opaque);
+
+    memcpy(s->hostq + s->hostq_len, buf, size);
+    s->hostq_len += size;
+    if (!timer_pending(s->hostq_timer)) {
+        timer_mod(s->hostq_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + HOSTQ_BYTE_NS);
+    }
+}
+
 static int rza1h_scif_can_receive(void *opaque)
 {
     RZA1HScifState *s = RZA1H_SCIF(opaque);
@@ -1405,6 +1452,8 @@ static void rza1h_scif_reset(DeviceState *dev)
     s->bus_tx_len = -1;
     s->tx_busy = false;
     s->echo_byte = -1;
+    s->hostq_len = 0;
+    timer_del(s->hostq_timer);
     s->scif5_cmd_pos = 0;
     fake_dsp_reset(&s->dsp);
     ptimer_transaction_begin(s->tx_timer);
@@ -1423,8 +1472,14 @@ static void rza1h_scif_realize(DeviceState *dev, Error **errp)
 {
     RZA1HScifState *s = RZA1H_SCIF(dev);
 
-    qemu_chr_fe_set_handlers(&s->chr, rza1h_scif_can_receive,
-                             rza1h_scif_receive, NULL, NULL, s, NULL, true);
+    s->hostq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, rza1h_scif_hostq_tick, s);
+    if (s->channel == 0) {
+        qemu_chr_fe_set_handlers(&s->chr, rza1h_scif_hostq_can_receive,
+                                 rza1h_scif_hostq_receive, NULL, NULL, s, NULL, true);
+    } else {
+        qemu_chr_fe_set_handlers(&s->chr, rza1h_scif_can_receive,
+                                 rza1h_scif_receive, NULL, NULL, s, NULL, true);
+    }
 
     s->tx_timer = ptimer_init(rza1h_scif_tx_complete, s,
                               PTIMER_POLICY_NO_IMMEDIATE_TRIGGER |
