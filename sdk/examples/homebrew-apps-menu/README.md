@@ -22,10 +22,10 @@ Tapping it opens `C:\IC-7300\APP.BIN` from the SD card, reads it, and runs it �
 `sd-card-app`'s own mechanism, just triggered by a real menu tap instead of a key combo.
 `sd-card-app/app_main.s` is reused **completely unmodified** as the loaded app.
 
-## How it's installed — two data patches, no instruction touched
+## How it's installed — two data patches and one instruction
 
-Unlike the other two examples (which retarget one `main_idle_loop` instruction), this one only
-ever changes **data**, found by tracing the real menu-list engine (`notes/ui-menu.md`'s "SET-style
+Unlike the other two examples (which retarget one `main_idle_loop` instruction), the row itself
+is only **data**, found by tracing the real menu-list engine (`notes/ui-menu.md`'s "SET-style
 settings-list engine" section, traced the same day):
 
 - **`g_settings_category_registry[0x18]`** (`0x20199500`, the SD CARD menu's own entry): item
@@ -35,6 +35,10 @@ settings-list engine" section, traced the same day):
   0x2019975c`), inside a padding gap confirmed unused by anything else: `{action =
   homebrew_menu_action, query = NULL (always selectable), flags = 0x00010700 (copied from the
   real "Format" row), en = jp = "Homebrew Apps"}`.
+- **One instruction** (added 2026-12-30): `0x20041430`, `add r0, r0, r0, lsl #2` →
+  `bl catalog_flags_index`. The stock flags lookup reads the catalog index as a `u8`, so row
+  `0x881` got another address's flags and QUICK on it offered bogus Edit, Clear and Default
+  entries. The same fix as in `sdk/loader/` (PR #3, by IZ0IEN).
 
 **Revised in an adversarial review pass**: the new 9-entry list and the "Homebrew Apps" label text
 now live in the same read-only padding gap as the catalog record itself (`build.py` copies their
@@ -42,9 +46,10 @@ byte content out of the assembled hook and into the firmware image directly), no
 appended-RAM linked addresses. Reasoning: this menu is also the Firmware Update recovery path — if
 the appended-RAM region were ever found unsafe the way an earlier address in this same region was,
 a list/label living there would mean the *entire SD CARD menu* renders garbage, not just this one
-new row. Only the new row's own `action` pointer still has to point into appended code (there's no
-room in the padding gap for the actual open/read/close logic); every other row's own data, and the
-menu's own rendering, is unaffected even in that scenario now.
+new row. The new row's own `action` pointer still has to point into appended code (there's no
+room in the padding gap for the actual open/read/close logic), and since 2026-12-30 so does the
+flags lookup that QUICK uses on action rows. Every other row's own data, and the menu's own
+rendering, is unaffected even in that scenario now.
 
 `homebrew_menu_action` (`menu_hook.s`) is called with **no arguments** — the exact convention
 `settings_list_activate_row` uses to tail-call any type-3 row's action — and just does
@@ -106,11 +111,10 @@ loader_hook.s`. Fixed and **re-verified through the real UI afterward** (same sc
 
 **Not fixed, documented as open risks** (same as `sd-card-app`, inherited unchanged since this
 example calls the identical wrapper functions): `RPC_WAIT`'s unbounded wait, no SD-ready/recorder-
-busy gate, no `APP.BIN` content validation, cache maintenance unverified on real hardware. One
-finding specific to this example: `homebrew_menu_action`'s catalog index (`0x881`) is read as a
-truncated `u8` by one consumer (`FUN_2003fd6c`). This was first recorded here as harmless, which
-was wrong: the row gets another address's flags, so QUICK on it offers bogus Edit, Clear and
-Default entries. `sdk/loader/` fixes this (its patch 5); this example is kept as it was.
+busy gate, no `APP.BIN` content validation, cache maintenance unverified on real hardware.
+
+The truncated catalog index was first recorded here as harmless, which was wrong. It is fixed
+now (the instruction patch above).
 
 ## Known limitations
 

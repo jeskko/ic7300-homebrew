@@ -146,7 +146,7 @@ checked this session against decompiles, listings and byte reads of the 1.42 ima
    `FUN_200413c4` uses that u8 to find the flags. Stock rows only go up to 38, so stock is unaffected, but
    the homebrew rows (`0x881`-`0x88f`) read flags `0xa000` bytes too low and got bogus Edit/Clear/Default
    entries, confirmed live on all 15 rows. Fixed in `sdk/loader/` by `hb_catalog_flags_index` at `0x20041430`
-   (PR #3, found by IZ0IEN). `sdk/examples/homebrew-apps-menu/` still has the bug. The other four callers of
+   (PR #3, found by IZ0IEN), and the same way in `sdk/examples/homebrew-apps-menu/`. The other four callers of
    `FUN_2003fd6c` don't index the catalog with the truncated value; they only compare it (`0x24`, `0x27`) or
    ignore it. An index whose low byte is `0x27` would still be taken for "no item". What choosing one of the
    bogus entries does was not tested.

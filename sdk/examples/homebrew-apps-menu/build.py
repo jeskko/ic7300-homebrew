@@ -60,6 +60,10 @@ NEW_LABEL_ROM_ADDR = NEW_LIST_ROM_ADDR + 36     # 0x20199794
 GAP_END = 0x201998cc
 FORMAT_FLAGS = 0x00010700           # copied from the real "Format" row's own flags field
 
+# The settings-row flags lookup's index multiply: the stock index there is a u8, ours is 0x881.
+CATALOG_FLAGS_SITE = 0x20041430
+CATALOG_FLAGS_ORIG = 0xe0800100     # add r0, r0, r0, lsl #2
+
 
 def run(*args: str) -> None:
     subprocess.run(args, check=True, cwd=HERE)
@@ -91,6 +95,12 @@ def poke_bytes(body: bytearray, addr: int, data: bytes) -> None:
     body[off:off + len(data)] = data
 
 
+def arm_bl(site: int, target: int) -> int:
+    off = (target - (site + 8)) >> 2
+    assert -(1 << 23) <= off < (1 << 23)
+    return 0xeb000000 | (off & 0xffffff)
+
+
 def check_word(body: bytes, addr: int, expected: int) -> None:
     off = addr - BODY_BASE
     got = struct.unpack_from("<I", body, off)[0]
@@ -107,9 +117,8 @@ def build(container_in: Path, container_out: Path, app_out: Path) -> None:
     scratch = HERE / "build"
     scratch.mkdir(exist_ok=True)
 
-    # 1. Assemble the menu hook (goes into the firmware, appended -- no call-site patch this
-    #    time, this example only ever touches data) and the app (goes on the SD card, byte-
-    #    identical to sd-card-app's own APP.BIN -- same source file, same link address).
+    # 1. Assemble the menu hook (goes into the firmware, appended) and the app (goes on the SD
+    #    card, byte-identical to sd-card-app's own APP.BIN -- same source, same link address).
     menu_hook_bin, hook_syms = assemble_at(HERE / "menu_hook.s", HOOK_ADDR, scratch / "menu_hook.bin")
     print(f"menu_hook.s -> {len(menu_hook_bin)} bytes at {HOOK_ADDR:#x}")
     action_addr = hook_syms["homebrew_menu_action"]
@@ -142,6 +151,7 @@ def build(container_in: Path, container_out: Path, app_out: Path) -> None:
     # 4. Sanity-check the existing bytes before patching.
     check_word(body, REGISTRY_SD_CARD, REGISTRY_ORIG_COUNT)
     check_word(body, REGISTRY_SD_CARD + 4, REGISTRY_ORIG_LIST)
+    check_word(body, CATALOG_FLAGS_SITE, CATALOG_FLAGS_ORIG)
     check_zero(body, NEW_CATALOG_RECORD, 20)
     assert NEW_LABEL_ROM_ADDR + 16 <= GAP_END, "label placement overruns the confirmed-unused gap"
     check_zero(body, NEW_LIST_ROM_ADDR, 36)
@@ -161,6 +171,9 @@ def build(container_in: Path, container_out: Path, app_out: Path) -> None:
     poke_word(body, NEW_CATALOG_RECORD + 0x0c, NEW_LABEL_ROM_ADDR)  # en
     poke_word(body, NEW_CATALOG_RECORD + 0x10, NEW_LABEL_ROM_ADDR)  # jp (same, like several real rows)
 
+    # The flags lookup re-reads the row's index as a u16 (see menu_hook.s).
+    poke_word(body, CATALOG_FLAGS_SITE, arm_bl(CATALOG_FLAGS_SITE, hook_syms["catalog_flags_index"]))
+
     # 6. Append the menu hook (the action code + its own file-I/O working data; the list/label
     #    bytes are also appended here as inert leftovers of the assembled blob -- harmless, not
     #    pointed at by anything, kept only because splitting them out needs a custom linker
@@ -175,7 +188,8 @@ def build(container_in: Path, container_out: Path, app_out: Path) -> None:
     print(f"wrote {container_out} ({len(new_container)} bytes, "
           f"body {len(body)} -> {len(new_body)} decompressed)")
     print(f"list/label now live in ROM at {NEW_LIST_ROM_ADDR:#x}/{NEW_LABEL_ROM_ADDR:#x} "
-          f"(only the action pointer, {action_addr:#x}, still points into appended RAM)")
+          f"(the action pointer, {action_addr:#x}, and the flags-lookup patch still point into "
+          f"appended RAM)")
 
 
 if __name__ == "__main__":

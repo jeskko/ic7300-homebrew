@@ -10,13 +10,16 @@
 @ tail-calls catalog[val].action with NO arguments -- exactly the calling convention this file's
 @ own entry point (homebrew_menu_action) uses.
 @
-@ Two DATA-only patches to the existing image (no instruction patched, unlike the other two
-@ examples' main_idle_loop retarget):
+@ Two data patches and one instruction patch to the existing image:
 @   - g_settings_category_registry[0x18] (SD CARD's own entry, 0x20199500): count 8->9, list
 @     pointer retargeted to sd_menu_list_v2 below.
 @   - one new 20-byte catalog record, in the confirmed-unused padding right after the registry
 @     table (0x20199758-0x201998cc): {action=homebrew_menu_action, query=0 (always selectable),
 @     flags=0x00010700 (copied from the real "Format" row, plain-label kind), en=jp=menu_label}.
+@   - the settings-row flags lookup's index multiply (0x20041430) -> `bl catalog_flags_index`
+@     below, added 2026-12-30: stock code cuts the catalog index to a u8, so our row (0x881) got
+@     another address's flags and QUICK on it offered bogus Edit/Clear/Default entries. Same
+@     fix as sdk/loader/ (PR #3, by IZ0IEN).
 @
 @ homebrew_menu_action itself is exactly sd-card-app's load_and_run_app logic (open/read/close
 @ C:\IC-7300\APP.BIN via the same confirmed wrapper functions, call it if anything was read) --
@@ -46,10 +49,8 @@
 @ pointer, which still has to live in appended code.
 @
 @ Still open, not addressed by this pass (see sdk/app-loader-design.md): no SD-card-ready /
-@ voice-recorder-busy gate before running (every sibling SD-menu row checks both), no size/
-@ magic/checksum validation of APP.BIN's own content, and this row's catalog index (0x881) is
-@ read as a truncated u8 by one consumer (FUN_2003fd6c) -- harmless in the 1.42 image checked
-@ (0x81 doesn't collide with anything), but worth re-checking against any other firmware version.
+@ voice-recorder-busy gate before running (every sibling SD-menu row checks both), and no size/
+@ magic/checksum validation of APP.BIN's own content.
 
     .syntax unified
     .arm
@@ -103,6 +104,16 @@ homebrew_menu_action:
 
 action_done:
     pop     {r4-r7, lr}
+    bx      lr
+
+@ ---------------------------------------------------------------------------
+@ Called only from 0x20041430, in place of `add r0, r0, r0, lsl #2`. r1 = the row's list entry
+@ {u8 type; u8 pad; u16 val}; returns val * 5 in r0, from the full u16. Touches nothing else;
+@ the caller has already saved its own lr.
+    .global catalog_flags_index
+catalog_flags_index:
+    ldrh    r0, [r1, #2]
+    add     r0, r0, r0, lsl #2
     bx      lr
 
 @ ---------------------------------------------------------------------------
