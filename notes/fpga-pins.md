@@ -68,7 +68,8 @@ Control pins:
 | A7, A9, A8 | DFX_AGC, DFR_MOD, DFX_DET 🟢 | | A14, A15 | FPR_MOD, FPX_DET 🟢 |
 | A3, A4, A13 | /CAL, FPRES, /FPCAL 🟢 | | D13 | RSSI 🟢 |
 
-FTXS and FRXS (MAIN-5) arrive at two arrows without a name on MAIN-6. Unnamed and still unknown: AB10 (to MAIN-5) and B19 (to MAIN-4).
+FTXS and FRXS (MAIN-5) arrive at two arrows without a name on MAIN-6. AB10 (to MAIN-5) would switch an unfitted network at the ADC input: [[unpopulated-parts]].
+Unnamed and still unknown: B19 (to MAIN-4). H1, J1, L1, L2, L4 and L5 go to the unfitted connector J1411.
 
 ## Where the schematic is wrong or silent
 

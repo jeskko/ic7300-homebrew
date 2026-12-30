@@ -19,6 +19,8 @@ No evidence of a hidden/disabled debug shell in the firmware strings.
 
 ## Found instead: real JTAG headers, two separate chips
 
+**DSP (IC901): J902, not fitted and not in the schematic** (2026-12-31, from board copper). All five JTAG signals: [[unpopulated-parts]].
+
 **Main CPU (IC301, R7S721000VCFP = the RZ/A1H) — schematic page 8
 ("MAIN UNIT (MAIN-2)")**: `TCK`/`TMS`/`TDI`/`TRST`/`TDO` cluster routes
 to what looks like a small (~10-pin) header near the CPU, bottom-right

@@ -166,9 +166,8 @@ CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a 
 
 ## Open
 
-- **Unpopulated clock circuit** near C51–C58, C257, D454/D458 (traced on the board by the user): HC-49 crystal, a 5-pin single gate (probably an
-  inverter as oscillator) and a 14-pin part wired like a 74HC74 dividing by 4. It fits DCCLK and /DCCLK (pins 9 and 8, opposite phase) 🟡, with a crystal of
-  3.2–5.6 MHz; where pin 9 goes isn't traced. Not an audio clock: it makes one frequency, and the audio needs two.
+- **JTAG**: the unfitted J902 brings out the DSP's JTAG pins ([[unpopulated-parts]]). Untested, but the safest way to try own code.
+- **Unpopulated clock circuit** near C257: solved, it is the alternative source of DCCLK and /DCCLK. [[unpopulated-parts]].
 - **DCCLK frequency**: measure at a SYNC pin.
 - Unused clock dividers in the firmware (both audio ports are listeners): DSP /2, /2 = 3.072 MHz (48 kHz × 64) from 12.288 MHz; CPU SSICR divider code 3
   (/8 in the SH7264 manual, same register layout; not checked for the RZ/A1H). Meaning unknown, no known link to the circuit above.
