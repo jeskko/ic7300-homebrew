@@ -1,0 +1,133 @@
+# Inside the DSP Program (3.11, v1.42), and what custom DSP or FPGA code would take
+
+Companion to [dsp-protocol.md](dsp-protocol.md), which has the command words, telemetry and measured behaviour.
+This note is about the code itself. Confidence: ✅ checked in the simulator or by two independent routes, 🟢 read
+from the code and unambiguous, 🟡 inferred. **Nothing here has been tried on a radio.**
+
+## Status
+
+- All 301 functions are lifted to C-like text and cover 21,266 of 21,400 execute packets; the rest is padding and
+  library fragments. The lifter is tested against the simulator: 8 modes, 0 differences ✅ (26–40 blocks per mode
+  could not be evaluated).
+- 166 functions have names (`tools/dsp/symbols.tsv`). Of the 135 without, 112 have no caller: the compiler inlined
+  them and left the original behind. The other 23 are library parts, constructor wrappers and the `62` handler.
+- Not understood: who sets `L18`/C4 outside the calibration command, what GP7[0] drives, and the purpose of modes 0x0b, 0x0d–0x10.
+
+| Tool (`tools/dsp/`) | Does |
+|---|---|
+| `lift.py all` | lifts everything into `scratch/dsp/lift/` (derived from Icom's code: never commit it) |
+| `lift_test.py MODE 6` | runs stock code and lifted code on the same machine state and compares |
+| `profile.py run MODE`, `report` | cycles per block, function × mode table |
+| `ramuse.py MODE...` | which RAM is really touched |
+| `filters.py [FS]` | the 56 constant biquad filters with their responses and users |
+| `hook/hook.py test` | builds the RAM loader and a demo with TI's compiler and runs both in the simulator |
+
+## Structure
+
+One main loop, no RTOS. EDMA moves 8-frame audio blocks (96 kHz, so 12,000 blocks/s); one interrupt serves the CPU link.
+
+```
+main_loop 11812668
+ ├ audio_block_io 11812324      unpack 6 input lanes, process, pack 8 output lanes
+ │  └ process_block 118104c0
+ │     ├ rx_block 1180e918      96 kHz IF -> one 12 kHz sample
+ │     │   agc_detector · noise_blanker · decimate to 48 k · manual_notch · if_filter (14 biquads)
+ │     │   · rx_gain_and_level · cw_tuning_meter · demodulator (rx_func) · NR / auto notch (LMS) · tone
+ │     ├ beep_and_sidetone, speech decoder (ADPCM from flash), monitor_and_speaker, limiter
+ │     └ tx_block 1180a2e4      mic -> tone -> tx_func -> 36 kHz TX IF
+ └ cmd_table[opcode](word)      256 entries at 11818100 in RAM; 192 of them ignore the word
+```
+
+Function pointers in RAM, which make natural hook points 🟢: `rx_func` 11831e04 (demodulator), `af_func` 11831be4
+(`float f(float)`, the last stage of SSB/CW/RTTY receive, once per 12 kHz sample), `tx_func` 11831cf4 (modulator),
+and every entry of `cmd_table`. `cmd_22_mode` rewrites the first three on each mode change.
+
+**Filters.** One class, `biquad_run(filter*, x)` 118007cc: per stage `w = x + c0·s0 + c1·s1; y = w + c2·s0 + c3·s1`.
+The IF filters aren't tables: `if_filter_design_20` computes 14 biquads from the two passband edges with quadratic
+polynomials, and the manual notch uses cubic ones. That is why `build.py --wide-ssb` can widen SSB by changing limits only.
+
+## Resources
+
+| | |
+|---|---|
+| RAM | L2 0x11800000–0x1183ffff, all plain RAM (no cache is configured 🟢). **0x118325a0–0x1183ffff = 55.9 KB is never read or written** ✅ (15 setups). Stack: 992 bytes used ✅. Between the heap (reaches 0x11826a10) and the stack about 33 KB more is untouched ✅ |
+| CPU | 19,100–25,100 cycles per block by mode, FM highest; no cache or bus stalls counted ✅. That needs at least 306 MHz, and the part (…DPTPA**3**) is TI's 375 MHz grade, so FM leaves at most 18 % and SSB 27 % |
+| Clock | PLL ×15 or ×30, chosen by the GP2[14] strap. 12.288 or 24.576 MHz in would give 368.64 MHz 🟡 (crystal not identified) |
+| Where the time goes | about 40 % is `biquad_run`, one sample and one stage at a time. Processing blocks would free a lot |
+
+## Rules for added code
+
+1. **Save every register.** The stock code was built with whole-program register allocation: callers keep values in
+   registers that the C convention lets a function overwrite. `hook/tramp.asm` is a wrapper that saves them all; it
+   costs about 100 cycles per call.
+2. Move B15 down before storing below it: the link interrupt pushes there.
+3. After writing code to RAM: write back L1D (0x01845040), then invalidate L1P (0x01845028).
+4. Build with `-mv6740 --abi=eabi`, far data and an interrupt threshold.
+
+**Proof ✅ (simulator).** `hook.py` adds a 492-byte loader as one more boot section and points five ignored opcodes
+(D0–D4) at it; no stock instruction changes. The simulated CPU then sends a C function over the normal command link,
+checks its checksum, and starts it. The demo, a +12 dB peak at 700 Hz, measures +11.92 dB against a design value of
++11.92 (relative to 2 kHz), and the other five test frequencies agree to 0.01 dB. Cost: 106 cycles per block.
+
+## Boot, flash and recovery
+
+**Flash IC902 (EN25QH32A, 4 MB), corrected map** 🟢
+
+| Range | Contents |
+|---|---|
+| 0x000000–0x027FFF | DSP Program, loaded by the boot ROM |
+| 0x028000–0x04FFFF | **staging copy for DSP updates** (earlier notes guessed "settings") |
+| 0x050000–0x0FFFFF | **voice announcements**: directory of (offset, length), 4 variants per phrase, then ADPCM; played by `48` ✅ (three phrases played in the simulator; earlier notes said nothing reads it) |
+| 0x100000–0x1D1D13 | FPGA tag and bitstream |
+| 0x1D8000–0x3FFFFF | not used by any code found: about 2.2 MB. E2 takes any 24-bit address, so the stock firmware could write it 🟢 |
+
+**How an update runs.** `E2` (needs FRWT, CPU P8_10, high) sets the address and erases 32 KB. `B0` words carry the data
+and `C5` returns a checksum. DSP Program data goes to the staging area; `E3` then copies all 160 KB over the boot area. The
+FPGA tag is held back and written last, so a broken FPGA transfer leaves no valid tag. `E1`/`A0` is a second route to the same staging area.
+
+**What can go wrong**
+
+- *A DSP image that doesn't boot, or power lost during the `E3` copy:* **no software way back.** The DSP does its own
+  flashing, and the CPU can only reset it. Recovery means writing IC902 directly (clip or desolder; the CPU can hold the
+  DSP in reset with P2_6).
+- *A bad FPGA image:* **probably the same** 🟡. `fpga_configure` gives up at address 0x2FFFFF, but `init_mcasp`
+  then waits without a timeout for reset bits that need the external audio clock, which appears to come from the FPGA. It
+  sets up the audio port before the command link, so the DSP would never listen for an update.
+
+**Safer order of work, if someone does this on a radio**
+
+1. Have a tested way to write IC902 first, and a dump of it.
+2. Flash **once**: stock plus the loader. Everything after that goes into RAM, and a power cycle brings stock back.
+3. Before any FPGA work, add timeouts to `init_mcasp` and set up the command link before the FPGA. Keep the stock bitstream
+   at 0x100000 and put test bitstreams in the upper 2 MB.
+4. Receive only, until the transmit path is understood. A wrong TX IF or key signal can damage the finals or put out-of-band signals on the air.
+
+## FPGA (IC1351, EP4CE55F23I7N)
+
+**Configuration** 🟢 is passive serial. The DSP pulses nCONFIG (GP5[8]), checks nSTATUS (GP5[9]), then reads its own flash from
+0x100008 while the FPGA listens to the same clock and data lines, until CONF_DONE (GP5[5]). After that it sets GP5[10] high.
+The image is an 8-byte tag plus a raw binary file with the bits of each byte reversed: undoing that gives 32 × FF and then `6A F7 F7…` ✅.
+It is about 859 KB, so it's probably compressed.
+
+**What the FPGA must do for the rest of the radio**
+
+| Interface | Content |
+|---|---|
+| → DSP, AXR0[3] | L = receive IF at 36 kHz, 24 bits at 96 kHz; low byte = `index<<4 \| nibble` into a 16-entry table (version digits; entry 15 bit 0 → C1 bit 31). R = mic |
+| ← DSP, AXR0[0] R | AGC word; its low byte is a **value 0–255 derived from the AGC gain above a threshold** (×40; what the FPGA does with it is 🟡 gain control) |
+| ← DSP, AXR0[2] L | transmit IF, 36 kHz |
+| ← DSP | detector audio and speaker audio, to the DACs |
+| clocks | bit clock and frame sync for the DSP and the CPU 🟡 |
+| ↔ CPU, RSPI2 | scope registers and sweeps ([fpga-link.md](fpga-link.md)); frequency, filters and TX control go over the other CPU lines |
+| RF side | ADC, transmit DAC, 124.032 MHz clock: only known from the schematic |
+
+**What this means for a custom bitstream.** Everything on the DSP side is now known. The FPGA's own logic isn't: the
+bitstream format is undocumented, so reading the design out of it as was done for the DSP isn't realistic. A custom bitstream is a
+new design (down- and up-conversion, AGC gain, scope FFT, clocks, DAC and ADC interfaces), and it needs the complete
+CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a custom FPGA is a much larger project.**
+
+## Open
+
+- Crystal frequency and the source of BCLK/FRM (schematic, or a scope on ACLKX0).
+- Cache and bus stalls: the real CPU margin can only be measured on hardware.
+- How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).

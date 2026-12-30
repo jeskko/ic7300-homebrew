@@ -89,3 +89,19 @@ The handlers rewrite only the low bits of each slot, so the class nibble is fixe
 ### S-meter, earlier conclusion
 
 Planting C0, C1 or C3 values (byte-wide fields) changed nothing on the main screen. The S/Po bar isn't driven by those fields as planted. C4 (class 8, never sent: the L[18] setter is unknown) and the SSIF stream are the remaining candidates.
+
+## Moved here 2026-12-30: superseded flash-map text (2026-09-24)
+
+Both readings were wrong, see dsp-firmware.md: 0x28000 is the staging copy for DSP updates, and DSP Data is the voice library.
+
+| 0x028000–0x04FFFF | CPU-writable store: 0xE1 erases it, 0xA0–0xAF write pages, 0xE3 closes (settings/calibration?) | E1 loop; A0 page address 0x28000 + n·256 |
+| 0x050000–0x0FFF08 | DSP Data (inferred: its size 0xAFF08 ends exactly at the tag) | tag read at 0xFFF00 → 0x1181ec58 |
+| 0x100000– | FPGA: 8-byte tag, then the bitstream, which the DSP streams to the FPGA at boot | 0x11816080 (tag), 0x11815df4 (stream from 0x100008) |
+
+**DSP Data is not executed or bulk-read by the DSP Program.** Only its version tag is read, for the
+0xE0 identity reply. Its contents: a 776-entry (offset, length) directory (0x1840 bytes), then
+blobs of about 1.5–2.5 KB with about 7.0 bits/byte entropy, i.e. compressed data. The earlier
+"genuine C674x code" reading ([[multi-cpu-images-history]]) came from misaligned raw disassembly
+and should be treated as wrong. What reads it is open. Candidates: code reached only through
+pointers (not seen by the constant scan), or nothing in v1.42 at all.
+

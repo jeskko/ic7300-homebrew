@@ -63,14 +63,15 @@ def memop(o, s, size):
     elif off[0] in 'AB': o.c = reg(off); o.sh = sh
     else: o.imm = int(off, 0) << sh
 
-def decode(path):
+def decode(path, hooks=False):
+    """hooks: also take code above the stock image (tools/dsp/hook)"""
     recs, prot = [], set()                                  # prot: fetch packets with protected loads (header 'p')
     for ln in open(path):
         if '.fphead' in ln and ln.split('.fphead')[1].split(',')[0].strip() == 'p': prot.add(int(ln[:8], 16) >> 5)
         m = LINE.match(ln.rstrip())
         if not m or m[6].startswith('.'): continue
         a = int(m[1], 16)
-        if not (0x11800000 <= a < TEXT_END or 0x11832400 <= a < 0x118325a0): continue   # .text and the vectors
+        if not (0x11800000 <= a < TEXT_END or 0x11832400 <= a < 0x118325a0 or a >= 0x118325a0 and hooks): continue   # .text and the vectors
         recs.append((a, bool(m[3]), bool(m[4]), (m[5] or '').strip('[] \t'), m[6], split(m[7])))
     ops, pkts = [], []
     for i, (a, par, masked, pred, mnu, args) in enumerate(recs):
@@ -149,14 +150,14 @@ SP0 = 0x1181f2f0
 class SimError(Exception): pass
 
 class Sim:
-    def __init__(self, ais=None, dis=None):
+    def __init__(self, ais=None, dis=None, hooks=False):
         ais = ais or os.path.join(ROOT, 'scratch/unpacked/142/front_cpu.bin')
         dis = dis or os.path.join(ROOT, 'scratch/dsp/dspprog.dis')
         # one private copy of the library per instance (its state is global)
         import shutil, tempfile
         t = tempfile.NamedTemporaryFile(suffix='.so', delete=False); t.close(); shutil.copy(build(), t.name)
         self.lib = L = C.CDLL(t.name); os.unlink(t.name)
-        self.ops, self.pkts = decode(dis)
+        self.ops, self.pkts = decode(dis, hooks)
         self.idx = np.full(0x20000, -1, np.int32); self.cover = np.zeros(len(self.pkts), np.uint32); self.bp = np.zeros(0x20000, np.uint8)
         for i, p in enumerate(self.pkts): self.idx[(p.addr - 0x11800000) >> 1] = i
         ptr = lambda a: a.ctypes.data_as(C.c_void_p)

@@ -11,6 +11,7 @@ static u32 io32(u32 a) { u32 v; memcpy(&v, IO + (a - IOB), 4); return v; }
 static u32 board_read(u32 a, u32 v) {
     if (a == IPR_A) { ipr |= ext_ipr; ext_ipr = 0; return ipr; }
     if ((a >= 0x01c10800u && a < 0x01c10a00u) || (a >= 0x01e27800u && a < 0x01e27a00u)) return io32(a + 0x200) & 0x1f;   /* PSC MDSTAT = MDCTL.NEXT */
+    if (a >= 0x01845000u && a < 0x01845100u) return 0;         /* L1/L2 cache writeback and invalidate commands: always finished */
     if (a == 0x01c41040u) return spi_out;                      /* SPIBUF: never busy */
     if (a == 0x01d04080u) return rdata_ready ? 0x20 : 0;       /* McASP1 RSTAT.RDATA */
     if (a == 0x01d04288u) { rdata_ready = 0; return rbuf2; }

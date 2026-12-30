@@ -1,0 +1,383 @@
+# names for the DSP Program 3.11 (image v1.42): address, name, comment.  name[] = array base, other addresses print as base+offset
+118003f0	biquad_ctor	
+118004b8	biquad_load	(filter*, descriptor*) copy the coefficients, clear the state
+118007cc	biquad_run	(filter*, x) one sample through a biquad cascade
+11800b4c	biquad_load_ptr	
+11800b8c	tone_control_set	bass/treble shelves, receive and transmit
+11800cac	tx_tone_run	
+11800e68	tx_cw	keying ramp
+11801108	osc_sample	tone oscillator with amplitude ramp
+11801250	tx_rtty	
+118015c0	tx_am	
+11801898	tx_fm	
+11801c40	tx_ssb_filter_set	
+11801f20	speech_compressor	
+11802228	tx_ssb	
+1180282c	rx_rtty	mark/space filters, envelope compare -> GP7[7] (RTD), tuning indicator -> C1
+11802b84	rx_am	
+11802e34	biquad_load_if_changed	
+11802f8c	fm_ctcss_or_af_filter	one of 7 filters by CTCSS tone
+11803128	rx_fm	arctan discriminator
+11803b08	cal_state_machine	gain calibration of the receive path (6b)
+118042e4	cal_af_tap	
+11804320	rx_silent	
+11804324	speech_dtor	
+11804350	rx_settle	count 60 samples of silence, then switch to the new demodulator
+11804378	tx_none	
+1180438c	fw_copy_staged	erase 0x00000-0x27FFF, copy 0x28000-0x4FFFF there
+11804430	cmd_e3_body	
+118044e4	cmd_e3_end_update	
+118044f0	cmd_e2_body	
+11804624	cmd_e2_begin_update	flash address; needs FRWT high
+11804650	cmd_e1_body	
+118046f4	cmd_e1_erase_staging	
+11804728	cmd_e0_identity	
+118049e8	cmd_b0_body	
+11804bc4	cmd_b0_data	
+11804bf0	cmd_a0_body	
+11804cd4	cmd_a0_data	
+11804d08	cmd_81	
+11804d30	cmd_80	
+11804e68	cmd_6b_calibrate	
+11805360	cmd_61_ctcss_dcs	
+11805430	cmd_4f	
+11805454	cmd_4e	
+11805480	cmd_4d	
+118055e0	cmd_4c_nr	
+1180572c	cmd_4b	
+11805750	cmd_4a	
+1180592c	cmd_49	
+11805b2c	speech_start	look a phrase up in the directory at flash 0x50000
+11805c2c	cmd_48_speech	
+11805d40	cmd_44	
+11805e00	cmd_43_beep	
+11805ee4	cmd_42	
+11805f40	cmd_41	
+11805fb0	cmd_40	
+11805fd8	cmd_27	
+11806004	notch_design	manual notch coefficients from the frequency (cubic polynomials)
+118067e8	cmd_25_notch	
+11806918	cmd_24_nb	
+11806a30	agc_params	
+11806b48	cmd_23_agc	
+11806cac	nr_reset	
+11807378	cmd_22_mode	
+11807d98	rx2_filter_flat	
+11807df0	rx2_filter_a	
+11807e48	rx2_filter_b	
+11807ea0	if_filter_design_21	
+11808ac4	cmd_21_filter	
+11808b58	rx2_filter_c	
+11808bb0	if_filter_design_20	band edges -> 14 biquads (quadratic polynomials)
+11809f40	cmd_20_passband	
+11809fb8	cmd_10_frequency	
+1180a008	cmd_ignore	
+1180a00c	cmd_01	
+1180a030	cmd_00	
+1180a100	obj_dtor	
+1180a12c	rx_ssb_af	0.25 * x; reached through g_11831be4
+1180a140	rx_ssb	
+1180a2e4	tx_block	
+1180c164	speech_fetch	
+1180c218	tone_control_set_nofilt	the same for mode byte 0x0f
+1180c344	rx_tone_run	
+1180c50c	agc_excess	
+1180c610	agc_detector	
+1180cc44	noise_blanker	
+1180cfa0	manual_notch_run	
+1180d058	if_filter_run	
+1180d190	agc_and_level	
+1180d638	rx_gain_and_level	
+1180d9cc	cw_tuning_meter	
+1180de18	tone_detector	
+1180e918	rx_block	96 kHz IF block -> one 12 kHz audio sample
+1180f708	beep_and_sidetone	
+1180fdd8	monitor_and_speaker	
+118104c0	process_block	one 12 kHz block: receive chain, mixing, transmit chain
+11811e78	mcasp1_isr	command link: receive a word, choose the next telemetry word
+11812324	audio_block_io	unpack DMA buffers, process, pack
+11812668	main_loop	
+11812940	init_agc_tables	
+11812fc0	speech_new	
+1181302c	init_db_tables	
+118131f8	init_params	P/prev/C/L defaults
+11813560	init_all	
+11813648	init_pinmux_a	
+118136ec	init_irq	
+11813740	irq_enable	
+11813764	init_psc	
+118137e0	psc0_on	
+118138d0	psc1_on	
+118139c0	init_pll	
+11813d24	init_mcasp	
+11814664	init_edma	
+118147d0	edma_setup_tx	
+11814954	edma_setup_rx	
+11814ae8	edma_setup_link	
+11814c44	edma_write_param	
+11814f18	edma_ack	
+11814fd8	edma_icr	
+11815014	edma_enable_channel	
+1181518c	spi0_init_fast	
+11815248	spi0_init	
+11815304	spi0_xfer_cs	last byte releases CS
+11815430	spi0_xfer_hold	CS stays low
+11815514	flash_status	
+11815540	flash_read	
+118155e8	flash_erase_range	
+118156e4	flash_page_program	
+1181580c	flash_erase_4k	
+11815874	flash_erase_64k	
+11815964	flash_erase_32k	
+118159cc	flash_erase_chip	
+11815a0c	epwm_ecap_init_unused	
+11815c04	pinmux_kick	KICK0/KICK1, PINMUX
+11815df4	fpga_configure	passive serial: DSP reads flash 0x100008.., the FPGA listens on the same clock and data
+11815fb4	tag_check	0 if a byte is 0x00 or 0xff
+11816048	dspdata_read_tag	
+11816080	fpga_read_tag	
+118160b0	app_main	
+11816360	atan2f	
+11816414	atanf	
+11816700	malloc_core	
+11816900	expf	
+11816a60	log10f	
+11816a80	logf	
+11816be0	powf	
+11816d54	sinf	
+11816f60	auto_init	RTS
+11817040	divi	
+11817120	c_main_args	RTS args_main
+11817200	memset	
+118172e0	malloc	
+11817380	remu	
+11817420	memcpy64	
+11817600	sqrtf	
+118176a0	fixdi	(double) -> int
+11817720	fixf	
+118177a0	_c_int00	
+11817820	divd	
+118178a0	vec_ctor	
+11817900	divf	a / b
+11817960	osc_ctor	
+118179a0	c_main	
+118179e0	memcpy	
+11817a40	operator_delete	
+11817a60	delete_arr	
+11817aa0	new_arr	
+11817b20	P00	current word of command 0x00
+11817b21	P00.b1	
+11817b22	P00.b2	
+11817b23	P00.b3	
+11817b24	P01	current word of command 0x01
+11817b25	P01.b1	
+11817b26	P01.b2	
+11817b27	P01.b3	
+11817b28	P10hi	frequency, high half
+11817b2c	P10lo	
+11817b30	P20	current word of command 0x20
+11817b31	P20.b1	
+11817b32	P20.b2	
+11817b33	P20.b3	
+11817b34	P21	current word of command 0x21
+11817b35	P21.b1	
+11817b36	P21.b2	
+11817b37	P21.b3	
+11817b38	P22	current word of command 0x22
+11817b39	P22.b1	
+11817b3a	P22.b2	
+11817b3b	P22.b3	
+11817b3c	P23	current word of command 0x23
+11817b3d	P23.b1	
+11817b3e	P23.b2	
+11817b3f	P23.b3	
+11817b40	P24	current word of command 0x24
+11817b41	P24.b1	
+11817b42	P24.b2	
+11817b43	P24.b3	
+11817b44	P25	current word of command 0x25
+11817b45	P25.b1	
+11817b46	P25.b2	
+11817b47	P25.b3	
+11817b48	P27	current word of command 0x27
+11817b49	P27.b1	
+11817b4a	P27.b2	
+11817b4b	P27.b3	
+11817b4c	P40	current word of command 0x40
+11817b4d	P40.b1	
+11817b4e	P40.b2	
+11817b4f	P40.b3	
+11817b50	P41	current word of command 0x41
+11817b51	P41.b1	
+11817b52	P41.b2	
+11817b53	P41.b3	
+11817b54	P42	current word of command 0x42
+11817b55	P42.b1	
+11817b56	P42.b2	
+11817b57	P42.b3	
+11817b58	P43	current word of command 0x43
+11817b59	P43.b1	
+11817b5a	P43.b2	
+11817b5b	P43.b3	
+11817b5c	P44	current word of command 0x44
+11817b5d	P44.b1	
+11817b5e	P44.b2	
+11817b5f	P44.b3	
+11817b60	P48	current word of command 0x48
+11817b61	P48.b1	
+11817b62	P48.b2	
+11817b63	P48.b3	
+11817b64	P49	current word of command 0x49
+11817b65	P49.b1	
+11817b66	P49.b2	
+11817b67	P49.b3	
+11817b68	P4a	current word of command 0x4a
+11817b69	P4a.b1	
+11817b6a	P4a.b2	
+11817b6b	P4a.b3	
+11817b6c	P4b	current word of command 0x4b
+11817b6d	P4b.b1	
+11817b6e	P4b.b2	
+11817b6f	P4b.b3	
+11817b70	P4c	current word of command 0x4c
+11817b71	P4c.b1	
+11817b72	P4c.b2	
+11817b73	P4c.b3	
+11817b74	P4d	current word of command 0x4d
+11817b75	P4d.b1	
+11817b76	P4d.b2	
+11817b77	P4d.b3	
+11817b78	P4e	current word of command 0x4e
+11817b79	P4e.b1	
+11817b7a	P4e.b2	
+11817b7b	P4e.b3	
+11817b7c	P4f	current word of command 0x4f
+11817b7d	P4f.b1	
+11817b7e	P4f.b2	
+11817b7f	P4f.b3	
+11817b80	P61	current word of command 0x61
+11817b81	P61.b1	
+11817b82	P61.b2	
+11817b83	P61.b3	
+11817b84	P62	current word of command 0x62
+11817b85	P62.b1	
+11817b86	P62.b2	
+11817b87	P62.b3	
+11817b88	P6b	current word of command 0x6b
+11817b89	P6b.b1	
+11817b8a	P6b.b2	
+11817b8b	P6b.b3	
+11817b8c	P80	current word of command 0x80
+11817b8d	P80.b1	
+11817b8e	P80.b2	
+11817b8f	P80.b3	
+11817b90	P81	current word of command 0x81
+11817b91	P81.b1	
+11817b92	P81.b2	
+11817b93	P81.b3	
+11817b94	Pe0	current word of command 0xe0
+11817b95	Pe0.b1	
+11817b96	Pe0.b2	
+11817b97	Pe0.b3	
+11817ba8	C0	telemetry word 0
+11817ba9	C0.b1	
+11817baa	C0.b2	
+11817bab	C0.b3	
+11817bac	C0_stamp	
+11817bb0	C1	telemetry word 1
+11817bb1	C1.b1	
+11817bb2	C1.b2	
+11817bb3	C1.b3	
+11817bb4	C1_stamp	
+11817bb8	C2	telemetry word 2
+11817bbc	C2_stamp	
+11817bc0	C3	telemetry word 3
+11817bc4	C3_stamp	
+11817bc8	C4	telemetry word 4
+11817bcc	C4_stamp	
+11817bd0	C5	telemetry word 5
+11817bd4	C5_stamp	
+11817bd8	C6	telemetry word 6
+11817bdc	C6_stamp	
+11818100	cmd_table[]	256 command handlers
+11818500	prev00	
+11818504	prev01	
+11818508	prev10hi	
+1181850c	prev10lo	
+11818510	prev20	
+11818514	prev21	
+11818518	prev22	
+1181851c	prev23	
+11818520	prev24	
+11818524	prev25	
+11818528	prev27	
+1181852c	prev40	
+11818530	prev41	
+11818534	prev42	
+11818538	prev43	
+1181853c	prev44	
+11818540	prev48	
+11818544	prev49	
+11818548	prev4a	
+1181854c	prev4b	
+11818550	prev4c	
+11818554	prev4d	
+11818558	prev4e	
+1181855c	prev4f	
+11818560	prev61	
+11818564	prev62	
+11818568	prev6b	
+1181856c	prev80	
+11818570	prev81	
+11818574	preve0	
+11818588	sentC0	
+11818590	sentC1	
+11818598	sentC2	
+118185a0	sentC3	
+118185a8	sentC4	
+118185b0	sentC5	
+118185b8	sentC6	
+118185d0	L18	class-8 frame counter
+118185e8	flash_page_buf	
+118186e8	fpga_tag_pending	written last, so a broken transfer leaves no valid tag
+11818bd0	blk[]	audio block: +0 if_l +20 mic +40 af_l +60 af_r | +100 acc_usb +120 agc_word +140 tx_if +160 spk +180 rec_l +1a0 rec_r +1c0 fmt_l +1e0 fmt_r
+11819300	rx_ring[]	command ring: buf, size, wr, rd, widx, ridx, flags
+1181e550	dma_rx[]	
+1181e6d0	dma_tx[]	
+1181eb50	flash_cmd_buf	256 + 4 bytes
+1181ec58	dspdata_tag	
+1181ec60	fpga_tag	
+1181ec68	fpga_nib[]	16 nibbles received from the FPGA in the low byte of AXR3 L
+1181ee24	errno	
+11831b2c	agc_to_fpga	
+11831be4	af_func	float (*)(float), last stage of the SSB/CW/RTTY demodulator
+11831cf4	tx_func	
+11831cfc	rx_func_next	
+11831d02	staging_locked	
+11831d03	fw_update_locked	
+11831d04	fw_page_fill	
+11831d08	fw_addr	
+11831d0c	fw_checksum	
+11831d10	fw_offset	0x28000 for the DSP Program (staging), otherwise 0
+11831d18	fw_program_pending	
+11831d19	fw_fpga_tag_pending	
+11831e04	rx_func	
+11831e0c	rx_settle_count	
+118320e0	pP	
+118320e4	PWR_SYSCFG	
+118320e8	GPIO	GPIO registers 0x01E26000: +0x38.. banks 2/3, +0x60.. banks 4/5, +0x88.. banks 6/7
+118320ec	pSYSCFG_KICK	
+118320f8	EDMA3CC	
+118320fc	McASP0	
+11832100	McASP1	
+11832104	McASP2	
+11832108	SPI0	
+1183210c	SPI1	
+11832110	PLLC0	
+11832114	PSC0	
+11832118	PSC1	
+11832134	speech	
+11832138	rx_word	
+1183213c	tx_word	
+11832148	init_done	
+11832149	fpga_tag_valid	

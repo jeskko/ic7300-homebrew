@@ -157,7 +157,7 @@ The earlier table (subagent readings, several wrong) is in [[dsp-protocol-histor
 | **0x4c** | b70 | NR level 0..15 ✅ |
 | **0x61** | b80 | byte 2 = CTCSS tone index (8 = 88.5 Hz), sent for TX tone and TSQL 🟢 |
 | 0x4d, 0x4e, 0x4f, 0x62, 0x6b, 0x80, 0x81 | | no setting found that changes them |
-| 0xA0–0xAF, 0xE1 | ba0, b98 | CPU-writable flash store 0x28000–0x4FFFF: `buf[byte1] = byte0`, byte1 = 0xFF commits the page; E1 erases |
+| 0xA0–0xAF, 0xE1 | ba0, b98 | second route for a DSP Program update, via the staging area 0x28000–0x4FFFF: `buf[byte1] = byte0`, byte1 = 0xFF commits the page, bit 27 with the last page starts the copy to 0; E1 erases |
 | 0xB0–0xBF, 0xE2, 0xE3 | ba4.. | firmware page data (3 bytes/word, checksum into C5), begin, end |
 | 0xE0 | b94 | identity query, below |
 
@@ -234,21 +234,17 @@ half. cmd1 and cmd5 are now known from the images. cmd3 depends on what the FPGA
 The DSP Program's SPI0 flash code has six users of the command buffer at 0x1181eb50 (found by
 constant recovery). They are: read 0x03 (0x11815540), page program 0x02 (0x118156e4), 4 KB / 32 KB / 64 KB erases
 0x20/0x52/0xD8 (0x1181580c / 0x11815964 / 0x11815874), and the FPGA configuration stream
-(0x11815df4). The read routine is called **only** for two 8-byte version tags.
+(0x11815df4). The read routine serves the version tags, the update copy and the voice announcements.
 
 | Flash range | Contents | Evidence |
 |---|---|---|
 | 0x000000–0x027F08 | DSP Program (AIS, booted by the ROM) | size 0x27F08, tag "31101070" at its end |
-| 0x028000–0x04FFFF | CPU-writable store: 0xE1 erases it, 0xA0–0xAF write pages, 0xE3 closes (settings/calibration?) | E1 loop; A0 page address 0x28000 + n·256 |
-| 0x050000–0x0FFF08 | DSP Data (inferred: its size 0xAFF08 ends exactly at the tag) | tag read at 0xFFF00 → 0x1181ec58 |
+| 0x028000–0x04FFFF | staging copy for DSP Program updates: 0xE1 erases it, 0xE2/0xB0 or 0xA0–0xAF fill it, then it is copied to 0 | 0x1180438c |
+| 0x050000–0x0FFF08 | DSP Data = voice announcements, played by 0x48 | directory lookup 0x11805b2c; tag at 0xFFF00 → 0x1181ec58 |
 | 0x100000– | FPGA: 8-byte tag, then the bitstream, which the DSP streams to the FPGA at boot | 0x11816080 (tag), 0x11815df4 (stream from 0x100008) |
 
-**DSP Data is not executed or bulk-read by the DSP Program.** Only its version tag is read, for the
-0xE0 identity reply. Its contents: a 776-entry (offset, length) directory (0x1840 bytes), then
-blobs of about 1.5–2.5 KB with about 7.0 bits/byte entropy, i.e. compressed data. The earlier
-"genuine C674x code" reading ([[multi-cpu-images-history]]) came from misaligned raw disassembly
-and should be treated as wrong. What reads it is open. Candidates: code reached only through
-pointers (not seen by the constant scan), or nothing in v1.42 at all.
+Corrected 2026-12-30; the earlier readings (settings store, DSP Data never read) are in
+[dsp-protocol-history.md](dsp-protocol-history.md). The code, recovery and custom images: [dsp-firmware.md](dsp-firmware.md).
 
 **FPGA image (`dsp_data.bin`):** its first 8 bytes are the tag **"31601130"**, the 8 bytes the DSP reads from
 flash 0x100000. The version is "3.16"/"1130", so identity cmd3 is *probably* 0xF0313133 ("113"+'0').

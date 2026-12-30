@@ -407,6 +407,8 @@ int run(u64 maxcyc) {
 }
 void init(const op_t *o, const pkt_t *p, s32 *idx, u32 *cov, u8 *bp) { ops = o; pkts = p; pcidx = idx; cover = cov; bpmap = bp; }
 void reset_pipe(void) { memset(qn, 0, sizeof qn); memset(dn, 0, sizeof dn); nst = nbr = nopcnt = 0; lp.active = 0; lp.nit = 0; fetch_on = 1; memset(lastw, 0, sizeof lastw); }
+/* anything still in the pipeline?  (writes, deferred reads, branches, NOP cycles, a loop) */
+int inflight(void) { u32 n = nbr + nopcnt + lp.active; for (int i = 0; i < QN; i++) n += qn[i] + dn[i]; return n; }
 /* complete every pending register write (used after a call returns) */
 void drain(void) { for (int i = 0; i < QN; i++) { u32 s = cyc % QN; for (u32 k = 0; k < dn[s]; k++) deferred(&dq[s][k]); dn[s] = 0; commit(); cyc++; } }
 

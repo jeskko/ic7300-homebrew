@@ -56,6 +56,9 @@ live-tested in the emulator.
   transmits SSB/AM/FM. Every setting's DSP command word is decoded, filter widths and the S-meter path are measured
   ([dsp-protocol.md](dsp-protocol.md)). SSB receive width is limited to 3.6 kHz by the CPU, not the DSP;
   `sdk/loader/build.py --wide-ssb` raises it to 4.5 kHz (speaker, USB and ACC audio), emulator- and simulator-tested only.
+- All of the DSP firmware is lifted to readable text (tested against the simulator) and mapped: structure, filters, free RAM, CPU budget,
+  boot, flash and FPGA loading. Our own C code runs next to it **in the simulator**, loaded into RAM over the command link; not tried on a
+  radio ([dsp-firmware.md](dsp-firmware.md))
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
   ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.
