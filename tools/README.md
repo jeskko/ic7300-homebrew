@@ -223,3 +223,21 @@ flag as a real signal worth chasing only inside a small, fixed-stride, structura
 clusters chased and ruled out, and the real correction this tool's calibration step caught (an overturn of an
 earlier session's own by-hand "no English counterpart" claim) are in `notes/diode-matrix-history.md`'s
 12th-session entry.
+
+# `schematic/` — netlist from the schematic PDF, traces from the board drawings
+
+Needs your own schematic PDF and service manual, plus poppler (`pdftocairo`, `pdftotext`), numpy, scipy and Pillow. The PDFs are vector drawings with real text, so
+nothing is guessed from pixels. **The output is derived from Icom's drawings: keep it in `scratch/`, not in git.**
+
+```
+cd tools/schematic
+python3 netlist.py build SCHEMATIC.pdf ../../scratch/netlist.json      # main unit: 1169 parts, 1285 nets
+python3 netlist.py part ../../scratch/netlist.json IC201 R202          # pins, and what each connects to
+python3 netlist.py net ../../scratch/netlist.json DCCLK
+python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json            # schematic against the board's copper
+python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --show IC1301   # what the copper joins to a part
+```
+
+`svgprim.py` reads the PDF's lines and text, `extract.py` has the drawing rules (wires, dots, symbols), `netlist.py` adds names and joins the sheets, `board.py` makes copper areas and
+joins both sides through the vias. `--first 6 --last 17` reads all units, but only the main unit has been checked. Known gaps: 44 small symbols and about 15 references (X1201, Q746, CP121, ...) aren't matched to
+each other, pins of resistor arrays are numbered by position, and only the outer copper layers are in the manual. Results: [../notes/fpga-pins.md](../notes/fpga-pins.md).

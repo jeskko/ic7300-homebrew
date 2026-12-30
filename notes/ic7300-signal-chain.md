@@ -327,14 +327,11 @@ receive.
 
 - `X1201`: 41.344 MHz crystal — feeds `IC1211` (buffer amp) as the main
   reference, also related to `IC1221`'s output
-- `IC1221`: crystal buffer producing 124.032 MHz (= 3 × 41.344 MHz) —
-  labeled `DACLK` in the diagram, almost certainly the ADC/DAC sample
-  clock
+- `IC1221`: buffer for `DACLK`, 124.032 MHz (= 3 × 41.344 MHz), which **the FPGA makes** (ball A20) from the 41.344 MHz; it's the sample
+  clock of both the transmit DAC and the receive ADC ([[fpga-pins]])
 - `DCCLK` (FPGA B2) and its inverse `/DCCLK` (FPGA B1): SYNC clocks for the switching regulators IC221, IC251 / IC201, IC261
   (user, schematic); details in [dsp-firmware.md](dsp-firmware.md)
-- `IC1212`: "LVDS DRIVE" block, sits in the same clock-distribution
-  cluster — likely carries a clock or the digital IF stream over LVDS
-  to/from another board; not traced further
+- `IC1212`: LVDS driver, 41.344 MHz to the FPGA's clock input AB12/AA12
 
 ## Official specifications (§1, pages 1-1/1-2) — cross-checks for [[diode-matrix]]
 

@@ -31,9 +31,10 @@ audio codec parts are literally identical components).
 
 | Ref | Part | Role |
 |---|---|---|
-| IC1261 / IC1301 | "RF ADC" ×2 (part number not legible in this scan) | Two separate RF ADCs — consistent with an SDR direct-sampling architecture with two independent receive paths (main receiver + sub-receiver/panadapter scope) |
+| IC1301 | "RF ADC" in the parts list | The receive ADC: pinout fits an LTC2208-14 (14 bits), LVDS to the FPGA. Pin by pin: [[fpga-pins]] |
+| IC1261 | "RF ADC" in the parts list | Not an ADC: the amplifier that drives IC1301 ([[fpga-pins]]). One receive path, not two |
 | IC1331 | ISL5857IAZ | **Transmit D/A converter with digital up-conversion** ("TxDAC+") — confirmed by the service manual's own block diagram (see [[ic7300-signal-chain]]): converts the FPGA's digitally up-converted transmit IF into analog RF. Not a receive-side down-converter — the receive-side digital down-conversion/demod happens entirely inside the FPGA itself (mixer + image-rejection mixer + on-chip DDS), per the manual's FPGA block diagram. *(Corrects an earlier guess in this file that assumed a receive-side DDC role, extrapolated from the chip's general datasheet capability rather than checked against how Icom actually uses it here.)* |
-| IC1212 / IC1315 | SN65LVDS1DBVR ×2 | LVDS transceivers — likely a high-speed serial link between the ADC(s)/FPGA and another board (e.g. display, or the sub-board), not yet traced |
+| IC1212 / IC1315 | SN65LVDS1DBVR ×2 | LVDS line drivers for clocks: IC1212 carries 41.344 MHz to the FPGA, IC1315 (not in the schematic) carries 124.032 MHz to the ADC ([[fpga-pins]]) |
 
 ## External interfaces / audio
 

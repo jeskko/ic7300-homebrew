@@ -15,6 +15,10 @@ CPU's GPIO Port 5. EEPROM for general settings storage is separate:
 `IC351` (`GT24C128B`), `SCL`/`SDA` → CPU pins `P1_4`/`P1_5` (`ECK`/`EDT`,
 RIIC2 — see [[memory-map]]).
 
+**Confirmed on the board's copper (2026-12-30, `tools/schematic/`)** ✅: all 19 diodes in the table sit between exactly the row and column given,
+with the anode on the column and the cathode (band) on the row. Columns P5_0…P5_7 are CPU pins 224, 226, 227, 229, 230, 232, 233, 235; rows P5_8, P5_9, P5_10
+are pins 240, 241, 242, with the 47 kΩ array R401 on the rows.
+
 See [notes/diode-matrix-history.md](diode-matrix-history.md) for the full
 session-by-session narrative and evidence trail behind everything below.
 
