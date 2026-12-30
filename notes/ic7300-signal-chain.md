@@ -414,10 +414,10 @@ diagram just independently re-confirms it, not a new find):
 | `P1_15` | `SWRL` | SWR sense |
 | `P2_0` | `MDAT` | Shift-register serial data — see "relay/filter band-switching" below |
 | `P2_1` | `MCLK` | Shift-register serial clock — same bus as `MDAT` |
-| `P2_2` | `MSTB1` | Shift-register latch strobe 1 — PA unit's own relay register (`IC751`, per the PA/Tuner block diagram) |
+| `P2_2` | `MSTB1` | Shift-register latch strobe for the RF unit's 24-bit chain (3 × 74AHC595). *Corrected 2026-12-30: not `IC751`, see `PSTB`* |
 | `P2_3` | `MSTB2` | Shift-register latch strobe 2 — a second register on the same `MDAT`/`MCLK` bus (RF unit's own filter-bank register, `IC1101`-`IC1103` on the block diagram, uses the identical `MDAT`/`MCK`/`MSTB1`-labeled bus — `MSTB2` most likely selects this one instead) |
 | `P2_4` | `DSTB` | A third shift-register/latch strobe on the same style of bus (exact register not pinned down individually) |
-| `P2_5` | `PSTB` | A fourth shift-register/latch strobe (ditto) |
+| `P2_5` | `PSTB` | Latch strobe of the PA unit's relay register `IC751` ✅ (PA schematic; firmware's 8-bit chain): low-pass filters and T/R relay, see "T/R relay" |
 | `P2_6` | `DRESD` | DSP reset, confirmed prior sessions |
 | `P2_7` | `DRESH` | Not yet traced individually — name suggests a second, related DSP reset/halt-style line, distinct from `DRESD` |
 | `P2_8`-`P2_11` | `BCLK_`/`FRM_`/`DX_REC`/`DR_AF` | SSIF0 audio link to the DSP, confirmed prior sessions |
@@ -434,6 +434,7 @@ diagram just independently re-confirms it, not a new find):
 | `P6_9`/`P6_10`, `P7_11` | `CTXD`/`CRXD`(`/CBSY`) | **Confirmed at both the hardware and code level.** Hardware: `CTXD`/`CRXD`/`CBSY` (main CPU) → `IC701` → `Q711`(`L2SC4081`)/`Q712`(`L2SA1576`) → fans out to **both** the `[REMOTE]` jack directly **and** a USB-side path through `Q691`(`L2SC4081`)/`Q602`(`L2SA1576`) → `IC701`(`TC74VHC04FT`, hex inverter) → `IC691`(`TC7W66FU`, analog switch) → **`IC641` (`CP2102GMR`, a genuine USB-to-UART bridge IC)** — CI-V really is available both over the physical `[REMOTE]` jack and over USB. Code (2026-08-29, 29th session): `P6_9`/`P6_10` are SCIF0's `TxD0`/`RxD0` alt-functions (RZ/A1H manual, base `0xE8007000`); `scif0_civ_rx_isr`→`civ_frame_rx_statemachine` (`0x20010b6c`/`0x2001099c`) is a genuine CI-V `FE`/`FD` byte-framing receiver with real destination-address filtering — proves this is CI-V, not just a hypothesis from pins. **Correction**: `civ_command_dispatch_task` (`0x200b9c00`) turned out NOT to be this protocol's consumer — retracted and renamed `sdcard_file_rpc_dispatch_task` (a generic internal file-access RPC service, confirmed unrelated to CI-V). The real consumer of parsed CI-V frames (the documented frequency/mode/etc. command processor) is still unfound — see [[kernel-rtos]]'s "civ_command_dispatch_task retraction" section for the full trace and open items. |
 | `P6_14` | `PWRS` | Not yet traced individually |
 | `P7_1`-`P7_6`, `P7_8`/`P7_9` | `TSTB1`-`TSTB4`/`TCLK`/`TDAT`/`PHASEI`/`IMPI` | **Tuner interface** — matches the PA/Tuner block diagram's own `TDAT`/`TCLK`/`TCON`/`TSTB1`-`4`/`IMPI`/`PHASEI` cluster feeding the antenna tuner control logic, alongside `P0_4`'s `TCON` and `P6_2`/`P6_3`'s `EKEY`/`ESTA` |
+| `P7_10` | (none, "NC") | J1 pin 24 to the PA unit. Never used by any firmware version; abandoned T/R relay line, see "T/R relay" |
 | `P7_12` | `UDRXD`(`/UDBSY`) | **Resolved, next session**: ~~same signal name as `P6_13` — likely a second reference/alias to the same USB-bridge receive line on a different pin, or a transcription duplicate; not resolved further~~ — it isn't a duplicate, and it isn't a coincidence either. `scif1_svc_driver_init` activates `P6_13` and `P7_12` **together** (different function codes — 4 on `P6_13`, 7 on `P7_12` — but both with `PMCn` genuinely enabled). **User-confirmed via PCB layout**: `P6_13` and `P7_12` are the literal same net, tied together on the board — both are `SCIF1`'s single RX line (`UDRXD`/`UDBSY`, into `IC641` `CP2102` pin 26/`TXD`), redundantly wired to two CPU pins, not a TX+RX pair. See [[kernel-rtos]]'s "SCIF1 and SCIF5 physical pins resolved" and "SCIF1 TX/RX pin turnaround" sections. |
 | `P8_0`-`P8_15` | `DSPCK`/`DSPR`/`DSPX`/`SCPCK`/`SCPSS`/`CSPR`/`SCPX`/`RTD`/`HSK0`/`HSK1`/`FRWT`/`FPDX`/`DCSX`/`DCSR`/`FPSX`/`FPSR` | All confirmed prior sessions (McASP1 DSP link, RSPI2/FPGA differential I/O, `HSK1` handshake) — `CSPR` here is almost certainly the same signal previously called `SCPR` (`P8_5`), a transcription variant, not a new pin |
 | `P9_0`/`P9_1` | `TXS`/`RXS` | Not yet traced individually — plausibly TX/RX band-state strobes given the naming pattern, unconfirmed |
@@ -443,7 +444,7 @@ diagram just independently re-confirms it, not a new find):
 
 The PA/Tuner/RF-unit block diagram shows **two separate shift-register chains sharing one `MDAT`/`MCLK`
 bus**, each latched by its own strobe: `IC751` (`SN74AHC595PW`, single 8-bit) in the **PA unit**, driving
-`L1S`-`L7S` (the PA's own low-pass filter bank relay selects), and `IC1101`-`IC1103` (`SN74AHC595PW`×3, 24
+`L1S`-`L7S` (the PA's own low-pass filter bank relay selects) and the T/R relay (next section), and `IC1101`-`IC1103` (`SN74AHC595PW`×3, 24
 bits) in the **RF unit**, driving `B0S`-`B12`/`TX` (the 15-filter RX/TX bandpass bank already documented in
 this file's "Precise filter-bank cutoffs" section). **Flagged, not resolved**: [[ic7300-hardware]]'s RF Unit
 parts-list table (sourced from a separate service-manual screenshot) gives these same 3 RF-unit shift
@@ -458,6 +459,24 @@ band-segmented filter selection this file already described from the service-man
 real CPU pins (`MDAT`/`MCLK`/`MSTB1`/`MSTB2`, plus `DSTB`/`PSTB` for additional latches not individually
 resolved) attached to it. Worth a `body.bin` reference search on `MSTB1`/`MSTB2`'s literal port bits if the
 band-switching logic itself is ever traced.
+
+### T/R relay, and the unused CPU line to it (2026-12-30)
+
+`RL801` on the PA unit switches the antenna between the low-pass filters (transmit) and the receiver. `Q778` pulls it in. The schematic gives
+`Q778` two inputs, joined by diodes: `T9V` (`D965`) and one output of `IC751` (`D966`).
+
+- **`IC751` output QH = bit 7 of the `PSTB` byte** ✅ (copper: `D966` goes to the pin next to `L7S`; the firmware shifts the byte out MSB first).
+- The firmware writes 0x80 (relay pulled in, no filter) at power-up (✅ seen in the emulator) and in the function at 0x200b615c, probably power-off.
+- **Receiver protection** ✅ in code, all 11 versions: in receive, when CPU analog input 4 (10 bits) reaches 217, it sets bit 7 of the
+  byte at 0x2039071e, and 0x200b5fdc then sends 0x80 instead of the filter value. Input 4 is `P1_12`, `REFL`, so a strong signal at the antenna
+  should disconnect the receiver 🟢 (not tested on a radio). In the emulator ✅: with input 4 at 512 the byte stays 0x80; with 0 it goes 0x80,
+  0x00, 0x08 (14 MHz filter). Addresses are for 1.42; the check is at 0x200b42a8.
+- **`P7_10` / J1 pin 24** ✅ on copper: PA side is `J301` pin 17 (also marked NC). It ends at an empty 0402 position (its capacitor to ground is
+  not fitted either); the other pad is the base of `Q778`. So the CPU could once have driven the relay directly; `IC751` bit 7 does
+  that job now 🟢.
+- No firmware from 1.11 to 1.43 reads or writes `P7_10` in any access found by tracking constants. The port setup makes it a plain input, like
+  the spare pins.
+- **Don't just bridge the empty position**: in transmit `T9V` puts about 8 V on that node, and the CPU pin is a 3.3 V one.
 
 ### Notable non-finding
 

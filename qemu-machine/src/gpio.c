@@ -308,7 +308,7 @@ static const char *const sr_mstb1_names[24] = {
 };
 static const char *const sr_pstb_names[8] = {
     "LPF0.03-2", "LPF2-4", "LPF4-7.3", "LPF7.3-14.35", "LPF14.35-21.45",
-    "LPF21.45-33", "LPF33-76", NULL,
+    "LPF21.45-33", "LPF33-76", "TRRELAY",
 };
 
 static void gpio_sr_log(const char *strobe, uint32_t v, int nbits,

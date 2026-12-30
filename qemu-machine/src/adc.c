@@ -36,7 +36,9 @@
  * What is modeled: DRA-DRH each return a fixed, quiescent 10-bit-in-top-6-bits reading (mid-scale,
  * 0x8000 raw = 0x200 =512/1023) -- plausible neither pegged high nor low, deliberately NOT
  * per-channel-differentiated since no traced code has identified which of the 8 channels maps to
- * which real front-panel control yet. ADCSR/ADCMPER/ADCMPSR/the ADCMPx compare registers are
+ * which real front-panel control yet. Exception: DRE (AN4, P1_12) is REFL, the reflected power, and
+ * reads 0: mid-scale makes the firmware's receiver protection hold the T/R relay in the transmit
+ * position (notes/ic7300-signal-chain.md, "T/R relay"). ADCSR/ADCMPER/ADCMPSR/the ADCMPx compare registers are
  * plain read/write storage, matching this project's existing "no behavior modeled yet" convention
  * for registers nothing traced gives meaning to (see cpg's own comment in rz_a1h.c) -- the real
  * driver here never reads any of them back anyway.
@@ -58,6 +60,7 @@ struct RZA1HAdcState {
 };
 
 #define ADC_DRA 0x00
+#define ADC_DRE 0x08
 #define ADC_DRH 0x0e
 
 /* Mid-scale 10-bit reading (0x200 of 0-0x3ff), left-justified per the real register's own
@@ -70,7 +73,7 @@ static uint64_t rza1h_adc_read(void *opaque, hwaddr offset, unsigned size)
     uint64_t val = 0;
 
     if (offset <= ADC_DRH && (offset % 2) == 0) {
-        return ADC_QUIESCENT_READING;
+        return offset == ADC_DRE ? 0 : ADC_QUIESCENT_READING;
     }
 
     memcpy(&val, &s->regs[offset], size);

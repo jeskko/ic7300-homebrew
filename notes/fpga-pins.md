@@ -12,7 +12,8 @@ I/O supply: banks 4 and 5 are at 2.5 V (LVDS inputs), all others at 3.3 V 🟢.
 ## Receive ADC (IC1301)
 
 Fits the pinout of an **LTC2208-14** (64 pins) pin for pin (14 bits, up to 130 MS/s): supplies, grounds, the
-unused pins 21–24, input, clock and all control pins 🟢. The marking hasn't been read. IC1261 is not a second ADC but the
+unused pins 21–24, input, clock and all control pins 🟢. The marking hasn't been read: the chip has a heat sink on it (user's
+report), which suits this ADC (about 1.3–1.5 W typical in the datasheet). IC1261 is not a second ADC but the
 driver in front of it: its output goes through R1275/R1276 and R1291/R1292 to the ADC's inputs.
 
 Pinout from the [LTC2208-14 datasheet](https://www.analog.com/en/products/ltc2208-14).
@@ -74,7 +75,8 @@ FTXS and FRXS (MAIN-5) arrive at two arrows without a name on MAIN-6. Unnamed an
 - **FPDX and RTD are drawn as one net** (MAIN-2: one pull-down resistor line has dots on both). On the copper they are apart: RTD is CPU pin 51 with
   pull-up R504, FPDX is CPU pin 57 to FPGA W1. Inner layers can't be seen, but one net would have a pull-up and a pull-down, so it's almost
   certainly a drawing mistake 🟢.
-- **J1 pin 24 is marked NC but isn't**: it goes through EP19 to CPU pin 30 (P7_10), with C19 and pull-down R305 ✅. Use unknown.
+- **J1 pin 24 is marked NC but isn't**: it goes through EP19 to CPU pin 30 (P7_10), with C19 and pull-down R305 ✅. It's an abandoned
+  line to the antenna relay driver on the PA unit: [[ic7300-signal-chain]], "T/R relay".
 - The diode matrix is left out: [[diode-matrix]].
 
 ## How sure is the tracing
