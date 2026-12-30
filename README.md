@@ -5,9 +5,13 @@ actually use:
 
 - **A custom QEMU machine** that boots the real, unmodified firmware to a fully-drawn, interactively
   drivable main screen — a software IC-7300 on your desktop.
-- **A homebrew SDK** for writing your own apps in C and running them on the radio (in the emulator
-  today; the loader installs as a one-time firmware update) — a GUI "Hello world", a spinning 3D cube,
-  Minesweeper, and an SSTV receiver all run.
+- **A homebrew SDK** for writing your own apps in C and running them on the radio (the loader
+  installs as a one-time firmware update) — a GUI "Hello world", a spinning 3D cube, Minesweeper, and
+  an SSTV receiver all run in the emulator.
+
+**On a real radio:** Cristiano (IZ0IEN) reports running his
+[IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port), built on this project's loader and SDK, on
+his own European IC-7300 since December 2026, with a live CW decoder as its first application.
 
 Underneath both is an extensive set of reverse-engineering notes. For how the RE stands, see
 [notes/status.md](notes/status.md); for the full narrative, the `*-history.md` files.
@@ -21,8 +25,10 @@ superseded on the market by the IC-7300MK2 (announced 2025). "No signature check
 path" only ever matters to someone with the radio physically in hand and an SD card.
 
 > [!WARNING]
-> **Nothing here has run on real hardware yet, and flashing it can brick your radio.**
-> Everything in `sdk/` and `qemu-machine/` has been tested in the emulator only.
+> **Flashing modified firmware can brick your radio, and no recovery method has been proven.**
+> The builds in this repository have been tested in the emulator only. A firmware derived from the
+> loader is reported to work on one real radio (above), which doesn't show that it's safe on yours,
+> and even there going back to stock firmware hasn't been tried.
 >
 > **Before you flash any modified firmware, prepare and verify a way to re-flash a radio that no
 > longer boots** — and test that method on your unit *before* you need it. Don't rely on the

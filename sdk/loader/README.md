@@ -6,7 +6,8 @@ it once with SET > SD Card > Firmware Update. From then on, an app is just a `.B
 `\homebrew\` on the SD card, built from C with `sdk/tools/build_app.py`. MENU > SET > SD Card >
 **Homebrew Apps** opens a list of them; tap one to run it.
 
-> **Untested on real hardware.** Before flashing this to a radio, read the warning in the top-level [README](../../README.md#scope): prepare and verify a way to re-flash a radio that no longer boots first.
+> **This exact build is untested on real hardware.** A derived one is reported to work on one radio
+> ([IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port)). Before flashing this to a radio, read the warning in the top-level [README](../../README.md#scope): prepare and verify a way to re-flash a radio that no longer boots first.
 
 ![The app picker](screenshots/picker.png)
 
@@ -100,7 +101,8 @@ A row tap calls `hb_app_row_action`. It reads the tapped row from the list curso
   (same day) added `audio_hook` (the RX-audio tap, patch 4); the loader clears it along
   with `input_grab` once the app is gone. The loader
   accepts only its own version, and an app's runtime refuses an older loader, so apps need a
-  rebuild each time. That costs nothing while no loader has been installed on real hardware.
+  rebuild each time. Since December 2026 a derived loader is in use on a real radio
+  ([IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port)), so further ABI changes can cost others work.
 
 ## The app runtime (`sdk/runtime/`)
 

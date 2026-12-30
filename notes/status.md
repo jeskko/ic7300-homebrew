@@ -90,9 +90,11 @@ See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/lo
 
 ## Open / next
 
-- **Phase 0 on real hardware** — a live SD-card firmware-update test of a repacked `.dat` on the actual
-  radio (`sdk/roadmap.md` Phase 0 payoff), and then running the SDK loader there. Nothing in `sdk/` has
-  run on real hardware yet; it is all emulator-tested.
+- **Phase 0 on real hardware** — reported done by Cristiano (IZ0IEN), 2026-12-12: a repacked 1.42 built on
+  our loader, installed with the stock SD updater, runs on his EU radio
+  ([IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port), `sdk/roadmap.md` Phase 0). Owner-reported,
+  not reproduced here; this repo's own builds are still emulator-tested only. Still open anywhere: a
+  physical rollback to stock, and recovery of a radio that no longer boots.
 - `-icount` stall on heavy SD mounts (use `--icount off` for SD work).
 - The CI-V `27 00` scope-waveform output and fixed-mode (VFO-offset) scope behaviour are not yet checked
   against the fake FPGA.
