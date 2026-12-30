@@ -136,9 +136,9 @@ The earlier table (subagent readings, several wrong) is in [[dsp-protocol-histor
 | Opcode | P slot | Fields |
 |---|---|---|
 | **0x00** control | b20 | **bit 23 transmit, bit 22 receive** ✅; bit 4 key / RF output on: ramps the TX IF ✅; bit 21 CW key: sidetone at the CW pitch, even with no input ✅; bit 14 NB ✅; bit 13 NR ✅; bit 12 auto notch ✅; bit 6 manual notch ✅; bit 11 RTTY 🟢; bit 18 TSQL 🟢; bit 8 AGC on (off: level field stays 0, audio runs at full gain) ✅; bit 10 squelch open 🟢; bits 2..1 = 3 in RX, 0 in TX (left at 3 they silence the TX audio) ✅; bit 9 one-shot trigger 🟡 |
-| **0x01** switches | b24 | **bit 0 = mute: IF input zeroed** ✅ (CPU flags 0x203906d4, a timed mute after setting changes, OR 0x203906f0); bit 1 enables one more filter (0x1180d9cc) 🟡; bits 4, 5, 6 = items 0057, 0059, 0062 🟢; bit 7 clear in TX 🟢; bit 8 IP+ 🟢; bit 3 follows the RX tone settings 🟡 |
+| **0x01** switches | b24 | **bit 0 = mute: IF input zeroed** ✅ (CPU flags 0x203906d4, a timed mute after setting changes, OR 0x203906f0); bit 1 enables one more filter (0x1180d9cc) 🟡; bits 4, 5, 6 = ACC/USB output is IF (item 0059), calibration marker (0057), beep/speech to ACC/USB (0062) ✅ from the sweep and the manual; bit 7 clear in TX 🟢; bit 8 IP+ 🟢; bit 3 follows the RX tone settings 🟡 |
 | **0x10** frequency | b28/b2c | two words: dial + 36 kHz + mode offset (CW pitch, RTTY mark; removed in TX, so TX is on the dial) ✅. The DSP uses it for one thing found so far: ×1.4 TX gain between 49.9 and 60.0 MHz |
-| **0x20** main filter | b30 | **bits 8..0 = upper edge / 25 Hz; bits 17..9 = 320 + lower edge / 25 Hz**; bit 23 soft shape; bit 22 sideband sense (1 = LSB, CW, RTTY) ✅. PBT only moves these edges |
+| **0x20** main filter | b30 | **bits 8..0 = upper edge / 25 Hz; bits 17..9 = 320 + lower edge / 25 Hz**; bit 23 soft shape; bit 22 sideband sense (1 = LSB, CW, RTTY) ✅. PBT only moves these edges. **Edges more than 3600 Hz apart** take a second path (test at 0x11808c28, code 0x118091ec) that builds each edge separately and **ignores bit 22** ✅. Stock only gets there in AM. LSB works there with mirrored edges: `20411800` = −4500..0 ✅ |
 | **0x21** narrow filter (≤ 500 Hz), FM | b34 | bits 23..12 = centre / 10 Hz, bit 9 sideband sense, bits 5..0 = width index: 1..10 = 50..500 Hz ✅; FM FIL1/2/3 = 0x27/0x1d/0x17. Bit 10 picks a second coefficient set 🟡 |
 | **0x22** mode | b38 | bytes 1 and 2 = mode: 00 USB, 01 LSB, 02 CW, 03 CW-R, 04 RTTY, 05 RTTY-R, 0a AM, 0c FM (0b = FM FIL2) ✅; bits 1..0 / 3..2 = TX bandwidth edges (item 0014) 🟢; bits 5..4 = item 0162 (CW rise time?) 🟡 |
 | **0x23** gain | b3c | byte 1 = RF gain: goes out on the AGC DAC word only, the level field and audio don't change ✅; low nibble = AGC time index ✅ (recovery below) |
@@ -152,7 +152,7 @@ The earlier table (subagent readings, several wrong) is in [[dsp-protocol-histor
 | **0x44** | b5c | the two 0x42 levels, unscaled 🟢 |
 | **0x48** | b60 | IMA-ADPCM bytes for the speech synthesizer |
 | **0x49** VOX | b64 | byte 2 VOX gain, byte 1 anti-VOX, both inverted (ff = 0); bits 1..0 = item 0192 🟢 |
-| **0x4a** TX audio | b68 | byte 0 = **mic gain** (0x00 in RX) ✅; byte 2 = 0x64 in voice TX 🟢; byte 1 = item 0060 level 🟢 |
+| **0x4a** TX audio | b68 | byte 0 = **mic gain** (0x00 in RX) ✅; byte 2 = 0x64 in voice TX 🟢; byte 1 = **ACC/USB AF output level** (item 0060): scales AXR0 L and nothing else ✅ |
 | **0x4b** | b6c | byte 1 = level of the CPU's playback into the transmitter (DR_AF R) |
 | **0x4c** | b70 | NR level 0..15 ✅ |
 | **0x61** | b80 | byte 2 = CTCSS tone index (8 = 88.5 Hz), sent for TX tone and TSQL 🟢 |
@@ -179,7 +179,7 @@ calibration gain → demodulator callback (DP+187) → NR / auto notch → tone 
 | Output | Content |
 |---|---|
 | AXR2 R | **speaker**: after AF gain, plus playback and speech |
-| AXR0 L | same audio at a fixed level, before AF gain, follows the filter width. Probably the rear ACC/USB audio 🟡 (net DFX_DET/DFX_AGC pair) |
+| AXR0 L | **ACC/USB audio**: same audio before AF gain, at the ACC/USB output level (0x4a byte 1), follows the filter width ✅ |
 | AXR4 L (DX_REC L) | fixed-level audio **with its own 3.6 kHz low-pass**; keyed in TX: the transmit audio / sidetone |
 | AXR0 R | AGC/RF-gain control word for the DAC |
 
@@ -189,12 +189,18 @@ Pass-bands (sharp shape), −6 dB, by 0x20 upper edge:
 |---|---|---|
 | 3.0 kHz (`20028078`) | 3.0 kHz | 3.0 kHz |
 | **4.5 kHz** (`200280b4`) | **4.5 kHz** (−3 dB 4.4, −60 dB 5.6) | 3.6 kHz |
+| 4.5 kHz LSB (`22010113,20411800`) | 4.5 kHz, same shape | 3.6 kHz |
 | 6.0 kHz (`200280f0`) | 5.3 kHz (final low-pass) | 3.6 kHz |
 | AM ±4.5 kHz (`200118b4`) | 4.4 kHz | 3.5 kHz |
 
 So the 3.6 kHz SSB limit in the menus is the **CPU's**, not the DSP's: the same firmware passes 4.5 kHz SSB when told to.
 What this can't show is the FPGA's own IF width; AM at ±5 kHz implies at least 10 kHz. The soft shape is a gradual
-roll-off built for normal widths; with an edge above 3 kHz use sharp.
+roll-off built for normal widths; with an edge above 3 kHz use sharp. `sdk/loader/build.py --wide-ssb` lifts the CPU's limit.
+
+**From the DSP to USB** (schematic, main unit): IC991 (data FPX_DET) L → `AAF` → ACC pin 12, and through R687/R686 and the squelch switch
+IC681 → both inputs of the USB codec IC661. IC991 R → `DETAF` → speaker amplifier. IC971 (FPX_AGC) R → `AGCV`, L → test point only.
+The low-pass around IC992 is at about 36 kHz for `AAF` and 14 kHz for the speaker (calculated from the parts), so neither limits the audio.
+On the DSP side ACC/USB audio and speaker sit on different serializers (AXR0[0] L, AXR0[2] R), so the FPGA must regroup them 🟡.
 
 - Other sideband: 70 dB down or more (0x20), 45–70 dB (0x21).
 - AGC holds the speaker within 1 dB from −30 to −70 dBFS; output falls below about −90. Recovery after a −40 dB step: about 40 ms hold, then roughly 370 / 160 / 27 / 9 dB/s for time index 0 / 2 / 7 / 12.
@@ -288,7 +294,7 @@ PDIR = 0x55, so AXR0[0], [2], [4] and [6] are outputs, and PFUNC = 0 (all pins a
 
 | McASP0 pin | Dir | Net ([[ic7300-signal-chain]]) |
 |---|---|---|
-| AXR0[0] | TX | L = fixed-level received audio, R = AGC control word (DFX_DET / DFX_AGC pair 🟡) |
+| AXR0[0] | TX | L = ACC/USB audio ✅, R = AGC control word |
 | AXR0[1] | — | unused |
 | AXR0[2] | TX | L = transmit IF (36 kHz), R = speaker audio ✅ |
 | AXR0[3] | RX | from the FPGA: L = receive IF (36 kHz) with control nibbles in the low byte, R = mic ✅ |

@@ -10,7 +10,8 @@ clock as Python's time.monotonic().
 Usage: civ_dsp_sweep.py [--addr 0x94] [--settle S] [--out FILE]
 Steps are the STEPS table below: (label, CI-V bytes), or a JSON list of the same given with --steps.
 In a JSON file, ["probe", n] reads set-mode item 1A 05 n, writes a few other values, then restores it.
-The EEPROM image is copied first, so a sweep never changes the project's one.
+The EEPROM image is copied first, so a sweep never changes it. --eeprom FILE boots from another one, to
+see what the firmware makes of planted settings.
 """
 
 from __future__ import annotations
@@ -137,16 +138,18 @@ def main():
     ap.add_argument("--debug", default="dsp", help="RZA1H_DEBUG devices to log and collect")
     ap.add_argument("--only", help="regex: run only steps whose label matches")
     ap.add_argument("--steps", help="JSON step list to use instead of STEPS")
+    ap.add_argument("--flash", default=str(FLASH), help="flash image to boot (tools/build_flash.py)")
+    ap.add_argument("--eeprom", default=str(HERE / "riic2_eeprom.img"), help="EEPROM image to boot from (a copy is used)")
     args = ap.parse_args()
     steps = json.loads(Path(args.steps).read_text()) if args.steps else STEPS
 
     tmp = Path(tempfile.mkdtemp(prefix="civsweep"))
     sock, log = tmp / "civ.sock", tmp / "qemu.log"
     eeprom = tmp / "eeprom.img"
-    shutil.copy(HERE / "riic2_eeprom.img", eeprom)
+    shutil.copy(args.eeprom, eeprom)
     env = dict(**__import__("os").environ, RZA1H_DEBUG=args.debug)
     proc = subprocess.Popen(
-        [str(QEMU), "-M", "rz-a1h", "-nographic", "-kernel", str(FLASH), "-monitor", "none",
+        [str(QEMU), "-M", "rz-a1h", "-nographic", "-kernel", args.flash, "-monitor", "none",
          "-global", f"rza1h-riic.image={eeprom}",
          "-icount", "shift=1,sleep=off",
          "-chardev", f"socket,id=civ,path={sock},server=on,wait=off", "-serial", "chardev:civ"],

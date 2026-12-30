@@ -46,6 +46,43 @@ adds what a real app needs:
    cuts it to 8 bits, so our rows (`0x881`–`0x88f`) got another address's flags and the QUICK
    menu offered bogus Edit/Clear/Default entries on them (`notes/ui-menu.md`).
 
+## Optional: SSB filters up to 4.5 kHz (`build.py --wide-ssb`)
+
+`python3 sdk/loader/build.py --wide-ssb` writes `scratch/hb_loader_142_wide.dat`: the same loader, plus SSB and
+SSB-DATA receive filters up to 4.5 kHz instead of 3.6. It is off by default, and without the flag the output
+doesn't change. **Tested in the emulator and the DSP simulator only, never on a radio.**
+
+**Using it.** Set the width as usual: FILTER screen > BW and the MAIN DIAL, or CI-V `1A 03`, which now takes
+41–49 for 3.7–4.5 kHz. The defaults and all widths up to 3.6 kHz are as before. CW, RTTY, AM and FM don't change,
+and neither does transmit. Above 3.6 kHz:
+
+- The filter runs from 0 Hz to its width (0–4500), not centred on 1500 Hz like the stock ones (3.6 kHz is really
+  −300..3300).
+- It is always sharp, even if the screen says SOFT. The DSP's soft shape loses everything above about 3.3 kHz.
+- In LSB, when PBT moves the lower edge above 0 Hz, at most 3.6 kHz above that edge gets through. The screen shows
+  the full width.
+- With PBT at the end of its range, the PBT bars on the FILTER screen run a little past their outline.
+
+**Where the wide audio goes:** the speaker, the USB audio and the ACC socket. The recorder, the audio scope and
+SDK apps don't get it: the DSP limits their feed to 3.6 kHz.
+
+**Before going back to stock,** set the width to 3.6 kHz or less. Stock doesn't check the stored value. With 4.5 kHz
+stored it runs the filter from −750 to 3750 Hz, letting in some of the other sideband, until you change the width.
+
+**Patches**, checked against the stock bytes like the rest:
+
+1. The maximum width index for SSB and SSB data, in the table at `0x2018d250`: 40 → 49. The stock width formula, the
+   dial, CI-V and the screens all follow from it.
+2. The SSB case of the filter centre (`0x2002796c`) → `b hb_filter_centre`: width/2 above 3.6 kHz.
+3. The filter shape lookup in the DSP parameters (`0x20052a34`) → `bl hb_filter_params`: forces sharp, and mirrors
+   the edges in LSB. With edges more than 3600 Hz apart, the DSP ignores the sideband bit (`notes/dsp-protocol.md`,
+   command 0x20).
+
+**Test:** `python3 sdk/loader/test_wide_ssb.py FLASH.bin` turns the width up on the front panel and checks the DSP
+words, in about a minute. On 2026-12-30 it passed, and so did `test_emu.py` with its default card on this build. CI-V
+sweeps of both builds (`qemu-machine/tools/civ_dsp_sweep.py --flash`) differed only in SSB widths above 3.6 kHz and
+in when the CW key bit flips, which varies between runs anyway.
+
 ## The app picker
 
 Tapping Homebrew Apps (`hb_menu_action`):

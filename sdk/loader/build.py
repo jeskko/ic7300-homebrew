@@ -4,7 +4,7 @@ and wired in. Flash the result once (SET > SD Card > Firmware Update); after tha
 .BIN files in \\homebrew\\ on the SD card (sdk/tools/build_app.py), picked from SD Card > Homebrew Apps.
 
 Usage:
-    python3 sdk/loader/build.py [container.dat] [output.dat]
+    python3 sdk/loader/build.py [--wide-ssb] [container.dat] [output.dat]
 
 Defaults to $ICOM_FW_DIR/7300_142.dat (default firmware/7300_142.dat) -> scratch/hb_loader_142.dat (repo-relative).
 
@@ -21,10 +21,16 @@ Patches, all checked against the expected stock bytes first:
     only the action pointer reaches into appended RAM. The 14 catalog slots after that record
     are left zero for the app picker's rows, which loader.c fills in at runtime (see
     sdk/examples/homebrew-apps-menu/README.md for why, and notes/ui-menu.md).
+
+With --wide-ssb (off by default; without it the output is unchanged), three more:
+  - the maximum filter width index for SSB and SSB data (0x2018d250): 40 (3.6 kHz) -> 49 (4.5 kHz)
+  - the filter centre's SSB case (0x2002796c) -> `b hb_filter_centre`
+  - the filter shape lookup in the DSP parameters (0x20052a34) -> `bl hb_filter_params`
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import struct
@@ -54,6 +60,15 @@ AUDIO_CALL_ORIG = bytes.fromhex("12fdffeb")         # bl ssif_rx0L_ring_push36 (
 CATALOG_FLAGS_SITE = 0x20041430
 CATALOG_FLAGS_ORIG = bytes.fromhex("000180e0")     # add r0, r0, r0, lsl #2
 
+# --wide-ssb
+WIDTH_MAX_SITE = 0x2018d250
+WIDTH_MAX_ORIG = bytes([40, 40, 40, 31, 49, 0])    # by class: SSB, SSB data, CW, RTTY, AM, FM
+WIDTH_MAX_WIDE = bytes([49, 49, 40, 31, 49, 0])    # index 49 = (49 - 4) * 100 Hz
+CENTRE_SITE = 0x2002796c
+CENTRE_ORIG = bytes.fromhex("dc0500e31080bde8")    # movw r0, #1500; pop {r4, pc}
+SHAPE_SITE = 0x20052a34
+SHAPE_ORIG = bytes.fromhex("ec54ffeb")             # bl 0x20027dec
+
 REGISTRY_SD_CARD = 0x20199500
 REGISTRY_ORIG_COUNT = 8
 REGISTRY_ORIG_LIST = 0x201990bc
@@ -74,9 +89,9 @@ CFLAGS = [
 ]
 
 
-def compile_loader(work: Path) -> tuple[bytes, dict[str, int]]:
+def compile_loader(work: Path, defines: list[str]) -> tuple[bytes, dict[str, int]]:
     elf = work / "loader.elf"
-    subprocess.run(["arm-none-eabi-gcc", *CFLAGS, "-T", str(HERE / "loader.ld"),
+    subprocess.run(["arm-none-eabi-gcc", *CFLAGS, *defines, "-T", str(HERE / "loader.ld"),
                     str(HERE / "loader.c"), "-lgcc", "-o", str(elf)], check=True)
     blob = work / "loader.bin"
     subprocess.run(["arm-none-eabi-objcopy", "-O", "binary", str(elf), str(blob)], check=True)
@@ -87,16 +102,20 @@ def compile_loader(work: Path) -> tuple[bytes, dict[str, int]]:
     return blob.read_bytes(), syms
 
 
-def arm_bl(site: int, target: int) -> bytes:
+def arm_bl(site: int, target: int, opcode: int = 0xeb000000) -> bytes:
     off = (target - (site + 8)) >> 2
     assert -(1 << 23) <= off < (1 << 23)
-    return struct.pack("<I", 0xeb000000 | (off & 0xffffff))
+    return struct.pack("<I", opcode | (off & 0xffffff))
 
 
-def build(container_in: Path, container_out: Path) -> None:
+def arm_b(site: int, target: int) -> bytes:
+    return arm_bl(site, target, 0xea000000)
+
+
+def build(container_in: Path, container_out: Path, wide_ssb: bool = False) -> None:
     work = HERE / "build"
     work.mkdir(exist_ok=True)
-    loader, syms = compile_loader(work)
+    loader, syms = compile_loader(work, ["-DHB_WIDE_SSB"] if wide_ssb else [])
     action, idle, inp = syms["hb_menu_action"], syms["hb_idle_hook"], syms["hb_input_hook"]
     audio = syms["hb_audio_hook"]
     print(f"loader.c -> {len(loader)} bytes at {LOADER_ADDR:#x} "
@@ -129,6 +148,15 @@ def build(container_in: Path, container_out: Path) -> None:
     put(AUDIO_CALL_SITE, arm_bl(AUDIO_CALL_SITE, audio))
     put(CATALOG_FLAGS_SITE, arm_bl(CATALOG_FLAGS_SITE, syms["hb_catalog_flags_index"]))
 
+    if wide_ssb:
+        assert at(WIDTH_MAX_SITE, 6) == WIDTH_MAX_ORIG, "filter width table mismatch"
+        assert at(CENTRE_SITE, 8) == CENTRE_ORIG, "filter centre mismatch"
+        assert at(SHAPE_SITE, 4) == SHAPE_ORIG, "filter shape call site mismatch"
+        put(WIDTH_MAX_SITE, WIDTH_MAX_WIDE)
+        put(CENTRE_SITE, arm_b(CENTRE_SITE, syms["hb_filter_centre"]))
+        put(SHAPE_SITE, arm_bl(SHAPE_SITE, syms["hb_filter_params"]))
+        print("SSB filter widths up to 4.5 kHz")
+
     new_list = at(REGISTRY_ORIG_LIST, 4 * REGISTRY_ORIG_COUNT) + struct.pack("<I", 3 | (NEW_CATALOG_INDEX << 16))
     put(NEW_LIST_ADDR, new_list)
     put(NEW_LABEL_ADDR, LABEL)
@@ -144,7 +172,11 @@ def build(container_in: Path, container_out: Path) -> None:
 
 
 if __name__ == "__main__":
-    src = Path(sys.argv[1]) if len(sys.argv) > 1 else FW_DIR / "7300_142.dat"
-    dst = Path(sys.argv[2]) if len(sys.argv) > 2 else REPO / "scratch" / "hb_loader_142.dat"
+    ap = argparse.ArgumentParser(description="Build the homebrew loader firmware.")
+    ap.add_argument("--wide-ssb", action="store_true", help="allow SSB filter widths up to 4.5 kHz")
+    ap.add_argument("container", nargs="?", type=Path, default=FW_DIR / "7300_142.dat")
+    ap.add_argument("output", nargs="?", type=Path)
+    args = ap.parse_args()
+    dst = args.output or REPO / "scratch" / ("hb_loader_142_wide.dat" if args.wide_ssb else "hb_loader_142.dat")
     dst.parent.mkdir(parents=True, exist_ok=True)
-    build(src, dst)
+    build(args.container, dst, args.wide_ssb)

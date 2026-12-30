@@ -335,3 +335,66 @@ __attribute__((naked)) void hb_catalog_flags_index(void)
                      "add r0, r0, r0, lsl #2\n\t"
                      "bx lr");
 }
+
+#ifdef HB_WIDE_SSB
+/* ---- SSB filter widths above 3.6 kHz (build.py --wide-ssb) ------------------------------ */
+
+#define SSB_STOCK_MAX_HZ    3600
+#define FILTER_CLASS_SSB_D  1           /* 0 = SSB, 1 = SSB data, 2 = CW, 3 = RTTY, 4 = AM */
+
+/* The filter centre for class r0 and width r1 (Hz), branched to from 0x2002796c, the end of
+ * the stock function's "everything else" case. Stock SSB is always centred on 1500 Hz, which
+ * puts the lower edge below the carrier from 3.1 kHz up. A wide filter runs from 0 to its
+ * width instead. The stock function has pushed {r4, lr} by then. */
+__attribute__((naked)) void hb_filter_centre(void)
+{
+    __asm__ volatile("cmp r0, %0\n\t"
+                     "bhi 1f\n\t"
+                     "movw r2, %1\n\t"
+                     "cmp r1, r2\n\t"
+                     "bls 1f\n\t"
+                     "lsr r0, r1, #1\n\t"
+                     "pop {r4, pc}\n"
+                     "1:\n\t"
+                     "movw r0, #1500\n\t"
+                     "pop {r4, pc}" :: "i"(FILTER_CLASS_SSB_D), "i"(SSB_STOCK_MAX_HZ));
+}
+
+/* Replaces the filter shape lookup's call at 0x20052a34, where the DSP parameters are filled;
+ * dsp = that struct (r4), its filter edges already copied. Returns the shape, 1 = soft. Only
+ * what is sent to the DSP changes here, not the settings or the display.
+ *
+ * - The DSP's soft shape loses everything above about 3.3 kHz, so a wide SSB filter is always
+ *   sharp.
+ * - When the edges are more than 3600 Hz apart, the DSP takes the path it uses for AM, which
+ *   ignores the sideband bit (0x11808c28 in the DSP firmware). There, LSB is a filter with
+ *   mirrored edges: -4500..0. An upper edge can't be negative, so if PBT has moved the lower
+ *   edge above 0, keep that edge and stay within 3600 Hz. */
+struct dsp_params { uint8_t pad[36]; int16_t lower, upper; };
+
+__attribute__((used)) static uint32_t filter_params(uint32_t band, uint32_t cls, uint32_t fil,
+                                                    struct dsp_params *dsp)
+{
+    uint32_t shape = ((uint32_t (*)(uint32_t, uint32_t, uint32_t))0x20027dec)(band, cls, fil);
+    uint16_t width = *(volatile uint16_t *)(0x203deec8 + 2);    /* the active filter's width, Hz */
+    uint32_t mode = *(volatile uint8_t *)(0x203deeb8 + 6) >> 4; /* 0 = LSB, 1 = USB */
+    if (cls > FILTER_CLASS_SSB_D || width <= SSB_STOCK_MAX_HZ)
+        return shape;
+    if (mode == 0 && dsp->upper - dsp->lower > SSB_STOCK_MAX_HZ) {
+        if (dsp->lower > 0) {
+            dsp->upper = dsp->lower + SSB_STOCK_MAX_HZ;
+        } else {
+            int16_t lower = dsp->lower;
+            dsp->lower = -dsp->upper;
+            dsp->upper = -lower;
+        }
+    }
+    return shape == 1 ? 0 : shape;
+}
+
+__attribute__((naked)) void hb_filter_params(void)
+{
+    __asm__ volatile("mov r3, r4\n\t"
+                     "b filter_params");
+}
+#endif

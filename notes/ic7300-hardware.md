@@ -41,7 +41,7 @@ audio codec parts are literally identical components).
 |---|---|---|
 | IC621 | TUSB2046BIVFRG4 | USB 2.0 hub controller — **same exact part as the IC-9700's IC1601** |
 | IC661 | PCM2901E/2K | USB audio codec (TI/Burr-Brown) — **same exact part as the IC-9700's IC1532** |
-| IC971 / IC991 | PCM1754DBQR ×2 | Stereo audio DACs — likely separate main/sub-receiver audio paths |
+| IC971 / IC991 | PCM1754DBQR ×2 | Stereo audio DACs. IC991: L = ACC/USB audio (`AAF`), R = speaker (`DETAF`). IC971: R = `AGCV`, L = test point only (schematic) |
 | IC1001 | PCM1802DBR | Stereo audio ADC (mic input) — **same exact part as the IC-9700's IC2101** |
 
 ## Power/supervisory (not individually notable, listed for completeness)

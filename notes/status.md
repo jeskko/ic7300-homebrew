@@ -54,7 +54,8 @@ live-tested in the emulator.
   (mainline binutils `tic6x`, Capstone, TI's own `dis6x`) agree byte for byte.
 - The stock DSP firmware **runs in our own C674x simulator** (`tools/dsp/c6xsim`, 2026-12-30): boots, demodulates USB/CW/AM/FM and
   transmits SSB/AM/FM. Every setting's DSP command word is decoded, filter widths and the S-meter path are measured
-  ([dsp-protocol.md](dsp-protocol.md)). SSB receive width is limited to 3.6 kHz by the CPU, not the DSP.
+  ([dsp-protocol.md](dsp-protocol.md)). SSB receive width is limited to 3.6 kHz by the CPU, not the DSP;
+  `sdk/loader/build.py --wide-ssb` raises it to 4.5 kHz (speaker, USB and ACC audio), emulator- and simulator-tested only.
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
   ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.
