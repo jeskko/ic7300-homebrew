@@ -330,6 +330,8 @@ receive.
 - `IC1221`: crystal buffer producing 124.032 MHz (= 3 × 41.344 MHz) —
   labeled `DACLK` in the diagram, almost certainly the ADC/DAC sample
   clock
+- `DCCLK` (FPGA B2) and its inverse `/DCCLK` (FPGA B1): SYNC clocks for the switching regulators IC221, IC251 / IC201, IC261
+  (user, schematic); details in [dsp-firmware.md](dsp-firmware.md)
 - `IC1212`: "LVDS DRIVE" block, sits in the same clock-distribution
   cluster — likely carries a clock or the digital IF stream over LVDS
   to/from another board; not traced further

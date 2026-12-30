@@ -59,6 +59,7 @@ live-tested in the emulator.
 - All of the DSP firmware is lifted to readable text (tested against the simulator) and mapped: structure, filters, free RAM, CPU budget,
   boot, flash and FPGA loading. Our own C code runs next to it **in the simulator**, loaded into RAM over the command link; not tried on a
   radio ([dsp-firmware.md](dsp-firmware.md))
+- A safe DSP startup that survives a dead FPGA and still takes updates: works in the simulator (`tools/dsp/hook/hook.py safe`), not tried on a radio
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
   ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.

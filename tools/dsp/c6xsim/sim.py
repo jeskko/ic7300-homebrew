@@ -21,7 +21,7 @@ DPTRUNC ABSDP RCPDP ADDDP SUBDP CMPGTDP CMPLTDP MPYDP MPYSPDP LD ST B BR BIRP BD
 SPKERNEL SPMASK SPMASKR'''.split()
 CODE = {n: i for i, n in enumerate(OPS)}
 UNIT = {u: i for i, u in enumerate('L1 L2 S1 S2 D1 D2 M1 M2'.split())}
-CTRL = {n: 64 + i for i, n in enumerate('ILC RILC CSR ISTP IRP IER IFR FADCR FMCR ICR'.split())}
+CTRL = {n: 64 + i for i, n in enumerate('ILC RILC CSR ISTP IRP IER IFR FADCR FMCR ICR TSCL'.split())}
 MEM = {'LDW': 4, 'LDH': 2 | 16, 'LDHU': 2, 'LDB': 1 | 16, 'LDBU': 1, 'LDDW': 8, 'LDNDW': 8 | 32, 'LDNW': 4 | 32,
        'STW': 4, 'STH': 2, 'STB': 1, 'STDW': 8, 'STNDW': 8 | 32, 'STNW': 4 | 32}
 
@@ -143,7 +143,7 @@ def build():
     return so
 
 RD, WR = C.CFUNCTYPE(C.c_uint32, C.c_uint32, C.c_uint32), C.CFUNCTYPE(None, C.c_uint32, C.c_uint32, C.c_uint32)
-STOPS = {0: 'limit', 1: 'breakpoint', 2: 'return', -1: 'bad pc', -2: 'bad memory access', -3: 'loop buffer error', -4: 'unknown op'}
+STOPS = {-20: 'no audio clock', 10: 'not idle within the cycle limit', 0: 'limit', 1: 'breakpoint', 2: 'return', -1: 'bad pc', -2: 'bad memory access', -3: 'loop buffer error', -4: 'unknown op'}
 MAGIC = 0x1183fffe
 SP0 = 0x1181f2f0
 
@@ -170,6 +170,8 @@ class Sim:
         self._wlog = (WLog * (1 << 20)).in_dll(L, 'wlog')
         secs, self.entry, *_ = ais_parse(open(ais, 'rb').read())
         for a, d, _ in secs: self.write(a, d)
+        bad = [m[1] for m in map(LINE.match, open(dis)) if m and len(m[2]) == 8 and int(m[1], 16) < TEXT_END and self.r32(int(m[1], 16)) != int(m[2], 16)]
+        if bad: raise SimError(f'listing and image differ at {bad[:3]} ({len(bad)} words)')      # the simulator runs the listing
     def g(self, n, t=C.c_uint32): return t.in_dll(self.lib, n)
     def _m(self, a):
         for b, m in ((0x11800000, self.L2), (0x11f00000, self.L1), (0x01800000, self.IO)):
@@ -227,17 +229,23 @@ class Sim:
         return {self.pkts[i].addr: int(self.cover[i]) for i in np.nonzero(self.cover)[0]}
 
 
+def stock_flash():
+    u = os.path.join(ROOT, 'scratch/unpacked/142/'); fl = np.full(0x200000, 0xff, np.uint8)
+    for off, f in ((0, 'front_cpu.bin'), (0x50000, 'dsp_program.bin'), (0x100000, 'dsp_data.bin')):   # historical file names
+        d = np.fromfile(u + f, np.uint8); fl[off:off + len(d)] = d
+    return fl
+
 class Dsp(Sim):
     """The DSP on its board, booted to the main loop.  Audio blocks are 8 frames at 96 kHz (12 kHz block rate)."""
-    def __init__(self, **kw):
+    def __init__(self, flash=None, fpga=0, need=256, bclk=1, frm=1, maxboot=5_000_000, **kw):
+        """flash: contents of IC902 (default: stock); fpga, need, bclk, frm: board.c's FPGA model"""
         super().__init__(**kw)
-        u = os.path.join(ROOT, 'scratch/unpacked/142/')
-        fl = np.full(0x200000, 0xff, np.uint8)
-        for off, f in ((0, 'front_cpu.bin'), (0x50000, 'dsp_program.bin'), (0x100000, 'dsp_data.bin')):   # historical file names
-            d = np.fromfile(u + f, np.uint8); fl[off:off + len(d)] = d
+        fl = stock_flash() if flash is None else flash.copy()
+        if kw.get('ais') and flash is None: d = np.fromfile(kw['ais'], np.uint8); fl[:len(d)] = d
+        for k, v in (('fpga_mode', fpga), ('fpga_need', need), ('ext_bclk', bclk), ('ext_frm', frm)): self.g(k).value = v
         self._flash = fl; C.c_void_p.in_dll(self.lib, 'flash').value = fl.ctypes.data; self.g('flash_len').value = len(fl)
         self.reg('B15', SP0); self.pc = self.entry
-        self.brk(0x11812680); r = self.run(5_000_000); self.brk(0x11812680, on=0)
+        self.brk(0x11812680); r = self.run(maxboot); self.brk(0x11812680, on=0); self.g('booting').value = 0
         if r != 1: raise SimError(f'boot did not reach the main loop: {STOPS[r]} pc={self.pc:#x}')
     def _chk(self, r):
         if r: raise SimError(f'{STOPS.get(r, r)} pc={self.pc:#x} err_pc={self.g("err_pc").value:#x} addr={self.g("badaddr").value:#x}')

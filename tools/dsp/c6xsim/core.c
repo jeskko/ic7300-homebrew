@@ -21,7 +21,7 @@ typedef uint8_t u8; typedef int8_t s8; typedef uint16_t u16; typedef int16_t s16
 typedef struct { u32 addr; u8 code, unit, masked, delay; s8 pred; u8 predz; s16 a, b, c; u8 mode, sh; s32 imm, imm2; } op_t;
 typedef struct { u32 addr, next; u32 first; u16 n; u16 unitmask; } pkt_t;
 
-enum { R_ILC = 64, R_RILC, R_CSR, R_ISTP, R_IRP, R_IER, R_IFR, R_FADCR, R_FMCR, R_ICR, NREG = 80 };
+enum { R_ILC = 64, R_RILC, R_CSR, R_ISTP, R_IRP, R_IER, R_IFR, R_FADCR, R_FMCR, R_ICR, R_TSCL, NREG = 80 };
 enum { STOP_LIMIT = 0, STOP_BP = 1, STOP_RET = 2, STOP_BADPC = -1, STOP_BADMEM = -2, STOP_LOOP = -3, STOP_NOOP = -4 };
 
 #define L2B 0x11800000u
@@ -288,6 +288,7 @@ static void commit(void) {
 }
 
 static void step(void) {
+    R[R_TSCL] = (u32)cyc;                                              /* time stamp counter: writes don't matter */
     const u32 sl = cyc % QN;
     if (nopcnt && !lp.active && !dn[sl]) {                     /* plain NOP cycle */
         nopcnt--; if (qn[sl]) commit();
