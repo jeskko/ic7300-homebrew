@@ -181,7 +181,7 @@ calibration gain → demodulator callback (DP+187) → NR / auto notch → tone 
 | AXR2 R | **speaker**: after AF gain, plus playback and speech |
 | AXR0 L | **ACC/USB audio**: same audio before AF gain, at the ACC/USB output level (0x4a byte 1), follows the filter width ✅ |
 | AXR4 L (DX_REC L) | fixed-level audio **with its own 3.6 kHz low-pass**; keyed in TX: the transmit audio / sidetone |
-| AXR0 R | AGC/RF-gain control word for the DAC |
+| AXR0 R | AGC/RF-gain control word for the DAC (details in [dsp-firmware.md](dsp-firmware.md), "Two AGC loops") |
 
 Pass-bands (sharp shape), −6 dB, by 0x20 upper edge:
 
@@ -209,7 +209,9 @@ On the DSP side ACC/USB audio and speaker sit on different serializers (AXR0[0] 
 **Transmit** (0x00 bits 23 + 4, bits 2..1 clear). Mic is **AXR3 R**. The transmit IF is **AXR2 L**, 36 kHz: a 1 kHz tone in USB gives one line at 35 kHz,
 other sideband and carrier below −100 dB relative; AM gives carrier + two sidebands at half amplitude; FM a deviation spectrum. Built in 0x1180a2e4, which also
 takes the speaker signal for anti-VOX. DX_REC R carries the mic audio.
-In CW the key bit gives sidetone but no transmit IF appeared, so either the carrier is made in the FPGA or a condition is missing 🟡.
+In CW the RF key is **bit 16** (bit 21 is only the sidetone) ✅: AXR2 L then carries a constant level with shaped edges (−0.178 at default gain), no 36 kHz
+signal, so the FPGA must make the CW carrier 🟡. In FM the 12 kHz image comes out as strong as the 36 kHz IF, so the FPGA has to filter it ✅; SSB, AM and RTTY
+are filtered in the DSP (12 kHz IF at 48 kHz, zero-stuffed to 96 kHz, high-pass at 27.6 kHz).
 
 ### Identity (0xE0)
 

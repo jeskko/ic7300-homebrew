@@ -46,6 +46,13 @@ and every entry of `cmd_table`. `cmd_22_mode` rewrites the first three on each m
 The IF filters aren't tables: `if_filter_design_20` computes 14 biquads from the two passband edges with quadratic
 polynomials, and the manual notch uses cubic ones. That is why `build.py --wide-ssb` can widen SSB by changing limits only.
 
+**Two AGC loops** (they match the service manual's block diagram, "AGC DET" and "IF AMP"):
+- `agc_detector` works on the raw 96 kHz IF, before noise blanker and filters, and drives the PIN-diode attenuator ahead of the ADC through the
+  FPGA and a DAC. It is overload protection: in the simulator the word stays at +0.496 up to −10 dBFS and reaches −0.989 at −1 dBFS ✅.
+  `agc_excess` holds a 13-point curve of that attenuator (0 to 44 dB), so the level reading can be corrected for it. It also sends the
+  attenuation to the FPGA in half-dB steps (82 at −1 dBFS ✅), perhaps to keep the scope level right 🟡.
+- `agc_and_level`, after the filters, holds the audio level for all normal signals: within 1 dB from −60 to −10 dBFS ✅.
+
 ## Resources
 
 | | |
@@ -114,8 +121,8 @@ It is about 859 KB, so it's probably compressed.
 | Interface | Content |
 |---|---|
 | → DSP, AXR0[3] | L = receive IF at 36 kHz, 24 bits at 96 kHz; low byte = `index<<4 \| nibble` into a 16-entry table (version digits; entry 15 bit 0 → C1 bit 31). R = mic |
-| ← DSP, AXR0[0] R | AGC word; its low byte is a **value 0–255 derived from the AGC gain above a threshold** (×40; what the FPGA does with it is 🟡 gain control) |
-| ← DSP, AXR0[2] L | transmit IF, 36 kHz |
+| ← DSP, AXR0[0] R | AGC word for the attenuator DAC; its low byte is the attenuation the DSP expects, in half dB (below) |
+| ← DSP, AXR0[2] L | transmit IF, 36 kHz; in CW only the keying envelope, so the FPGA must make the carrier 🟡; in FM also an equally strong 12 kHz image that the FPGA must remove ✅ |
 | ← DSP | detector audio and speaker audio, to the DACs |
 | clocks | bit clock and frame sync for the DSP and the CPU 🟡 |
 | ↔ CPU, RSPI2 | scope registers and sweeps ([fpga-link.md](fpga-link.md)); frequency, filters and TX control go over the other CPU lines |

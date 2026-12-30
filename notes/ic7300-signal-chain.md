@@ -43,6 +43,7 @@ in front of the ADC specifically because of the direct-sampling
 architecture (see IC971 DAC → PIN attenuator D1251 above) — worth
 remembering if DSP AGC-related code is ever found and looks
 unexpectedly inert; the real AGC loop is elsewhere.
+(2026-12-30: the attenuator loop is external in hardware, but the DSP computes it; see "Two AGC loops" in [dsp-firmware.md](dsp-firmware.md).)
 
 **DSP note with a real research lead**: the manual states the DSP
 (IC901)'s "design is based totally on that of the IC-7100" — internal
