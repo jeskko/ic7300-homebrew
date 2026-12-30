@@ -305,8 +305,8 @@ The CPU-facing directions match the net names (DX = DSP transmits, DR = DSP rece
 
 Format: XFMT/RFMT 0x180f0 = 32-bit slots, MSB first, 1-bit data delay. AFSX/RCTL 0x111 = 2-slot
 (I2S) frame, word-wide sync, **external** frame sync. ACLKX/RCTL 0x81 = **external** bit clock. So
-the DSP is an I2S slave; BCLK/FRM/MCLK come from elsewhere (most likely the FPGA, which also
-clocks the DACs). McASP1 (the SCIF5 command link) is a clock slave too: SRCTL1 = TX, SRCTL2 = RX,
+the DSP is an I2S slave; BCLK/FRM come from the FPGA, which also
+clocks the converters (by elimination, see [dsp-firmware.md](dsp-firmware.md)). McASP1 (the SCIF5 command link) is a clock slave too: SRCTL1 = TX, SRCTL2 = RX,
 external clock and sync, so the CPU clocks every link frame.
 
 Consequence: speaker and AGC audio go DSP → FPGA → DAC and never touch the CPU. The CPU gets
@@ -340,8 +340,7 @@ Two independent reads agree: the CPU side from body.bin (Ghidra, names now in th
 side from the DSP Program (tic6x disassembly, by a subagent, with key constants spot-checked).
 Confidence: ✅ code on both sides agrees, 🟢 one side plus inference, 🟡 guess.
 
-**Framing ✅.** I2S, 2 × 32-bit slots per frame, **96 kHz frame rate**, clocked externally (the
-FPGA, probably). Both ends are clock slaves. Data is 24-bit left-justified: the DSP masks words
+**Framing ✅.** I2S, 2 × 32-bit slots per frame, **96 kHz frame rate**, clocked by the FPGA. Both ends are clock slaves. Data is 24-bit left-justified: the DSP masks words
 with 0xFFFFFF00 at 0x118123a0, and the CPU uses the top 16 bits (SSICR 0x3c2b0033: DWL 24,
 SWL 32). The rate comes from both sides at once. The CPU's recorder WAV header
 (`wav_write_fmt_8k_mono16` 0x20069008) is 8000 Hz mono 16-bit, built from 1 in 12 frames. The

@@ -97,8 +97,8 @@ FPGA tag is held back and written last, so a broken FPGA transfer leaves no vali
 - *A DSP image that doesn't boot, or power lost during the `E3` copy:* **no software way back.** The DSP does its own
   flashing, and the CPU can only reset it. Recovery means writing IC902 directly (clip or desolder; the CPU can hold the
   DSP in reset with P2_6).
-- *A bad FPGA image:* **probably the same** 🟡. `fpga_configure` gives up at address 0x2FFFFF, but `init_mcasp`
-  then waits without a timeout for reset bits that need the external audio clock, which appears to come from the FPGA. It
+- *A bad FPGA image:* **the same with the stock DSP firmware** 🟢 (from code and schematic, not tried). `fpga_configure` gives up at address 0x2FFFFF, but `init_mcasp`
+  then waits without a timeout for reset bits that need the external audio clock, which comes from the FPGA (below). It
   sets up the audio port before the command link, so the DSP would never listen for an update. The DSP core has its own crystal (X901) and the CPU clocks
   the command link, so a DSP image with a changed startup could still take updates with a dead FPGA.
 
@@ -125,7 +125,7 @@ It is about 859 KB, so it's probably compressed.
 | ← DSP, AXR0[0] R | AGC word for the attenuator DAC; its low byte is the attenuation the DSP expects, in half dB (below) |
 | ← DSP, AXR0[2] L | transmit IF, 36 kHz; in CW only the keying envelope, so the FPGA must make the carrier 🟡; in FM also an equally strong 12 kHz image that the FPGA must remove ✅ |
 | ← DSP | detector audio and speaker audio, to the DACs |
-| clocks | bit clock and frame sync for the DSP and the CPU 🟡 |
+| clocks | **source of BCLK (6.144 MHz) and FRM (96 kHz)** 🟢, by elimination: CPU and DSP are set as listeners, the PCM1754 DACs IC971/IC991 can only listen, the PCM1802 ADC IC1001 has MODE0 = MODE1 = ground = listener, and X901 goes only to the DSP (wiring: user, schematic). Probably also the audio `MCLK` 🟡 |
 | ↔ CPU, RSPI2 | scope registers and sweeps ([fpga-link.md](fpga-link.md)); frequency, filters and TX control go over the other CPU lines |
 | RF side | ADC, transmit DAC, 124.032 MHz clock: only known from the schematic |
 
@@ -136,9 +136,6 @@ CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a 
 
 ## Open
 
-- Confirm that the audio clock needs the FPGA. What is known: BCLK also goes to BCK, and FRM to LRCK, of IC1001 (PCM1802, mic ADC), IC991 and IC971 (PCM1754 DACs)
-  (user, schematic). CPU and DSP are set as listeners ✅, and the DACs can only listen. X901 goes only to the DSP, so it can't be the source. That leaves the FPGA,
-  or IC1001 in master mode, where it makes both clocks from its SCKI input. To check: IC1001 MODE0/MODE1 (pins 19/20; both low should mean listener) and what drives SCKI (pin 15).
-  If SCKI comes from the FPGA, the clock depends on the FPGA in either case.
+- Which FPGA pin drives the audio `MCLK` net (SCKI of IC1001). Same name as the shift-register clock on CPU P2_1, which can't be the same signal: SCKI needs a steady clock.
 - Cache and bus stalls: the real CPU margin can only be measured on hardware.
 - How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).
