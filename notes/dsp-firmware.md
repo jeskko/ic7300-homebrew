@@ -135,6 +135,8 @@ CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a 
 
 ## Open
 
-- The source of BCLK/FRM (schematic, or a scope on ACLKX0). It decides whether a bad FPGA image really locks up the DSP.
+- The source of BCLK/FRM. **Almost certainly the FPGA** 🟡: the net joins CPU P2_8/P2_9, DSP pins 126/127 and FPGA A19/A16, and both the CPU (SSICR SCKD = SWSD = 0)
+  and the DSP (McASP0 external clock and sync, clock pins are inputs) are set as listeners ✅. The ADC clock is also an exact multiple of the frame rate
+  (124.032 MHz / 96 kHz = 1292). Left to rule out on the schematic: another driver, such as a divider or buffer fed from X901. It decides whether a bad FPGA image really locks up the DSP.
 - Cache and bus stalls: the real CPU margin can only be measured on hardware.
 - How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).
