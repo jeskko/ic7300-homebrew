@@ -2,7 +2,7 @@
 
 An app is a plain C program. You build it into a `NAME.BIN`, put it in `\homebrew\` on the SD
 card, and start it from **MENU > SET > SD Card > Homebrew Apps**. Behind that menu row is a
-one-time **loader firmware** (`loader/`): stock v1.42 with a small loader appended, installed
+one-time **loader firmware** (`loader/`): stock v1.42 or v1.43 with a small loader appended, installed
 once like any firmware update. After that, installing an app is just copying a file.
 
 > **Emulator only so far.** None of this has run on a real radio. Read the warning in the
@@ -62,7 +62,7 @@ int main(void)
 | `hb/heap.h` | `hb_malloc` / `hb_calloc` / `hb_realloc` / `hb_free` |
 | `hb/audio.h` | Receive audio, 12 kHz mono int16, gap-filled (`hb_audio_open/read/close`) |
 | `hb/math.h` | `hb_sinf`, `hb_cosf` (there is no libm) |
-| `hb/abi.h`, `hb/firmware.h` | The loader ABI and the stock-firmware addresses the runtime uses (1.42 only) |
+| `hb/abi.h`, `hb/firmware.h` | The loader ABI and the stock-firmware addresses the runtime uses (1.42, moved to 1.43 at run time) |
 
 No libc beyond what `runtime/libc.c` provides. Build with `sdk/tools/build_app.py`, which needs
 `arm-none-eabi-gcc` on `PATH`.
@@ -82,8 +82,9 @@ loader replaced. They're kept for the record; don't start new work from them.
 
 ## Limits (today)
 
-- Firmware **v1.42 only**: every firmware address the loader and runtime use is specific to it. Installing Icom's 1.43
-  removes the loader; what 1.43 changes is in [firmware-versions.md](../notes/firmware-versions.md).
+- Firmware **v1.42 and v1.43 only**: the loader and runtime use fixed firmware addresses. Installing any stock firmware
+  removes the loader; build one from the new container and install that instead
+  ([`loader/README.md`](loader/README.md#firmware-versions-142-and-143)).
 - At most 14 apps in the picker; names are 8.3 (`SnakeGame.BIN` shows as `SNAKEG~1`).
 - The dials aren't grabbed: while an app is up, turning them still tunes the radio.
 - Real-hardware unknowns: cache maintenance before jumping into a freshly loaded app, frame rate,

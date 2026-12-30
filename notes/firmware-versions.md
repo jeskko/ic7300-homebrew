@@ -35,8 +35,9 @@ byte-identical to 1.42; only the main CPU program and its MD5 differ. ✅ In tha
 Nothing else: the rest is moved code (by 28 to 36 bytes), 4 bytes of alignment and fill after the end. RAM addresses are unchanged. Checked in the emulator ✅: with
 `RZA1H_RTC_FLAGS=1` 1.42 rewrites the clock and 1.43 doesn't, with `=2` both do, with `=0` neither; 1.43 boots, and installs over 1.42 from an SD card.
 
-For the homebrew loader: it patches fixed 1.42 addresses, so installing 1.43 removes it. All 1.42 code addresses in `sdk/` have a 1.43
-counterpart (`fw_diff.py OLD NEW ADDR`).
+For the homebrew loader: installing 1.43 removes it, but it can be built from the 1.43 container too (`sdk/loader/build.py 7300_143.dat`;
+emulator-tested). All 1.42 code addresses in `sdk/` have a 1.43 counterpart: below 0x2002a914 unchanged, then +0x24 up to 0x20051944,
++0x1c up to 0x20184f38, +0x20 up to 0x20361664, unchanged again above and in RAM (`sdk/tools/fwaddr.py`; `fw_diff.py OLD NEW ADDR`).
 
 ## Patterns
 

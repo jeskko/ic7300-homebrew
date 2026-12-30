@@ -46,7 +46,8 @@ path" only ever matters to someone with the radio physically in hand and an SD c
 
 No Icom firmware, manuals, or schematics are redistributed here — supply your own legally-obtained
 copies. The tooling reads firmware `.dat` files from the directory in `$ICOM_FW_DIR` (default
-`firmware/` at the repo root). The default build target is `7300_142.dat` (v1.42). So either:
+`firmware/` at the repo root). The default build target is `7300_142.dat` (v1.42); the homebrew loader also builds
+from `7300_143.dat` (v1.43). So either:
 
 ```
 mkdir firmware && cp /path/to/7300_142.dat firmware/      # or:

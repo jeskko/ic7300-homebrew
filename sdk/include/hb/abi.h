@@ -47,9 +47,10 @@
 #define HB_HEAP             0x20790000u
 #define HB_HEAP_END         0x20800000u
 
-/* Firmware build the loader was built for -- the runtime refuses to run against any other,
- * since hb/firmware.h's addresses are only valid for this one. */
+/* Firmware build the loader was built for. One app file runs on all of these: hb/firmware.h
+ * adjusts its addresses at run time. The runtime refuses to run on any other. */
 #define HB_FW_142           0x0142u
+#define HB_FW_143           0x0143u
 
 #ifndef __ASSEMBLER__
 #include <stdint.h>
@@ -63,7 +64,7 @@ struct hb_app_header {          /* first 16 bytes of APP.BIN, at HB_APP_REGION *
 
 struct hb_loader_api {
     uint32_t abi_version;               /* HB_ABI_VERSION */
-    uint32_t fw_build;                  /* HB_FW_142 */
+    uint32_t fw_build;                  /* HB_FW_142 or HB_FW_143 */
     void (*volatile idle_hook)(void);   /* app-owned: called every main_idle_loop pass if set */
     volatile uint32_t input_grab;       /* app-owned: nonzero = firmware ignores touch/keys */
     /* app-owned (v4): called from the tick ISR with each 36-sample 48 kHz RX-audio block */

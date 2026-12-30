@@ -88,7 +88,7 @@ def main() -> None:
         sh(sys.executable, REPO / "qemu-machine/tools/gen_samples.py", "--only", "sstv", "-o", sample)
 
     flash, card, ref_ppm = build(sample)
-    loader = lt.nm(REPO / "sdk/loader/build/loader.elf")
+    loader = lt.nm(REPO / "sdk/loader/build/142/loader.elf")
     app = lt.nm(HERE / "build/app/app.elf")
     api = loader["g_api"]
 

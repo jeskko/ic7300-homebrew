@@ -1,14 +1,35 @@
 /* Stock firmware entry points and data used by the homebrew loader and runtime.
  *
- * Valid for the 1.42 body.bin ONLY (HB_FW_142). Every address here is cited from notes/ and was
- * checked against the Ghidra project; see the note next to each one.
+ * All addresses are written as they are in firmware 1.42; fw_at() turns them into the running
+ * version's (1.42 or 1.43). Every address here is cited from notes/ and was checked against the
+ * Ghidra project; see the note next to each one. RAM is the same in both versions, so RAM
+ * addresses are used as they are.
  */
 #ifndef HB_FIRMWARE_H
 #define HB_FIRMWARE_H
 
 #include <stdint.h>
 
-#define FW_FN(addr, ret, args) ((ret (*) args)(addr))
+#include "hb/abi.h"
+
+/* The firmware build: a constant in the loader, which is built for one (-DHB_FW_BUILD=...), and
+ * a variable in apps, set by the runtime from the loader's api->fw_build. */
+#ifndef HB_FW_BUILD
+extern uint32_t hb_fw_build;
+#define HB_FW_BUILD hb_fw_build
+#endif
+
+/* A 1.42 code or table address in the running version. 1.43's code moved by fixed amounts; the
+ * same table is in sdk/tools/fwaddr.py, which says how it was made and what has no counterpart. */
+static inline uint32_t fw_at(uint32_t a)
+{
+    if (HB_FW_BUILD != HB_FW_143)
+        return a;
+    return a + (a < 0x2002a914 ? 0 : a < 0x20051944 ? 0x24 : a < 0x20184f38 ? 0x1c :
+                a < 0x20361664 ? 0x20 : 0);
+}
+
+#define FW_FN(addr, ret, args) ((ret (*) args)fw_at(addr))
 
 /* ---- CI-V (notes/kernel-rtos.md, "CI-V reply staging") ---------------------------------- */
 #define fw_civ_tx_pump              FW_FN(0x20011384, void, (void))
@@ -112,9 +133,9 @@ struct fw_screen_descriptor {           /* g_screen_descriptor_table, indexed by
     const char *row_label_jp;
 };
 
-#define fw_settings_registry    ((volatile struct fw_settings_category *)0x201993e0)
-#define fw_settings_catalog     ((volatile struct fw_settings_item *)0x2018ed48)
-#define fw_screen_descriptors   ((volatile struct fw_screen_descriptor *)0x2018fe24)
+#define fw_settings_registry    ((volatile struct fw_settings_category *)fw_at(0x201993e0))
+#define fw_settings_catalog     ((volatile struct fw_settings_item *)fw_at(0x2018ed48))
+#define fw_screen_descriptors   ((volatile struct fw_screen_descriptor *)fw_at(0x2018fe24))
 #define fw_current_screen       (*(volatile uint8_t *)0x203de17f)
 #define fw_list_cursor          (*(volatile uint16_t *)0x20390222)
 /* Per-category saved list cursor (EEPROM-backed region 2). */
@@ -123,8 +144,8 @@ struct fw_screen_descriptor {           /* g_screen_descriptor_table, indexed by
 #define fw_operating_mode_change_dispatch FW_FN(0x2005807c, void, (unsigned screen))
 
 /* Stock placeholder row: non-selectable, no-op action. */
-#define FW_PLACEHOLDER_ACTION   ((void (*)(void))0x20041b48)
-#define FW_PLACEHOLDER_QUERY    ((int (*)(uint8_t *))0x20041b4c)
+#define FW_PLACEHOLDER_ACTION   ((void (*)(void))fw_at(0x20041b48))
+#define FW_PLACEHOLDER_QUERY    ((int (*)(uint8_t *))fw_at(0x20041b4c))
 #define FW_ITEM_FLAGS_PLAIN     0x00010700u     /* same as the stock "Format" row */
 
 /* ---- Popup message dialogs (notes/ui-menu.md, "Popup message dialogs") ------------------
@@ -172,8 +193,8 @@ struct fw_dialog_state {
     fw_dialog_cb cb_secondary;          /* button 1 (NO / CANCEL) */
 };
 
-#define fw_dialog_items     ((volatile struct fw_dialog_item *)0x2018b8f0)
-#define fw_message_records  ((struct fw_message_record *)0x2032c91c)
+#define fw_dialog_items     ((volatile struct fw_dialog_item *)fw_at(0x2018b8f0))
+#define fw_message_records  ((struct fw_message_record *)fw_at(0x2032c91c))
 #define fw_dialog_state     ((volatile struct fw_dialog_state *)0x2039c584)
 
 #define fw_ui_show_message_dialog \

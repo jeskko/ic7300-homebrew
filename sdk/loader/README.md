@@ -1,6 +1,6 @@
 # `sdk/loader/` — the homebrew loader firmware (flash once)
 
-`build.py` takes a stock **1.42** container and produces `scratch/hb_loader_142.dat`: the
+`build.py` takes a stock **1.42 or 1.43** container and produces `scratch/hb_loader_142.dat` (or `_143`): the
 stock firmware plus `loader.c`, appended at `0x20600000` and wired in with two patches. Install
 it once with SET > SD Card > Firmware Update. From then on, an app is just a `.BIN` file in
 `\homebrew\` on the SD card, built from C with `sdk/tools/build_app.py`. MENU > SET > SD Card >
@@ -24,6 +24,18 @@ adds what a real app needs:
 | Which app | one fixed `C:\IC-7300\APP.BIN` | any `\homebrew\*.BIN`, picked from a list |
 | Relaunch while running | n/a | refused (no reload over resident code) |
 | Graphics / touch | none | full-screen overlay canvas + input grab (ABI v2) |
+
+## Firmware versions (1.42 and 1.43)
+
+`build.py [CONTAINER] [OUTPUT]` recognises the version from the program itself and refuses any other. The two
+programs are the same code, slightly moved (see [firmware-versions.md](../../notes/firmware-versions.md)):
+[`sdk/tools/fwaddr.py`](../tools/fwaddr.py) holds the moves, `build.py` applies them to the patch sites, and
+`fw_at()` in `hb/firmware.h` applies them to every firmware address used from C. All addresses in the sources
+and in this document are the 1.42 ones.
+
+- **One app file runs on both.** The runtime asks the loader which firmware it is on.
+- Apps built before December 2026 run on 1.42 only; on 1.43 they return at once. Rebuild them with `build_app.py`.
+- Emulator-tested on both versions (`test_emu.py --fw 143`), not on a radio.
 
 ## Patches (`build.py`, each checked against the stock bytes first)
 
@@ -130,7 +142,7 @@ A row tap calls `hb_app_row_action`. It reads the tapped row from the list curso
   refuses the file unless the magic and version match, `entry` is word-aligned inside the bytes
   actually read, and `image_end` lies within the region.
 - After cache maintenance, the loader calls `entry(&api)` from the menu tap, on the UI thread.
-  `api` is `{abi_version, fw_build = 0x0142, idle_hook, input_grab, audio_hook}`. While the app leaves
+  `api` is `{abi_version, fw_build = 0x0142 or 0x0143, idle_hook, input_grab, audio_hook}`. While the app leaves
   `idle_hook` set, the loader calls it once per `main_idle_loop` pass and won't load another
   app. While `input_grab` is set, the firmware's touch/key handling is skipped (below).
 - v1 → v2 (2026-09-25) added `input_grab`. v2 → v3 (same day) grew the region from 128 KB to
@@ -193,7 +205,7 @@ python3 -c "d=open('$D/BIG.BIN','rb').read(); open('$D/TOOBIG.BIN','wb').write(d
 python3 qemu-machine/tools/build_sdcard.py -o $D/sd_big.img --size-mb 128
 mmd -i $D/sd_big.img@@1M ::homebrew; mcopy -i $D/sd_big.img@@1M $D/BIG.BIN $D/TOOBIG.BIN ::homebrew/
 
-python3 sdk/loader/test_emu.py                                # scripted end-to-end test
+python3 sdk/loader/test_emu.py                                # scripted end-to-end test (--fw 143 for a 1.43 image)
 python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bin --sd $D/sdcard.img
 ```
 

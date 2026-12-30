@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Build the homebrew loader firmware: a stock 1.42 container with sdk/loader/loader.c appended
+"""Build the homebrew loader firmware: a stock 1.42 or 1.43 container with sdk/loader/loader.c appended
 and wired in. Flash the result once (SET > SD Card > Firmware Update); after that, apps are just
 .BIN files in \\homebrew\\ on the SD card (sdk/tools/build_app.py), picked from SD Card > Homebrew Apps.
 
 Usage:
     python3 sdk/loader/build.py [--wide-ssb] [container.dat] [output.dat]
 
-Defaults to $ICOM_FW_DIR/7300_142.dat (default firmware/7300_142.dat) -> scratch/hb_loader_142.dat (repo-relative).
+Defaults to $ICOM_FW_DIR/7300_142.dat (default firmware/7300_142.dat) -> scratch/hb_loader_142.dat (repo-relative);
+for 1.43 give its container, e.g. firmware/7300_143.dat -> scratch/hb_loader_143.dat. The version is read from the program.
 
-Patches, all checked against the expected stock bytes first:
+Patches, all checked against the expected stock bytes first (addresses are 1.42's; sdk/tools/fwaddr.py has where they are in 1.43):
   - main_idle_loop's `bl civ_tx_pump` (0x20052f64) -> `bl hb_idle_hook` (per-pass app tick)
   - main_idle_loop's `bl ui_input_poll_tick` (0x20052f24) -> `bl hb_input_hook` (input grab)
   - ssif0_rx_pump_dx_rec's `bl ssif_rx0L_ring_push36` (0x200606d8) -> `bl hb_audio_hook`
@@ -43,17 +44,19 @@ SDK = HERE.parent
 REPO = SDK.parent
 FW_DIR = Path(os.environ.get("ICOM_FW_DIR", REPO / "firmware"))
 sys.path.insert(0, str(REPO / "tools"))
+sys.path.insert(0, str(SDK / "tools"))
+import fwaddr  # noqa: E402
 from icom_fw.container import pack, parse  # noqa: E402
 
 BODY_BASE = 0x20005000
 LOADER_ADDR = 0x20600000
 
 IDLE_CALL_SITE = 0x20052f64
-IDLE_CALL_ORIG = bytes.fromhex("06f9feeb")          # bl civ_tx_pump (0x20011384)
+IDLE_CALL_ORIG = 0x20011384                        # bl civ_tx_pump
 INPUT_CALL_SITE = 0x20052f24
-INPUT_CALL_ORIG = bytes.fromhex("5f73ffeb")         # bl ui_input_poll_tick (0x2002fca8)
+INPUT_CALL_ORIG = 0x2002fca8                       # bl ui_input_poll_tick
 AUDIO_CALL_SITE = 0x200606d8
-AUDIO_CALL_ORIG = bytes.fromhex("12fdffeb")         # bl ssif_rx0L_ring_push36 (0x2005fb28)
+AUDIO_CALL_ORIG = 0x2005fb28                       # bl ssif_rx0L_ring_push36
 
 # retain the consumer's sentinel guard and replace only its
 # catalog-index multiply with a thunk reading u16 val from the original row.
@@ -67,7 +70,7 @@ WIDTH_MAX_WIDE = bytes([49, 49, 40, 31, 49, 0])    # index 49 = (49 - 4) * 100 H
 CENTRE_SITE = 0x2002796c
 CENTRE_ORIG = bytes.fromhex("dc0500e31080bde8")    # movw r0, #1500; pop {r4, pc}
 SHAPE_SITE = 0x20052a34
-SHAPE_ORIG = bytes.fromhex("ec54ffeb")             # bl 0x20027dec
+SHAPE_ORIG = 0x20027dec                            # bl
 
 REGISTRY_SD_CARD = 0x20199500
 REGISTRY_ORIG_COUNT = 8
@@ -113,15 +116,22 @@ def arm_b(site: int, target: int) -> bytes:
 
 
 def build(container_in: Path, container_out: Path, wide_ssb: bool = False) -> None:
-    work = HERE / "build"
-    work.mkdir(exist_ok=True)
-    loader, syms = compile_loader(work, ["-DHB_WIDE_SSB"] if wide_ssb else [])
+    body = bytearray(parse(container_in.read_bytes()).body.decompressed)
+    version = fwaddr.detect(bytes(body))
+    work = HERE / "build" / f"{version:x}{'_wide' if wide_ssb else ''}"
+    work.mkdir(parents=True, exist_ok=True)
+    loader, syms = compile_loader(work, [f"-DHB_FW_BUILD={version:#x}u"] + (["-DHB_WIDE_SSB"] if wide_ssb else []))
     action, idle, inp = syms["hb_menu_action"], syms["hb_idle_hook"], syms["hb_input_hook"]
     audio = syms["hb_audio_hook"]
     print(f"loader.c -> {len(loader)} bytes at {LOADER_ADDR:#x} "
-          f"(hb_menu_action {action:#x}, hb_idle_hook {idle:#x})")
+          f"(hb_menu_action {action:#x}, hb_idle_hook {idle:#x}), for {version >> 8:x}.{version & 0xff:02x}")
 
-    body = bytearray(parse(container_in.read_bytes()).body.decompressed)
+    # From here on, addresses are this version's.
+    here = lambda addr: fwaddr.at(addr, version)  # noqa: E731
+    idle_site, input_site, audio_site = here(IDLE_CALL_SITE), here(INPUT_CALL_SITE), here(AUDIO_CALL_SITE)
+    flags_site, registry = here(CATALOG_FLAGS_SITE), here(REGISTRY_SD_CARD)
+    new_record, new_list_addr, new_label = here(NEW_CATALOG_RECORD), here(NEW_LIST_ADDR), here(NEW_LABEL_ADDR)
+    gap_end = here(GAP_END)
 
     def at(addr: int, n: int) -> bytes:
         return bytes(body[addr - BODY_BASE:addr - BODY_BASE + n])
@@ -132,36 +142,36 @@ def build(container_in: Path, container_out: Path, wide_ssb: bool = False) -> No
     def word(addr: int) -> int:
         return struct.unpack("<I", at(addr, 4))[0]
 
-    # Check everything we're about to overwrite is what we expect (i.e. this is 1.42).
-    assert at(IDLE_CALL_SITE, 4) == IDLE_CALL_ORIG, "idle call site mismatch -- wrong version?"
-    assert at(INPUT_CALL_SITE, 4) == INPUT_CALL_ORIG, "input call site mismatch -- wrong version?"
-    assert at(AUDIO_CALL_SITE, 4) == AUDIO_CALL_ORIG, "audio call site mismatch -- wrong version?"
-    assert at(CATALOG_FLAGS_SITE, 4) == CATALOG_FLAGS_ORIG, "catalog flags consumer mismatch"
-    assert word(REGISTRY_SD_CARD) == REGISTRY_ORIG_COUNT, "SD CARD registry count mismatch"
-    assert word(REGISTRY_SD_CARD + 4) == REGISTRY_ORIG_LIST, "SD CARD registry list mismatch"
-    assert NEW_LABEL_ADDR + len(LABEL) <= GAP_END
-    assert at(NEW_CATALOG_RECORD, GAP_END - NEW_CATALOG_RECORD).count(0) == GAP_END - NEW_CATALOG_RECORD, \
-        "padding gap not empty"
+    # Check everything we're about to overwrite is what we expect.
+    for site, target, what in ((idle_site, IDLE_CALL_ORIG, "idle"), (input_site, INPUT_CALL_ORIG, "input"),
+                               (audio_site, AUDIO_CALL_ORIG, "audio")):
+        assert at(site, 4) == arm_bl(site, here(target)), f"{what} call site mismatch"
+    assert at(flags_site, 4) == CATALOG_FLAGS_ORIG, "catalog flags consumer mismatch"
+    assert word(registry) == REGISTRY_ORIG_COUNT, "SD CARD registry count mismatch"
+    assert word(registry + 4) == here(REGISTRY_ORIG_LIST), "SD CARD registry list mismatch"
+    assert new_label + len(LABEL) <= gap_end
+    assert at(new_record, gap_end - new_record).count(0) == gap_end - new_record, "padding gap not empty"
 
-    put(IDLE_CALL_SITE, arm_bl(IDLE_CALL_SITE, idle))
-    put(INPUT_CALL_SITE, arm_bl(INPUT_CALL_SITE, inp))
-    put(AUDIO_CALL_SITE, arm_bl(AUDIO_CALL_SITE, audio))
-    put(CATALOG_FLAGS_SITE, arm_bl(CATALOG_FLAGS_SITE, syms["hb_catalog_flags_index"]))
+    put(idle_site, arm_bl(idle_site, idle))
+    put(input_site, arm_bl(input_site, inp))
+    put(audio_site, arm_bl(audio_site, audio))
+    put(flags_site, arm_bl(flags_site, syms["hb_catalog_flags_index"]))
 
     if wide_ssb:
-        assert at(WIDTH_MAX_SITE, 6) == WIDTH_MAX_ORIG, "filter width table mismatch"
-        assert at(CENTRE_SITE, 8) == CENTRE_ORIG, "filter centre mismatch"
-        assert at(SHAPE_SITE, 4) == SHAPE_ORIG, "filter shape call site mismatch"
-        put(WIDTH_MAX_SITE, WIDTH_MAX_WIDE)
-        put(CENTRE_SITE, arm_b(CENTRE_SITE, syms["hb_filter_centre"]))
-        put(SHAPE_SITE, arm_bl(SHAPE_SITE, syms["hb_filter_params"]))
+        width_max, centre, shape = here(WIDTH_MAX_SITE), here(CENTRE_SITE), here(SHAPE_SITE)
+        assert at(width_max, 6) == WIDTH_MAX_ORIG, "filter width table mismatch"
+        assert at(centre, 8) == CENTRE_ORIG, "filter centre mismatch"
+        assert at(shape, 4) == arm_bl(shape, here(SHAPE_ORIG)), "filter shape call site mismatch"
+        put(width_max, WIDTH_MAX_WIDE)
+        put(centre, arm_b(centre, syms["hb_filter_centre"]))
+        put(shape, arm_bl(shape, syms["hb_filter_params"]))
         print("SSB filter widths up to 4.5 kHz")
 
-    new_list = at(REGISTRY_ORIG_LIST, 4 * REGISTRY_ORIG_COUNT) + struct.pack("<I", 3 | (NEW_CATALOG_INDEX << 16))
-    put(NEW_LIST_ADDR, new_list)
-    put(NEW_LABEL_ADDR, LABEL)
-    put(NEW_CATALOG_RECORD, struct.pack("<5I", action, 0, FORMAT_FLAGS, NEW_LABEL_ADDR, NEW_LABEL_ADDR))
-    put(REGISTRY_SD_CARD, struct.pack("<2I", REGISTRY_ORIG_COUNT + 1, NEW_LIST_ADDR))
+    new_list = at(here(REGISTRY_ORIG_LIST), 4 * REGISTRY_ORIG_COUNT) + struct.pack("<I", 3 | (NEW_CATALOG_INDEX << 16))
+    put(new_list_addr, new_list)
+    put(new_label, LABEL)
+    put(new_record, struct.pack("<5I", action, 0, FORMAT_FLAGS, new_label, new_label))
+    put(registry, struct.pack("<2I", REGISTRY_ORIG_COUNT + 1, new_list_addr))
 
     pad = LOADER_ADDR - BODY_BASE - len(body)
     assert pad > 0
@@ -177,6 +187,7 @@ if __name__ == "__main__":
     ap.add_argument("container", nargs="?", type=Path, default=FW_DIR / "7300_142.dat")
     ap.add_argument("output", nargs="?", type=Path)
     args = ap.parse_args()
-    dst = args.output or REPO / "scratch" / ("hb_loader_142_wide.dat" if args.wide_ssb else "hb_loader_142.dat")
+    ver = re.sub(r".*?(\d+)$", r"\1", args.container.stem)             # 7300_143.dat -> 143
+    dst = args.output or REPO / "scratch" / f"hb_loader_{ver}{'_wide' if args.wide_ssb else ''}.dat"
     dst.parent.mkdir(parents=True, exist_ok=True)
     build(args.container, dst, args.wide_ssb)

@@ -26,14 +26,17 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 EXAMPLES = HERE.parent / "examples"
 sys.path.insert(0, str(REPO / "qemu-machine" / "tools"))
-from fp import FrontPanel  # noqa: E402
+from fp import FrontPanel, resolve_key  # noqa: E402
 from screenshot import qmp_cmd  # noqa: E402
 from vdc5_framebuffer_peek import qmp_open  # noqa: E402
+sys.path.insert(0, str(HERE.parent / "tools"))
+import fwaddr  # noqa: E402
 
 QEMU = REPO / "qemu-machine" / "qemu-src" / "build" / "qemu-system-arm"
 SCRATCH = REPO / "scratch" / "homebrew"
 QMP, FPS = "/tmp/hb_test_qmp.sock", "/tmp/hb_test_fp.sock"
 
+TICK_MS = 0x20390a78                    # fw_tick_ms (hb/firmware.h)
 DIALOG_STATE = 0x2039c584
 OK_RECORD = 0x2032c91c + 0x53 * 0x4c
 OK_RECORD_STOCK_LINE0 = 0x2035f6d4      # "The USB SEND/Keying settings were"
@@ -49,6 +52,17 @@ QUICK_DEFAULT = 0x16                    # item ids: 0x14 Edit, 0x15 Clear, 0x16 
 SAVED_CURSOR = 0x203de4cc + 0x288 + 0x40 * 4    # the borrowed category's saved cursor
 ROW_Y = (55, 117, 180, 240)
 GR3 = 0xfcff7780
+
+
+def use_version(v: int) -> None:
+    """The addresses above are 1.42's: move them to version v's."""
+    global PICKER_REGISTRY_STOCK
+    g = globals()
+    for n in ("OK_RECORD", "OK_RECORD_STOCK_LINE0", "CATALOG", "PICKER_REGISTRY", "PICKER_TITLE", "PICKER_TITLE_STOCK"):
+        g[n] = fwaddr.at(g[n], v)
+    PICKER_REGISTRY_STOCK = (PICKER_REGISTRY_STOCK[0], fwaddr.at(PICKER_REGISTRY_STOCK[1], v))
+
+
 FB = (0x20710000, 0x20750000)           # HB_FB0/1 (hb/abi.h, v3)
 CUBE_BG = 0x0863                        # HB_RGB(10, 12, 24)
 OK_BUTTON = (357, 192)
@@ -86,13 +100,26 @@ class Emu:
         subprocess.run(["magick", str(ppm), str(ppm.with_suffix(".png"))], check=True)
         ppm.unlink()
 
+    def settle(self, seconds: float) -> None:
+        """Wait until the firmware has run for that long (its 1 kHz tick), so that the pauses
+        also suffice when a busy computer runs the emulator slower than real time."""
+        t0, start = time.time(), self.word(TICK_MS)
+        time.sleep(seconds)
+        while (self.word(TICK_MS) - start) & 0xffffffff < seconds * 1000 and time.time() - t0 < 20 * seconds + 10:
+            time.sleep(0.1)
+
     def touch(self, x: int, y: int, settle: float = 1.5, hold: float = 0.15) -> None:
-        self.fp.touch(x, y, hold)
-        time.sleep(settle)
+        self.fp.raw(f"touch {x} {y}")
+        self.settle(hold)
+        self.fp.raw("release")
+        self.settle(settle)
 
     def press(self, key: str, settle: float = 1.2) -> None:
-        self.fp.press(key)
-        time.sleep(settle)
+        off, bit = resolve_key(key)
+        self.fp._bit(off, bit, 1)
+        self.settle(0.15)
+        self.fp._bit(off, bit, 0)
+        self.settle(settle)
 
 
 def check(cond: bool, what: str) -> None:
@@ -117,7 +144,7 @@ def move_cursor(emu: Emu, row: int) -> None:
         if cur == row:
             return
         emu.fp.multi(1 if cur < row else -1)
-        time.sleep(0.35)
+        emu.settle(0.35)
     check(False, f"MULTI moves the cursor to row {row}")
 
 
@@ -149,11 +176,27 @@ def dismiss_dialog(emu: Emu, runtime: dict[str, int], text: bytes, name: str) ->
     emu.touch(*OK_BUTTON, 2.0)
 
 
+def wait_word(emu: Emu, addr: int, want: int, limit: float = 30.0) -> float | None:
+    """Seconds until the word at addr has the wanted value (a busy computer runs the emulator
+    slowly, so a fixed pause isn't enough), or None after the limit."""
+    t0 = time.time()
+    while emu.word(addr) != want:
+        if time.time() - t0 > limit:
+            return None
+        time.sleep(0.3)
+    return time.time() - t0
+
+
 def launch(emu: Emu, api: int, row: int, app: str, texts: list[bytes]) -> None:
     runtime = nm(EXAMPLES / app / "build" / "app.elf")
     print(f"-- launch {app} (row {row})")
-    emu.touch(150, ROW_Y[row], 3.0)
-    check(emu.word(api + 8) == runtime["hb_idle"], "app resident, suspended in hb_wait_until")
+    emu.touch(150, ROW_Y[row], 1.0)
+    took = wait_word(emu, api + 8, runtime["hb_idle"])
+    if took is None:
+        emu.shot(f"{app}-failed")
+        print(f"     api: {emu.read(api, 24).hex(' ', 4)}, app region: {emu.read(0x20610000, 16).hex(' ', 4)}, "
+              f"dialog {emu.read(DIALOG_STATE, 1)[0]:#x}, screen {emu.read(CURRENT_SCREEN, 1)[0]:#x}")
+    check(took is not None, "app resident, suspended in hb_wait_until")
     for i, text in enumerate(texts):
         dismiss_dialog(emu, runtime, text, f"{app}-dialog-{i + 1}")
     emu.shot(f"{app}-after")
@@ -186,7 +229,7 @@ def run_cube(emu: Emu, api: int, row: int) -> None:
     check(emu.word(GR3 + 0x0c) in FB, "GR3 shows one of the SDK framebuffers")
     check(emu.word(api + 12) == 1, "input grabbed")
     f0, t0 = emu.word(runtime["g_frames"]), time.time()
-    time.sleep(2.0)
+    emu.settle(2.0)
     f1, t1 = emu.word(runtime["g_frames"]), time.time()
     fps = (f1 - f0) / (t1 - t0)
     print(f"     {fps:.1f} frames/s (wall clock, --icount off)")
@@ -272,7 +315,7 @@ def run_mines(emu: Emu, api: int, row: int) -> None:
         taps += 1
         if taps > 100:
             break
-    time.sleep(1.0)
+    emu.settle(1.0)
     emu.shot("mines-4-won")
     c = cells()
     check(state() == WON, f"digging every safe cell ({taps} taps) wins")
@@ -320,10 +363,12 @@ def main() -> None:
     ap.add_argument("--paging", action="store_true",
                     help=r"the card has \homebrew\A01..A16.BIN, A06 = about-box, the rest "
                          "hello-gui: expect A01..A14, and page 2 row 2 to launch about-box")
+    ap.add_argument("--fw", default="142", choices=["142", "143"], help="the firmware version the flash image has")
     args = ap.parse_args()
+    use_version(int(args.fw, 16))
     args.shots.mkdir(parents=True, exist_ok=True)
 
-    loader = nm(HERE / "build" / "loader.elf")
+    loader = nm(HERE / "build" / args.fw / "loader.elf")
     api = loader["g_api"]
 
     for p in (QMP, FPS):
@@ -337,8 +382,9 @@ def main() -> None:
     ] + ([] if args.sd == "none" else ["-drive", f"if=sd,format=raw,file={args.sd}"]),
         stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        time.sleep(args.boot_wait)
+        time.sleep(3)
         emu = Emu(args.shots)
+        emu.settle(args.boot_wait - 3)
         emu.shot("0-main")
         stock_cursor = emu.word(SAVED_CURSOR)
 

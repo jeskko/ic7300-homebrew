@@ -35,7 +35,7 @@
 
 static struct hb_loader_api g_api = {
     .abi_version = HB_ABI_VERSION,
-    .fw_build = HB_FW_142,
+    .fw_build = HB_FW_BUILD,
     .idle_hook = 0,
     .input_grab = 0,
     .audio_hook = 0,
@@ -375,7 +375,7 @@ struct dsp_params { uint8_t pad[36]; int16_t lower, upper; };
 __attribute__((used)) static uint32_t filter_params(uint32_t band, uint32_t cls, uint32_t fil,
                                                     struct dsp_params *dsp)
 {
-    uint32_t shape = ((uint32_t (*)(uint32_t, uint32_t, uint32_t))0x20027dec)(band, cls, fil);
+    uint32_t shape = FW_FN(0x20027dec, uint32_t, (uint32_t, uint32_t, uint32_t))(band, cls, fil);
     uint16_t width = *(volatile uint16_t *)(0x203deec8 + 2);    /* the active filter's width, Hz */
     uint32_t mode = *(volatile uint8_t *)(0x203deeb8 + 6) >> 4; /* 0 = LSB, 1 = USB */
     if (cls > FILTER_CLASS_SSB_D || width <= SSB_STOCK_MAX_HZ)

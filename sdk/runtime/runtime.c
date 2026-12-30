@@ -6,7 +6,10 @@
  * pass the loader calls hb_idle(), which switches back into the app once its wait condition
  * holds. When main() returns we clear idle_hook, and the loader is free to load an app again.
  */
+#include "hb/firmware.h"
 #include "runtime_internal.h"
+
+uint32_t hb_fw_build;           /* see hb/firmware.h */
 
 struct hb_coro { void *sp; };
 
@@ -72,8 +75,9 @@ void hb_yield(void)
 
 void hb_runtime_start(struct hb_loader_api *api)
 {
-    if (api->abi_version < HB_ABI_VERSION || api->fw_build != HB_FW_142)
+    if (api->abi_version < HB_ABI_VERSION || (api->fw_build != HB_FW_142 && api->fw_build != HB_FW_143))
         return;
+    hb_fw_build = api->fw_build;
     g_api = api;
 
     /* Initial frame for hb_coro_switch's pop {r4-r12, lr}: zeros, then lr = trampoline. */
