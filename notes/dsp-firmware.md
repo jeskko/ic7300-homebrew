@@ -132,6 +132,7 @@ It is about 859 KB, so it's probably compressed.
 | clocks | **source of BCLK (6.144 MHz) and FRM (96 kHz)** 🟢, by elimination: CPU and DSP are set as listeners, the PCM1754 DACs IC971/IC991 can only listen, the PCM1802 ADC IC1001 has MODE0 = MODE1 = ground = listener, and X901 goes only to the DSP (wiring: user, schematic). Probably also the audio `MCLK` 🟡 |
 | ↔ CPU, RSPI2 | scope registers and sweeps ([fpga-link.md](fpga-link.md)); frequency, filters and TX control go over the other CPU lines |
 | RF side | ADC, transmit DAC, 124.032 MHz clock: only known from the schematic |
+| → switching regulators | SYNC clocks for several of them (user, from the board); frequency unknown. The rails for the CPU, DSP and FPGA must come up without it 🟡, because the DSP loads the FPGA only after it has started itself. A custom bitstream has to make these clocks too, or the regulators' switching noise may land in the receive range |
 
 **What this means for a custom bitstream.** Everything on the DSP side is now known. The FPGA's own logic isn't: the
 bitstream format is undocumented, so reading the design out of it as was done for the DSP isn't realistic. A custom bitstream is a
@@ -140,11 +141,13 @@ CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a 
 
 ## Open
 
-- **Unpopulated oscillator circuit** on the board that could supply the audio clock the FPGA now makes (user, from memory of an earlier
-  schematic session; no record in these notes) 🟡. Wanted: its designator, the marked frequency and the net it joins (CPU AUDIO_X1/X2, `MCLK`, or
-  `BCLK_`/`FRM_`). The firmware has matching leftovers, unused because both ports are set as listeners: the DSP's dividers (/2, /2) would give
-  12.288 → 3.072 MHz = 48 kHz × 64, and the CPU's SSICR has divider code 3 (/8 in the SH7264 manual, same register layout; not checked for the RZ/A1H), which gives the same 3.072 MHz from a 24.576 MHz
-  crystal or today's 6.144 MHz from 49.152 MHz.
+- **Unpopulated clock circuit** near C51–C58, C257, D454/D458 (traced on the board by the user): HC-49 crystal, a 5-pin single gate (probably an
+  inverter as oscillator) and a 14-pin part wired like a 74HC74 dividing by 4; pin 9 = output through a series part. Probably a
+  stand-in for the FPGA's **SYNC clocks to the switching regulators** 🟡; where pin 9 goes isn't traced. It makes one frequency, so
+  it can't replace BCLK and FRM. Still to find: the destination of pin 9 (and pin 8, the inverted output), any 0 Ω links that choose between
+  it and the FPGA, and the regulators' SYNC range (crystal = 4 × SYNC).
+- Unused clock dividers in the firmware (both audio ports are listeners): DSP /2, /2 = 3.072 MHz (48 kHz × 64) from 12.288 MHz; CPU SSICR divider code 3
+  (/8 in the SH7264 manual, same register layout; not checked for the RZ/A1H). Meaning unknown, no known link to the circuit above.
 - Which FPGA pin drives the audio `MCLK` net (SCKI of IC1001). Same name as the shift-register clock on CPU P2_1, which can't be the same signal: SCKI needs a steady clock.
 - Cache and bus stalls: the real CPU margin can only be measured on hardware.
 - How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).
