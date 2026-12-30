@@ -1,6 +1,6 @@
 # Firmware releases — header field survey
 
-Parsed directly from all 10 read-only originals in `firmware/`
+Parsed directly from the read-only originals in `firmware/`
 (`7300_1XX.dat`) using the layout in [[container-format]]. This supersedes
 `foo.txt`'s hand-collected hex diffs (which mixed in `base.hex` dumps) —
 figures below are computed straight from the actual files.
@@ -17,6 +17,26 @@ figures below are computed straight from the actual files.
 | 1.40 | 3,954,089 | `3wfU3.112.003.16` | 2436080 | 97862 | 163592 | 721836 | 720648 | 698201 | 859412 | 3738388 |
 | 1.41 | 3,954,089 | `3wfU3.112.003.16` | 2436080 | 97862 | 163592 | 721836 | 720648 | 698201 | 859412 | 3738388 |
 | 1.42 | 3,954,089 | `3wfU3.112.003.16` | 2436080 | 97862 | 163592 | 721836 | 720648 | 698201 | 859412 | 3738392 |
+| 1.43 | 3,954,089 | `3wfU3.112.003.16` | 2436080 | 97862 | 163592 | 721836 | 720648 | 698201 | 859412 | 3738392 |
+
+## What 1.43 changed (2026-12-30)
+
+Icom's note: "Changed the controls for the clock's backup operation." Compared with `tools/fw_diff.py`, which aligns the two
+programs and accounts for every moved address. The boot loader, fonts, chunk3, DSP Program, DSP Data and FPGA image are
+byte-identical to 1.42; only the main CPU program and its MD5 differ. ✅ In that program:
+
+| 1.42 | 1.43 | Change |
+|---|---|---|
+| 0x20051938 | 0x2005195c | **The clock.** At start-up 1.11–1.42 set the clock to 2000-01-01 00:00 if the RTC's (RX-8803) flag register 0x0E had bit 0 (VDET: supply got low, temperature compensation stopped) *or* bit 1 (VLF: data lost). 1.43 checks only VLF, plus the date's validity as before. The branch for the other RTC type (diode scan bit 23, flag register 0x61) is unchanged ✅ |
+| 0x2002a4c8 | same | **Preset memories, not in Icom's note.** `factory_reset_apply_defaults` got a second argument. When the radio starts in factory/service mode (state 1 or 4, [[kernel-rtos]]) it no longer writes the five preset memories (Normal, FT8, three empty) back to their defaults (0x2004bf24). Partial and All reset behave as before 🟢 |
+| 0x200377f4, 0x2004372c, 0x20069680 | +36, +36, +28 | version text 1.42 → 1.43 |
+| 0x20005048 | same | internal build text `V4.96-000` → `V5.01-000` (it has gone up in every release) |
+
+Nothing else: the rest is moved code (by 28 to 36 bytes), 4 bytes of alignment and fill after the end. RAM addresses are unchanged. Checked in the emulator ✅: with
+`RZA1H_RTC_FLAGS=1` 1.42 rewrites the clock and 1.43 doesn't, with `=2` both do, with `=0` neither; 1.43 boots, and installs over 1.42 from an SD card.
+
+For the homebrew loader: it patches fixed 1.42 addresses, so installing 1.43 removes it. All 1.42 code addresses in `sdk/` have a 1.43
+counterpart (`fw_diff.py OLD NEW ADDR`).
 
 ## Patterns
 

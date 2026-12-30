@@ -89,11 +89,8 @@
  * frame buffer byte 0 = 0xF0 (the type byte, confirmed from the decompile
  * to land at `*DAT_20037584`), byte-count field = 2, and the driver's own
  * status "frame in progress" bit cleared -- and write that directly into
- * guest RAM via address_space_write() (using the real firmware pointer
- * *values*, read live via address_space_read(), never hardcoded -- these
- * live in a per-boot dynamically-placed struct at a fixed literal-pool
- * *address*, not a fixed *value*, the same pointer-indirection shape this
- * whole investigation kept tripping over). With that state already in
+ * guest RAM via address_space_write() (at the SCIF3_*_ADDR structures
+ * below). With that state already in
  * place, delivering *only* the single terminator byte (0xFD) through the
  * completely normal FRDR/RXI path is enough: scif3_frame_rx_statemachine
  * sees byte-count >= 2 and the frame-in-progress bit already clear,
@@ -343,36 +340,25 @@ struct RZA1HScifState {
 #define SCR_RIE (1 << 6)
 #define SCR_TIE (1 << 7)
 
-/* Fixed literal-pool addresses (not the buffers themselves -- each holds
- * a per-boot dynamically-placed *pointer value*, read live) that
- * body.bin's own SCIF3 driver uses. Confirmed live via GDB against a
- * v1.42 boot; see this file's own comment and README-history.md's
- * 2026-09-09 section for the full derivation. Only used by the virtual
- * front-panel responder below (channel 3). */
-#define SCIF3_FRAME_BUF_PTR_ADDR 0x20037584 /* -> RX frame assembly buffer;
-                                              * byte 0 is the dispatched
-                                              * frame's "type" */
-#define SCIF3_DESC_PTR_ADDR      0x2003758c /* -> shared TX/RX descriptor;
-                                              * byte 0 is the RX byte count
-                                              * scif3_frame_rx_statemachine
-                                              * itself maintains */
-#define SCIF3_STATUS_PTR_ADDR    0x20037588 /* -> shared driver status
-                                              * flags; bit 0 is the RX
-                                              * "frame in progress" flag */
+/* The structures of body.bin's own SCIF3 and SCIF5 drivers that the virtual
+ * front-panel (channel 3) and DSP (channel 5) responders below fill in.
+ * These are RAM addresses, the same in firmware 1.42 and 1.43; until
+ * 2026-12-30 they were read through 1.42's literal pool (0x20037584/88/8c
+ * and 0x200b1c84), which moved in 1.43. */
+#define SCIF3_FRAME_BUF_ADDR 0x203d9da8 /* RX frame assembly buffer; byte 0 is
+                                         * the dispatched frame's "type" */
+#define SCIF3_DESC_ADDR      0x20390200 /* shared TX/RX descriptor; byte 0 is
+                                         * the RX byte count scif3_frame_rx_
+                                         * statemachine itself maintains */
+#define SCIF3_STATUS_ADDR    0x203902d3 /* shared driver status flags; bit 0
+                                         * is "RX frame in progress" */
 
-/* SCIF5's own shared TX/RX descriptor pointer (channel 5's virtual DSP
- * responder below). Unlike SCIF3_FRAME_BUF_PTR_ADDR and friends, this one
- * is a genuine fixed compile-time literal, not a per-boot dynamically-
- * placed value -- confirmed both statically (body.bin's own image already
- * holds 0x203906b8 here) and live (an identical GDB read against a running
- * boot) -- but it's still read live rather than hardcoded, matching this
- * file's own established discipline for every other struct-pointer-shaped
- * constant. See this file's own comment (2026-09-09, sixth pass) for the
- * struct layout this responder depends on: +0x3 the reply-ready busy flag,
- * +0xc the RX byte count scif5_rx_isr's own collection loop maintains,
- * +0x13 the 4-byte raw RX buffer, +0x18 the decoded (post-rbit) reply
- * word scif5_classify_reply reads. */
-#define SCIF5_STRUCT_PTR_ADDR    0x200b1c84
+/* SCIF5's shared TX/RX descriptor: +0x3 the reply-ready busy flag, +0xc the
+ * RX byte count scif5_rx_isr's own collection loop maintains, +0x13 the
+ * 4-byte raw RX buffer, +0x18 the decoded (post-rbit) reply word
+ * scif5_classify_reply reads. See this file's own comment (2026-09-09,
+ * sixth pass). */
+#define SCIF5_STRUCT_ADDR    0x203906b8
 
 /* Bus logger (2026-09-20), per the user's own request for a per-bus-selectable serial
  * traffic log, starting with the front-panel bus (channel 3). Layered on top of
@@ -549,12 +535,9 @@ static uint64_t rza1h_scif_read(void *opaque, hwaddr offset, unsigned size)
 static void rza1h_scif3_deliver_frame(RZA1HScifState *s, const uint8_t *f, int len)
 {
     AddressSpace *as = &address_space_memory;
-    uint32_t frame_buf, desc, status_addr;
+    const uint32_t frame_buf = SCIF3_FRAME_BUF_ADDR, desc = SCIF3_DESC_ADDR, status_addr = SCIF3_STATUS_ADDR;
     uint8_t byte, status;
 
-    address_space_read(as, SCIF3_FRAME_BUF_PTR_ADDR, MEMTXATTRS_UNSPECIFIED, &frame_buf, 4);
-    address_space_read(as, SCIF3_DESC_PTR_ADDR, MEMTXATTRS_UNSPECIFIED, &desc, 4);
-    address_space_read(as, SCIF3_STATUS_PTR_ADDR, MEMTXATTRS_UNSPECIFIED, &status_addr, 4);
     address_space_write(as, frame_buf, MEMTXATTRS_UNSPECIFIED, f, len);
     byte = len + 1;
     address_space_write(as, desc, MEMTXATTRS_UNSPECIFIED, &byte, 1);
@@ -903,7 +886,7 @@ static const QemuInputHandler rza1h_scif3_fp_input_handler = {
  * comment (2026-09-09, sixth pass) for the full live-traced derivation of
  * why this is needed and why it's triggered from
  * rza1h_scif5_dsp_retry_arm_write below rather than from TX: scif5_send_
- * and_wait_reply's busy-wait (*(SCIF5_STRUCT_PTR_ADDR value)+3) is cleared
+ * and_wait_reply's busy-wait (SCIF5_STRUCT_ADDR + 3) is cleared
  * only by scif5_rx_isr, once it has collected 4 real bytes over SCIF5's RX
  * path and bit-reverses them (a real ARM `rbit` on the assembled 32-bit
  * word) into the reply-word field at +0x18 -- with no virtual DSP ever
@@ -1026,7 +1009,7 @@ static uint32_t rza1h_rbit32(uint32_t v)
 static void rza1h_scif5_dsp_ack(RZA1HScifState *s)
 {
     AddressSpace *as = &address_space_memory;
-    uint32_t struct_base;
+    const uint32_t struct_base = SCIF5_STRUCT_ADDR;
     uint32_t cmd = 0, reply;
     uint32_t raw;
     uint8_t raw012[3];
@@ -1051,12 +1034,6 @@ static void rza1h_scif5_dsp_ack(RZA1HScifState *s)
     raw012[0] = raw;
     raw012[1] = raw >> 8;
     raw012[2] = raw >> 16;
-
-    address_space_read(as, SCIF5_STRUCT_PTR_ADDR, MEMTXATTRS_UNSPECIFIED,
-                       &struct_base, 4);
-    if (struct_base == 0) {
-        return; /* not yet initialized this boot */
-    }
 
     address_space_write(as, struct_base + 0x13, MEMTXATTRS_UNSPECIFIED,
                         raw012, 3);

@@ -1,5 +1,8 @@
 # `icom_fw` — IC-7300 firmware container unpacker/packer
 
+(Also here: `fw_diff.py OLD/body.bin NEW/body.bin` shows what a release really changed in the main CPU program, with moved
+code factored out.)
+
 A clean, tested rewrite of the existing ad-hoc `tunk.py`/`tunk3.py` scripts
 (the `$ICOM_FW_DIR` originals). See `../notes/` for the
 reverse-engineered format this implements, and `../notes/multi-cpu-images.md`

@@ -777,7 +777,11 @@ static void rza1h_riic_write(void *opaque, hwaddr offset, uint64_t value,
                                            * it rather than wedge */
                 riic_schedule_irq(s, IRQ_RI);
             } else {
-                s->phase = RIIC_WAIT_MEM_HI;
+                /* The RTC on channel 1 has one-byte register numbers, so its only address byte is
+                 * the "low" one (2026-12-30: before, the driver at 0x20050940 got no TEI after it
+                 * and every clock read timed out). */
+                s->mem_addr = 0;
+                s->phase = s->channel == 1 ? RIIC_WAIT_MEM_LO : RIIC_WAIT_MEM_HI;
                 riic_schedule_irq(s, IRQ_TI);
             }
             break;
@@ -833,7 +837,7 @@ static void rza1h_riic_write(void *opaque, hwaddr offset, uint64_t value,
             qemu_irq_lower(s->irq[IRQ_TI]);
             qemu_irq_lower(s->irq[IRQ_TEI]);
             i2c_send(s->eeprom_bus, value);
-            s->eeprom_write_pending = true; /* a real write-data byte was sent -- see
+            s->eeprom_write_pending = s->channel != 1; /* a real write-data byte was sent (not to the RTC) -- see
                                               * EEPROM_WRITE_CYCLE_NS's own comment */
             s->sr2 |= SR2_TEND; /* 2026-09-20 -- see SR2_TEND's own comment */
             riic_schedule_irq(s, IRQ_TEI); /* re-arm the same TEI-then-conditional-TI chain for

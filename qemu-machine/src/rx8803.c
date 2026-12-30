@@ -34,8 +34,10 @@
  * every read is a genuinely valid, always-in-range BCD date/time -- no
  * counting/ticking logic of our own to get subtly wrong. WEEK (03h) uses
  * the datasheet's own one-hot day-of-week encoding (Sunday=01h, doubling
- * each day up to Saturday=40h), not a linear 0-6 index. VLF (Voltage Low
- * Flag, register 0Eh bit 1) always reads 0 ("data loss not detected") --
+ * each day up to Saturday=40h), not a linear 0-6 index. The flag register
+ * 0Eh starts at 0, or at RZA1H_RTC_FLAGS=BYTE (bit 1 VLF = data lost, bit 0
+ * VDET = temperature compensation stopped; firmware up to 1.42 sets the clock
+ * back to 2000-01-01 on either, 1.43 only on VLF). VLF at 0 means "data loss not detected" --
  * the real chip only sets it after an actual power interruption, and
  * nothing about a freshly-booted emulated radio should ever look like that.
  * Registers 07h (a real, plain read/write RAM byte on real hardware) and
@@ -113,7 +115,6 @@ static void rx8803_capture_time(RX8803State *s)
     s->regs[RX8803_REG_DAY] = to_bcd(now.tm_mday);
     s->regs[RX8803_REG_MONTH] = to_bcd(now.tm_mon + 1);
     s->regs[RX8803_REG_YEAR] = to_bcd(now.tm_year % 100);
-    s->regs[RX8803_REG_FLAG] &= ~RX8803_FLAG_VLF; /* see file comment */
 }
 
 static int rx8803_event(I2CSlave *i2c, enum i2c_event event)
@@ -170,6 +171,9 @@ static void rx8803_reset(DeviceState *dev)
     s->ptr = 0;
     s->addr_byte = false;
     rx8803_capture_time(s);
+    if (getenv("RZA1H_RTC_FLAGS")) {
+        s->regs[RX8803_REG_FLAG] = strtoul(getenv("RZA1H_RTC_FLAGS"), NULL, 0);
+    }
 }
 
 static void rx8803_class_init(ObjectClass *oc, const void *data)

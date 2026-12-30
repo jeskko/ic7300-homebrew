@@ -19,7 +19,7 @@ all 10 releases (`tools/verify_pack.py`). See `tools/README.md` and `sdk/roadmap
 
 | Offset | Size | Field | Notes |
 |---|---|---|---|
-| `0x0000` | 16 B | version string | Shift-JIS, e.g. `3wfU3.112.003.16`. **Stops changing after v1.14** — not a reliable per-build discriminator, see [[firmware-versions]]. |
+| `0x0000` | 4 × 4 B | magic and part versions | `3wfU`, then the versions of DSP Program, DSP Data and FPGA, e.g. `3.11` `2.00` `3.16` (2026-12-30 ✅: the updater checks the magic at 0x200247e4 and compares the three with what the DSP reported at boot, 0x200254a0). They last changed in v1.14, with the parts themselves, so they don't identify a release, see [[firmware-versions]]. |
 | `0x0010` | 4 B × 7 | `size1`..`size7` | Little-endian u32 each. `tunk3.py` only prints them, doesn't use them for offset math anywhere — but the real firmware does. **Meaning of every field now confirmed**, see the section right after this table. |
 | `0x1002c` | 4 B | `length` | LE u32 — exact decompressed byte count of the main body (matches [[firmware-versions]]' `unpacked.dat` sizes, e.g. `3738328` for v1.11). |
 | `0x10030` | variable | main body, LZSS-compressed | Decompress `length` bytes per [[decompression-lzss]] → this is `unpacked.dat`/`out.dat`, the main ARM firmware image. |

@@ -82,7 +82,8 @@ loader replaced. They're kept for the record; don't start new work from them.
 
 ## Limits (today)
 
-- Firmware **v1.42 only**: every firmware address the loader and runtime use is specific to it.
+- Firmware **v1.42 only**: every firmware address the loader and runtime use is specific to it. Installing Icom's 1.43
+  removes the loader; what 1.43 changes is in [firmware-versions.md](../notes/firmware-versions.md).
 - At most 14 apps in the picker; names are 8.3 (`SnakeGame.BIN` shows as `SNAKEG~1`).
 - The dials aren't grabbed: while an app is up, turning them still tunes the radio.
 - Real-hardware unknowns: cache maintenance before jumping into a freshly loaded app, frame rate,

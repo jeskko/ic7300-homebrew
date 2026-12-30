@@ -386,7 +386,7 @@ to `*0x20390310 = 3` via `FUN_2002b818`; All's path to writing `5` into the same
 a single instruction) into a "system mode request" byte that turns out to be the *same* variable
 `system_mode_request_dispatch` (`0x2002a6b8`, already documented in `notes/kernel-rtos-history.md`'s 30th
 session) polls and switches on. Its `case 3`/`case 5` each write an EEPROM record (tag `16000`) and then call
-**`FUN_2002a4c8(reset_type)`** — `0` for Partial, `1` for All — the real bulk-reset function.
+**`FUN_2002a4c8(reset_type)`** — `0` for Partial, `1` for All — the real bulk-reset function. (1.43 adds an argument, see [[firmware-versions]].)
 
 **The defaults table**: `FUN_2002a4c8` calls `FUN_2003ddd4(reset_type)`, which loops all 326 item codes
 (`0`–`0x145`) calling `FUN_2003dcc0(item_code, reset_type)`. `FUN_2003dcc0` indexes a **64-byte-stride,
