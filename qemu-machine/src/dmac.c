@@ -161,6 +161,7 @@
 
 #include "rz_a1h.h"
 #include "rza1h_debug.h"
+#include "fake_dsp.h"
 
 OBJECT_DECLARE_SIMPLE_TYPE(RZA1HDmacState, RZA1H_DMAC)
 
@@ -309,6 +310,9 @@ static void rza1h_dmac_stream_tick(void *opaque)
 {
     RZA1HDmacState *s = RZA1H_DMAC(opaque);
 
+    if (fake_fpga_dead() >= 0) {
+        return;             /* the FPGA makes BCLK and FRM; the DSP's crystal fallback doesn't drive them */
+    }
     for (int ch = 1; ch < RZA1H_DMAC_CHANNELS; ch++) {
         int set = s->stream_set[ch];
 

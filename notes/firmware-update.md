@@ -25,6 +25,20 @@ so found by string search rather than xref-walking):
 Confirms: update source is a file on the **SD card**, with a two-step
 confirmation UX and an explicit backup-recommendation step.
 
+## Which DSP/FPGA parts an update sends (2026-12-30)
+
+The loop at 0x200254a0 (in `factory_file_load` 0x200253f4, which despite its name reads the update file's header: magic `3wfU`) compares the header's three part versions with the
+identity table at 0x203def00 (DSP Program, DSP Data, FPGA, 13 bytes apart, as the DSP reported them at boot) and sets a flag per part at
+0x2039013a. Only parts that differ are sent, whatever their contents 🟢 (code):
+
+- all versions equal: no DSP/FPGA phase (seen in the emulator ✅), so a changed DSP image under the same version would not be sent;
+- FPGA not running, so its version reads as zeros: only the FPGA image is sent ✅;
+- a patched DSP Program that still reports 3.11 therefore survives a stock update, and putting one on a radio by SD card needs a
+  different version in the file's header (the image itself must report 3.11, or the CPU says "wrong version" at boot).
+
+A failed page ends with "Failed to update DSP/FPGA firmware. Firmware updating has stopped. ..." (seen with an unresponsive DSP). The words
+are paced with MTU2 channel 0, compare match B (0x200634a8).
+
 ## Real hardware confirmation of the whole sequence, from a YouTube recording (2026-09-08)
 
 User found a video of a real IC-7300 firmware update (one where the DSP version actually changes) and

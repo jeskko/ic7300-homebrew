@@ -22,6 +22,7 @@
 
 #include "rz_a1h.h"
 #include "rza1h_debug.h"
+#include "fake_dsp.h"
 
 OBJECT_DECLARE_SIMPLE_TYPE(RZA1HGpioState, RZA1H_GPIO)
 
@@ -456,9 +457,11 @@ static void rza1h_gpio_reset(DeviceState *dev)
      * agreeing this is a real ready signal, not a guess. A real DSP is presumably already
      * powered and asserting this line well before the main CPU's boot reaches either check, so
      * (like `P1_6` above) this pin gets a justified exception instead of the generic all-zero
-     * default -- without it, `scif5_wait_hsk1_ready` never sees it ready and busy-waits its full
-     * ~16-minute software timeout instead (see qemu-machine/README.md's Status section). */
-    s->pin_level[8] |= 0x200;
+     * default -- without it, `scif5_wait_hsk1_ready` never sees it ready and waits out its own
+     * timeout, which makes the boot about 6-8 s longer (measured 2026-12-30 with RZA1H_DSP_HUNG). */
+    if (!fake_dsp_hung()) {
+        s->pin_level[8] |= 0x200;
+    }
     s->pin_level[8] |= 0x80;   /* P8_7 RTD idles at mark (see rza1h_gpio_set_rtd) */
 
     /* P1_7 ("PWRK") is the front-panel power key -- a plain pull-up + switch-to-ground button,

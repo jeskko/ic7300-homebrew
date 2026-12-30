@@ -3,6 +3,7 @@
 
   hook.py build     scratch/dsp/hook/front_cpu_hb.bin = stock DSP Program + safe startup (safestart.c) + RAM loader (loader.c); demo -> demo.bin
   hook.py safe      safe startup: FPGA faults, stock and patched image side by side, then a whole update with a dead FPGA
+  hook.py replay F  the same with the words the radio's own updater sent in the emulator (recorded with RZA1H_DSP_REC=F)
   hook.py test      boot the patched image in the simulator, load the demo over the command link, measure what it does
 
 The patched image is NOT tested on a radio and nothing here packs it into a firmware file.  Read notes/dsp-firmware.md, "Recovery", first."""
@@ -125,7 +126,7 @@ def start(img, kw, hb=True):
     """one boot; -> (Dsp or None, text)"""
     import sim as S
     fl = S.stock_flash(); d0 = S.np.fromfile(img, S.np.uint8); fl[:0x28000] = 0xff; fl[:len(d0)] = d0
-    if kw.get('flash') is BLANK: fl[0x100000:0x100008] = 0xff
+    if kw.get('flash') is BLANK: fl[0x100000:0x100008] = 0xff; fl[0x100008:0x100008 + FULL] ^= 0xff      # wrong image too, so an update must write all of it
     elif kw.get('flash') is not None: fl = kw['flash']
     try: d = S.Dsp(**{**kw, 'flash': fl}, maxboot=450_000_000, ais=img, dis=LST if hb else DIS, hooks=hb)
     except S.SimError as e: return None, 'HANGS in startup at ' + str(e).split('pc=')[1]
@@ -157,6 +158,17 @@ def update(which):
         return f'FPGA image rewritten: flash {"identical to stock" if ok else "WRONG"}, DSP Program area {"untouched" if own else "CHANGED"}; next boot: ' + start(IMG, dict(flash=d._flash, need=FULL))[1]
     send(d, 0, open(STOCK, 'rb').read()); ok = bytes(d._flash[:0x28000]) == open(STOCK, 'rb').read().ljust(0x28000, b'\xff')
     return f'stock DSP Program written back: flash {"identical to stock" if ok else "WRONG"}'
+def replay(rec):
+    """command words the radio's own updater sent (emulator, RZA1H_DSP_REC): play them from the first E2 on to the patched image with a dead FPGA"""
+    import sim as S
+    w = S.np.fromfile(rec, '<u4'); i = int(S.np.flatnonzero(w >> 24 == 0xe2)[0]); w = w[i:]
+    d, t = start(IMG, dict(flash=BLANK)); print('before:', t, flush=True); d.g('frwt').value = 1
+    for x in w:
+        if x >> 24 == 0xe3: d.g('link_limit', S.C.c_uint64).value = 1_000_000_000
+        d.cmd(int(x))
+    end = bool((w >> 24 == 0xe3).any()); ref = S.stock_flash(); n = d._flash != ref; n[:0x28000] = d._flash[:0x28000] != S.np.frombuffer(open(IMG, 'rb').read().ljust(0x28000, b'\xff'), S.np.uint8)
+    bad = S.np.flatnonzero(n); print(f'{len(w)} words, {(w >> 24 == 0xe2).sum()} blocks, end command {"seen" if end else "NOT seen"}; {len(bad)} flash bytes differ from stock' + (f', {bad[0]:#x}..{bad[-1]:#x}' if len(bad) else ''))
+    if end: print('next boot:', start(IMG, dict(flash=d._flash, need=FULL))[1])
 def safe():
     from concurrent.futures import ProcessPoolExecutor
     build()
@@ -166,4 +178,4 @@ def safe():
         u = [ex.submit(update, w) for w in ('fpga', 'dsp')]
         for n, a, b in ex.map(case, range(len(CASES))): print(f'{n}\n    stock:   {a}\n    patched: {b}', flush=True)
         for r in u: print('update with a dead FPGA -', r.result())
-if __name__ == '__main__': {'build': build, 'safe': safe, 'test': test}[sys.argv[1]]()
+if __name__ == '__main__': {'build': build, 'safe': safe, 'test': test, 'replay': replay}[sys.argv[1]](*sys.argv[2:])

@@ -30,6 +30,10 @@ typedef struct FakeDsp {
     uint8_t  queue_frames[FAKE_DSP_QUEUE]; /* frames left until each takes effect */
     unsigned queued;
     uint8_t  update_flag;     /* DSP DP+0x1eb: 0xFF normal, 0 inside a firmware write (E2..E3) */
+    uint32_t fw_addr, fw_offset, fw_fill; /* E2/B0: write address, 0x28000 for the staging area, bytes in the page */
+    uint8_t  fw_sum, fw_page[256];
+    bool     fw_program, fw_fpga_tag;     /* what E3 has to finish */
+    uint8_t  fpga_tag[8];
     uint32_t rx_freq_hz;      /* opcode 0x10, incl. the 36 kHz IF offset the CPU adds */
 
     /* observability */
@@ -52,6 +56,16 @@ typedef struct FakeDsp {
  * 4 RTTY, 5 RTTY-R, 0x0a AM, 0x0c FM; 0xff = none yet). A global because the DSP's audio side
  * lives in ssif.c (the RTTY demodulator driving the RTD pin reads it). */
 extern uint8_t fake_dsp_mode;
+
+/* Fault injection, for "does the radio still reach its updater?" (notes/dsp-firmware.md):
+ *   RZA1H_FPGA_DEAD=BYTE  the FPGA isn't configured, but the DSP runs with the safe startup: RSPI2 reads BYTE, the audio ports
+ *                         get no clock (their DMA never finishes a buffer), the FPGA's version reads as zeros.  Cured
+ *                         by an FPGA update (tag written by E3) at the next reset.
+ *   RZA1H_DSP_HUNG=WORD   the DSP never got to its main loop (stock startup, dead FPGA): HSK1 low, every link frame reads WORD,
+ *                         commands do nothing.  Set RZA1H_FPGA_DEAD too.
+ *   RZA1H_DSP_REC=PATH    append every command word (4 bytes, little-endian) to PATH */
+int fake_fpga_dead(void);       /* -1 = works, else the byte RSPI2 reads */
+bool fake_dsp_hung(void);
 
 void fake_dsp_reset(FakeDsp *d);
 /* A complete command word from the CPU (already un-bit-reversed). */

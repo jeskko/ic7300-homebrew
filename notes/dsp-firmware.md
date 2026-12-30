@@ -117,8 +117,18 @@ reads on to 0x2fffff). With a blank FPGA tag, a full FPGA image and a full DSP P
 then identical to stock and the next boot used the FPGA clock again. With a working FPGA: all McASP, EDMA, GPIO and SPI registers
 equal stock at the main loop, output bit-identical in 8 modes, startup 0.1 ms longer.
 
-What it doesn't cover: a bad DSP image or power loss during the `E3` copy; the radio's CPU with a dead FPGA (does it still reach its updater? its own wait for
-HSK1 at boot ends after 30 timer ticks and it carries on 🟢, the rest is unchecked); and the simulator's rule that McASP reset bits only
+**The radio's CPU with a dead FPGA** (emulator, stock 1.42 on the CPU, stock `7300_142.dat` on the card) ✅:
+
+| | safe startup | stock DSP, hung |
+|---|---|---|
+| Boot | normal, then "DSP/FPGA firmware is wrong version. Retry updating the firmware." | 6–8 s longer, then "DSP is not working correctly" (or the message on the left, depending on what the dead link reads) |
+| Menus, SD card, updater | all work | all work |
+| Update | sends only the FPGA image (27 blocks of 32 KB), restarts, no error message any more | first page gets no answer: "Failed to update DSP/FPGA firmware" |
+
+The roughly 289,000 command words of that update, played into the patched DSP image in the simulator with a wrong FPGA image in flash (`hook.py replay`): flash identical
+to stock, next boot on the FPGA clock. The patched DSP Program stays, because it still reports 3.11 ([[firmware-update]]).
+
+What it doesn't cover: a bad DSP image or power loss during the `E3` copy; and the simulator's rule that McASP reset bits only
 latch with a running clock is from TI's manual, not measured.
 
 **Safer order of work, if someone does this on a radio**
@@ -146,7 +156,7 @@ It is about 859 KB, so it's probably compressed.
 | ← DSP | detector audio and speaker audio, to the DACs |
 | clocks | **source of BCLK (6.144 MHz) and FRM (96 kHz)** 🟢, by elimination: CPU and DSP are set as listeners, the PCM1754 DACs IC971/IC991 can only listen, the PCM1802 ADC IC1001 has MODE0 = MODE1 = ground = listener, and X901 goes only to the DSP (wiring: user, schematic). Probably also the audio `MCLK` 🟡 |
 | ↔ CPU, RSPI2 | scope registers and sweeps ([fpga-link.md](fpga-link.md)); frequency, filters and TX control go over the other CPU lines |
-| RF side | ADC, transmit DAC, 124.032 MHz clock: only known from the schematic |
+| RF side | ADC, transmit DAC, clocks: every ball traced, [[fpga-pins]]. The FPGA also makes the 124.032 MHz sample clock of both. The ADC's output is scrambled (randomiser on), and its dither and input range are FPGA outputs |
 | → switching regulators | **DCCLK** on B2 (DIFFIO_L2p) → SYNC of IC221 (ADP2370) and IC251 (TPS62110); **/DCCLK** on B1 (DIFFIO_L2n), the inverse → IC201 and IC261 (both TPS62110), so the pairs switch half a period apart (user, schematic). Frequency unknown; datasheets allow 0.8–1.4 MHz for the TPS62110 and up to 1.2 or 1.6 MHz for the ADP2370 (text and table differ), so it must be within 0.8–1.4 MHz 🟢. Without a clock both types run on their own oscillator 🟢, which they must do anyway until the DSP has loaded the FPGA. A custom bitstream should make both, or the switching noise wanders through the receive range |
 
 **What this means for a custom bitstream.** Everything on the DSP side is now known. The FPGA's own logic isn't: the

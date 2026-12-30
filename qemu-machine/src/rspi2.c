@@ -68,6 +68,7 @@
 #include "rz_a1h.h"
 #include "rza1h_debug.h"
 #include "fake_fpga.h"
+#include "fake_dsp.h"
 
 OBJECT_DECLARE_SIMPLE_TYPE(RZA1HRspi2State, RZA1H_RSPI2)
 
@@ -131,6 +132,9 @@ static void rza1h_rspi2_clock_byte(RZA1HRspi2State *s, uint8_t mosi)
     uint8_t miso = fake_fpga_xfer(&s->fpga, mosi,
                                   qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
 
+    if (fake_fpga_dead() >= 0) {
+        miso = fake_fpga_dead();
+    }
     if (s->rx_count < sizeof(s->rxq)) {
         s->rxq[(s->rx_head + s->rx_count++) % sizeof(s->rxq)] = miso;
     }

@@ -12,8 +12,8 @@
  *     DSP Data read from the DSP's flash on the real board).
  *   - 0xE2/0xE3 bracket a firmware write (update_flag), 0x10 RX frequency, P[] per opcode.
  * What is NOT: audio, meters (the C0..C4 contents stay at their init values unless
- * RZA1H_DSP_SLOT / RZA1H_DSP_SWEEP set them), firmware-page checksums (C5 is never updated,
- * so a firmware update through the emulator would fail verification).
+ * RZA1H_DSP_SLOT / RZA1H_DSP_SWEEP set them). Firmware pages (E2, B0, E3) are taken and checksummed into C5 as the DSP
+ * does it (0x118049e8), and the FPGA tag is held back until E3; the other bytes aren't kept (RZA1H_DSP_REC records them).
  *
  * Logging (RZA1H_DEBUG=dsp): every command whose word differs from that opcode's previous
  * one (the real handlers mostly act only on change), first sight of each opcode, opcodes the
@@ -82,6 +82,84 @@ static const char *op_name(uint8_t op)
  * digits the DSP reads back, assumed equal), DSP Data (its trailing tag "20001000"). */
 static const char dsp_version_tag[3][9] = { "31101070", "31601130", "20001000" };
 
+static int fpga_dead = -2;      /* -2 = environment not read yet */
+static bool fpga_cured;
+
+int fake_fpga_dead(void)
+{
+    if (fpga_dead == -2) {
+        const char *e = getenv("RZA1H_FPGA_DEAD");
+        fpga_dead = e ? (strtoul(e, NULL, 0) & 0xff) : -1;
+    }
+    return fpga_dead;
+}
+
+bool fake_dsp_hung(void)
+{
+    static int hung = -1;
+    if (hung < 0) {
+        hung = getenv("RZA1H_DSP_HUNG") != NULL;
+    }
+    return hung;
+}
+
+static void fw_begin(FakeDsp *d, uint32_t addr)
+{
+    d->update_flag = 0;
+    d->fw_addr = addr;
+    d->fw_offset = addr < 0x28000 ? 0x28000 : 0;
+    d->fw_program |= addr < 0x28000;
+    d->fw_fill = d->fw_sum = 0;
+    d->c_word[5] = 0xE0000000 | ((addr & 0xfffff) << 8);
+    if (!(addr & 0x7fff)) {
+        rza1h_debug("dsp", "firmware write at %06x", addr + d->fw_offset);
+    }
+}
+
+static void fw_data(FakeDsp *d, uint32_t w)
+{
+    uint32_t count = (d->c_word[5] >> 8) & 0xfffff;
+
+    if (d->update_flag) {
+        return;
+    }
+    for (int i = 0; i < 3; i++, w >>= 8) {
+        if (!(count & 0xff) && i == 0) {
+            d->fw_sum = 0;
+        }
+        d->fw_page[d->fw_fill++] = w;
+        d->fw_sum += (uint8_t)w;
+        count++;
+        if (d->fw_fill == 256) {        /* the page's last word carries one byte */
+            if (d->fw_addr == 0x100000) {
+                memcpy(d->fpga_tag, d->fw_page, 8);
+                d->fw_fpga_tag = true;
+            }
+            d->fw_addr += 256;
+            d->fw_fill = 0;
+            break;
+        }
+    }
+    d->c_word[5] = 0xE0000000 | ((count & 0xfffff) << 8) | (uint8_t)-d->fw_sum;
+}
+
+static void fw_end(FakeDsp *d)
+{
+    if (d->fw_fpga_tag) {
+        bool ok = true;
+
+        for (int i = 0; i < 8; i++) {
+            ok &= d->fpga_tag[i] != 0 && d->fpga_tag[i] != 0xff;
+        }
+        fpga_cured = ok;
+    }
+    rza1h_debug("dsp", "end of firmware write: DSP Program %s, FPGA tag %s, last address %06x",
+                d->fw_program ? "copied from staging" : "not touched",
+                d->fw_fpga_tag ? "written" : "not touched", d->fw_addr);
+    d->fw_program = d->fw_fpga_tag = false;
+    d->update_flag = 0xff;
+}
+
 static uint32_t hexval(char c)
 {
     if (c >= '0' && c <= '9') {
@@ -100,6 +178,11 @@ static void identity_reply(FakeDsp *d, uint32_t w)
     unsigned rec = (w >> 1) & 3;
     const char *t = dsp_version_tag[rec > 2 ? 2 : rec] + ((w & 1) ? 4 : 0);
 
+    if (rec == 1 && fake_fpga_dead() >= 0) {    /* digits never read back: all zero (patched DSP Program, simulator) */
+        d->c_word[6] = 0xF0000000;
+        d->c_stamp[6]++;
+        return;
+    }
     d->c_word[6] = 0xF0000000 | (hexval(t[3]) << 24) |
                    ((uint32_t)(uint8_t)t[0] << 16) | ((uint32_t)(uint8_t)t[1] << 8) |
                    (uint8_t)t[2];
@@ -150,10 +233,13 @@ static void apply(FakeDsp *d, uint32_t w)
         identity_reply(d, w);
         break;
     case 0xe2:
-        d->update_flag = 0;
+        fw_begin(d, w & 0xffffff);
+        break;
+    case 0xb0 ... 0xbf:
+        fw_data(d, w);
         break;
     case 0xe3:
-        d->update_flag = 0xff;
+        fw_end(d);
         break;
     default:
         break;
@@ -183,7 +269,20 @@ void fake_dsp_command(FakeDsp *d, uint32_t w)
     uint32_t prev = d->last_seen[op];
     bool first = d->count[op] == 0;
     const char *name = op_name(op);
+    static FILE *rec;
+    static bool rec_tried;
 
+    if (!rec_tried) {
+        rec_tried = true;
+        rec = getenv("RZA1H_DSP_REC") ? fopen(getenv("RZA1H_DSP_REC"), "ab") : NULL;
+    }
+    if (rec) {
+        fwrite(&w, 4, 1, rec);
+        fflush(rec);
+    }
+    if (fake_dsp_hung()) {
+        return;
+    }
     d->count[op]++;
     d->total++;
     d->last_seen[op] = w;
@@ -196,12 +295,25 @@ void fake_dsp_command(FakeDsp *d, uint32_t w)
                 sizeof(d->queue_frames[0]) * (FAKE_DSP_QUEUE - 1));
         d->queued--;
     }
+    if (op == 0xe3) {
+        /* The last word of an update: no more frames follow to count the latency in, and the DSP acts on a word when it
+         * arrives (the latency is in its answers). */
+        for (unsigned i = 0; i < d->queued; i++) {
+            apply(d, d->queue[i]);
+        }
+        d->queued = 0;
+        apply(d, w);
+        return;
+    }
     d->queue[d->queued] = w;
     d->queue_frames[d->queued++] = FAKE_DSP_CMD_LATENCY_FRAMES;
 
     if (!name) {
         rza1h_debug("dsp", "cmd %08x: opcode %02x ignored by the real DSP (default handler)",
                     w, op);
+    } else if (op >= 0xb0 && op <= 0xbf) {
+        /* page data: one line per 32 KB (fw_begin) is enough */
+    } else if (op == 0xe2 && (w & 0x7fff)) {
     } else if (first || w != prev) {
         if (op == 0x10) {
             d->log_freq_hz = freq_merge(d->log_freq_hz, w);
@@ -261,6 +373,9 @@ uint32_t fake_dsp_next_word(FakeDsp *d)
     int k;
     uint32_t w;
 
+    if (fake_dsp_hung()) {
+        return strtoul(getenv("RZA1H_DSP_HUNG"), NULL, 0);
+    }
     sweep_step(d);
     k = pick(d);
     d->l_word[k] = d->c_word[k];
@@ -312,6 +427,11 @@ static void parse_env(FakeDsp *d)
 
 void fake_dsp_reset(FakeDsp *d)
 {
+    if (fpga_cured) {
+        fpga_dead = -1;     /* the DSP configures the FPGA from its flash again */
+        fpga_cured = false;
+        rza1h_debug("dsp", "reset: the FPGA works again");
+    }
     memset(d, 0, sizeof(*d));
     /* initial P[] values from the DSP's init (0x118131f8): each slot holds its own opcode */
     for (int op = 0; op < 256; op++) {

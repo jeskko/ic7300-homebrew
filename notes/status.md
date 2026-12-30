@@ -15,7 +15,8 @@ live-tested in the emulator.
 
 ## Firmware format and boot — fully understood
 
-- Container format accounts for **100%** of every firmware file's bytes across all 10 releases; LZSS
+- Container format accounts for **100%** of every firmware file's bytes across all 11 releases (1.43 compared with 1.42:
+  [firmware-versions.md](firmware-versions.md)); LZSS
   compression fully documented with a working compressor and a checksum-correct container packer,
   round-trip-verified against all 10 real releases ([container-format.md](container-format.md),
   [decompression-lzss.md](decompression-lzss.md), `tools/icom_fw/`).
@@ -59,7 +60,10 @@ live-tested in the emulator.
 - All of the DSP firmware is lifted to readable text (tested against the simulator) and mapped: structure, filters, free RAM, CPU budget,
   boot, flash and FPGA loading. Our own C code runs next to it **in the simulator**, loaded into RAM over the command link; not tried on a
   radio ([dsp-firmware.md](dsp-firmware.md))
-- A safe DSP startup that survives a dead FPGA and still takes updates: works in the simulator (`tools/dsp/hook/hook.py safe`), not tried on a radio
+- A safe DSP startup that survives a dead FPGA and still takes updates: works in the simulator (`tools/dsp/hook/hook.py safe`), and in the
+  emulator the stock CPU firmware then repairs the FPGA from a stock update file; not tried on a radio
+- FPGA pins: receive ADC, transmit DAC, clocks and CPU/DSP links are mapped ball by ball from schematic and board copper ([fpga-pins.md](fpga-pins.md)), not
+  measured. The FPGA's own logic remains closed
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
   ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.
@@ -87,7 +91,7 @@ See [../qemu-machine/README.md](../qemu-machine/README.md) and [../emu/README.md
 
 See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/loader/README.md).
 
-- `sdk/loader/` is a one-time loader firmware ("Homebrew Apps" row in SET > SD Card, an idle tick, a
+- `sdk/loader/` is a one-time loader firmware, for 1.42 or 1.43, emulator-tested on both ("Homebrew Apps" row in SET > SD Card, an idle tick, a
   header-checked `APP.BIN` ABI). Apps are plain C (`sdk/tools/build_app.py`); blocking UI calls work
   via a coroutine runtime. Any number of apps sit in `\homebrew\` on the card and are listed in a
   firmware list screen (up to 14). Apps can take over the whole screen (a full-screen canvas on the

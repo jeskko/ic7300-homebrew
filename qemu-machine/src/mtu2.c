@@ -328,6 +328,13 @@ struct RZA1HMtu2State {
      * now. */
     int64_t swtimer_c_deadline_ns;
 
+    /* The fourth and last compare-match on that status byte, TGRB_0 ->
+     * TSR_0 bit 1 (TGFB_0), added 2026-12-30: the firmware updater's
+     * DSP/FPGA phase paces its command words with it. 0x200634a8 does
+     * TGRB_0 = TCNT_0 + delta and clears the flag (deltas 3200 and 2560,
+     * i.e. 100us and 80us); 0x200250ac polls until the flag is set. */
+    int64_t swtimer_d_deadline_ns;
+
     uint8_t regs[RZA1H_MTU2_SIZE]; /* plain backing store for every offset
                                      * this device doesn't special-case --
                                      * matches the add_plain_ram_region()
@@ -398,6 +405,11 @@ struct RZA1HMtu2State {
  * one traced caller passes 0x200, i.e. 512/32MHz = 16us. */
 #define MTU2_SWTIMER_C_TARGET 0x30e /* 16-bit; writing this arms the deadline */
 #define MTU2_SWTIMER_C_STATUS_BIT (1 << 3) /* same status byte, MTU2_DSP_PACE_STATUS */
+
+/* TGRB_0 -> TSR_0 bit 1 (TGFB_0); same arithmetic as SWTIMER_C. See the
+ * swtimer_d_deadline_ns field comment for the firmware side. */
+#define MTU2_SWTIMER_D_TARGET 0x30a /* 16-bit; writing this arms the deadline */
+#define MTU2_SWTIMER_D_STATUS_BIT (1 << 1) /* same status byte, MTU2_DSP_PACE_STATUS */
 
 /* EXPERIMENT, 2026-09-09 -- was 25MHz, chosen empirically (see git history/
  * README-history.md's "MTU2 channel 4 built; a generic RTOS job-queue
@@ -592,6 +604,12 @@ static uint64_t rza1h_mtu2_read(void *opaque, hwaddr offset, unsigned size)
             s->regs[offset] |= MTU2_SWTIMER_C_STATUS_BIT;
             rza1h_debug("mtu2", "swtimer_c expired (0x305 bit 3 now set)");
         }
+        if (s->swtimer_d_deadline_ns != INT64_MAX &&
+            now >= s->swtimer_d_deadline_ns &&
+            !(s->regs[offset] & MTU2_SWTIMER_D_STATUS_BIT)) {
+            s->regs[offset] |= MTU2_SWTIMER_D_STATUS_BIT;
+            rza1h_debug("mtu2", "swtimer_d expired (0x305 bit 1 now set)");
+        }
     }
 
     memcpy(&val, &s->regs[offset], size);
@@ -764,6 +782,17 @@ ch4_configure:
                    (long long)ns);
         return;
     }
+    case MTU2_SWTIMER_D_TARGET: {
+        int64_t ns = (int64_t)(value & 0xffff) * NANOSECONDS_PER_SECOND
+                     / MTU2_FREQ_HZ;
+
+        memcpy(&s->regs[offset], &value, size);
+        s->regs[MTU2_DSP_PACE_STATUS] &= ~MTU2_SWTIMER_D_STATUS_BIT;
+        s->swtimer_d_deadline_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + ns;
+        rza1h_debug("mtu2", "swtimer_d armed (0x305 bit 1), deadline +%lld ns",
+                   (long long)ns);
+        return;
+    }
     default:
         memcpy(&s->regs[offset], &value, size);
         return;
@@ -867,6 +896,7 @@ static void rza1h_mtu2_reset(DeviceState *dev)
     s->dsp_pace_deadline_ns = INT64_MAX;
     s->swtimer_b_deadline_ns = INT64_MAX;
     s->swtimer_c_deadline_ns = INT64_MAX;
+    s->swtimer_d_deadline_ns = INT64_MAX;
 }
 
 static void rza1h_mtu2_init(Object *obj)
