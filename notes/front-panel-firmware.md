@@ -21,7 +21,8 @@ now-corrected address typo (`0x200301f2` should read `0x203901f2`) flagged there
   CI-V/`SCIF0` and the service-mode link/`SCIF1`). `scif3_frame_rx_statemachine`/
   `scif3_frame_dispatch_by_type` parse frames into a shared front-panel status buffer;
   `boot_check_mode1_combo`/`boot_check_mode5_combo` (in `cold_boot_hw_init`) read buffer offset `0xd` bits
-  3/4 to detect the MENU+FUNCTION service-mode combo. See `notes/kernel-rtos.md`'s "Factory/service mode"
+  3/4 to detect the MENU+FUNCTION service-mode combo (mode 1), and offset `0xd` bit 3 with `0xe` bit 4 for MENU+EXIT, the touch
+  calibration (mode 5). See `notes/kernel-rtos.md`'s "Factory/service mode"
   section.
 - **Confirmed, 2026-09-07: physical button presses do reach the main CPU over this `SCIF3` link.**
   `scif3_key_bitfield_scan_and_resolve` (`0x2002fbc8`, called every tick from `ui_input_poll_tick`) diffs

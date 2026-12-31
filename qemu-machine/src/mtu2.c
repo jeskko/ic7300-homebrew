@@ -256,6 +256,7 @@
 #include "hw/core/sysbus.h"
 #include "qapi/error.h"
 #include "qemu/module.h"
+#include "exec/icount.h"
 #include "qemu/timer.h"
 #include "qom/object.h"
 
@@ -445,6 +446,15 @@ struct RZA1HMtu2State {
  * guest's own real relative-to-TCNT delay. */
 #define MTU2_CH4A_ONESHOT_COUNTS 0x200
 
+/* TGI4B, the antenna tuner's relay strobe (2026-12-31): the firmware asks for TCNT_4 + 0x480,
+ * 36 us per word, four words per relay change. tuner_relay_word_send (0x200b3844) turns
+ * interrupts back on while shared_job_ring_dispatch still has the old job as its current one. If all four
+ * strobe interrupts run before the dispatcher gets on (no problem in 144 us on the real CPU, but
+ * without -icount the first translation of that code can take longer), the job is started twice
+ * and the ring's busy flag 0x203906ed never clears: the main task then hangs at 0x200b7f00.
+ * So without -icount the strobe takes 1 ms. */
+#define MTU2_CH4B_ONESHOT_COUNTS (icount_enabled() ? 0x480 : MTU2_FREQ_HZ / 1000)
+
 static uint32_t rza1h_mtu2_period_counts(RZA1HMtu2State *s, RZA1HMtu2Event *ev)
 {
     uint8_t tcr = s->regs[ev->tcr_off];
@@ -550,7 +560,7 @@ static void rza1h_mtu2_rearm(RZA1HMtu2State *s, RZA1HMtu2Event *ev)
         return;
     }
     uint32_t counts = ev->arms_on_tstr ? rza1h_mtu2_period_counts(s, ev)
-                                        : MTU2_CH4A_ONESHOT_COUNTS;
+                      : ev == &s->ch4b ? MTU2_CH4B_ONESHOT_COUNTS : MTU2_CH4A_ONESHOT_COUNTS;
 
     ptimer_transaction_begin(ev->timer);
     ptimer_set_limit(ev->timer, counts, 1);

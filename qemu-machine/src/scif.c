@@ -413,12 +413,17 @@ static void scif_bus_log_tx(RZA1HScifState *s, uint8_t byte)
  * clock tree, not independently re-derived against a second schematic reference. 10 bits/byte
  * (start + 8 data + stop, no parity) -- every SCIF driver traced in this project uses 8N1. */
 #define SCIF_PCLK_HZ 32000000
+/* The two CI-V ports (2026-12-31): the firmware's rate table (0x20335ec8: SMR/BRR 1/103, 0/207,
+ * 0/103, 0/51, 0/34, 0/16 for 4800, 9600, 19200, 38400, 57600, 115200) only fits P1 = 64 MHz. The
+ * other channels keep the old value, which their timing was tested with. */
+#define SCIF_CIV_PCLK_HZ 64000000
 
 static uint64_t scif_byte_time_ns(RZA1HScifState *s)
 {
     int n = s->smr & 0x3;
     uint64_t divisor = 32ULL << (2 * n); /* 64 * 2^(2n-1), integer-safe form */
-    uint64_t bit_ns = divisor * (s->brr + 1) * 1000000000ULL / SCIF_PCLK_HZ;
+    uint64_t bit_ns = divisor * (s->brr + 1) * 1000000000ULL /
+                      (s->channel <= 1 ? SCIF_CIV_PCLK_HZ : SCIF_PCLK_HZ);
 
     return bit_ns * 10;
 }
@@ -1205,12 +1210,16 @@ static void rza1h_scif_write(void *opaque, hwaddr offset, uint64_t value,
          * simplest reasonable behavior given this model's no-FIFO-depth
          * convention (matching FDR always reporting empty). */
         qemu_irq_lower(s->irq_tx);
+        bool in_flight = s->tx_busy;
         s->tx_busy = true;
         if (s->channel == 0) {
             s->echo_byte = byte;
         }
         ptimer_transaction_begin(s->tx_timer);
-        ptimer_set_count(s->tx_timer, scif_byte_time_ns(s));
+        /* Bytes written into the FIFO while others wait take their own time (CI-V ports only,
+         * see SCIF_CIV_PCLK_HZ): the USB port's scope data goes out in FIFO bursts. */
+        ptimer_set_count(s->tx_timer, scif_byte_time_ns(s) +
+                         (s->channel <= 1 && in_flight ? ptimer_get_count(s->tx_timer) : 0));
         ptimer_run(s->tx_timer, 1); /* oneshot */
         ptimer_transaction_commit(s->tx_timer);
         /* Virtual front-panel responder (channel 3 only) -- see this

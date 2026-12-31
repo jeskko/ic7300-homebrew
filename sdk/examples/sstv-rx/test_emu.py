@@ -162,15 +162,24 @@ def main() -> None:
                             str(HERE / "build/app/app.elf"), str(args.noise.resolve())])
             return
 
-        s = lt.qmp_open(lt.QMP)
-        r = lt.qmp_cmd(s, "qom-set", path="/machine/ssif", property="af-file", value=str(sample))
-        s.close()
-        check("error" not in r, f"playing {sample.name} into DX_REC L")
+        def play():
+            s = lt.qmp_open(lt.QMP)
+            r = lt.qmp_cmd(s, "qom-set", path="/machine/ssif", property="af-file", value=str(sample))
+            s.close()
+            check("error" not in r, f"playing {sample.name} into DX_REC L")
+        play()
 
+        # The emulator loses a few audio blocks, and one inside the start bit spoils the VIS
+        # code: about a third of them (measured 2026-12-31, 87 of 127 caught). So play it again.
         t0, last, mid_done = time.time(), None, False
+        plays, played = 1, t0
         while time.time() - t0 < args.timeout:
             time.sleep(5)
             st, lines = u32("g_status"), u32("g_lines")
+            if st == 0 and time.time() - played > 40 and plays < 6:
+                print(f"     start code missed (play {plays}), again")
+                play()
+                plays, played = plays + 1, time.time()
             if (st, lines // 32) != last:
                 last = (st, lines // 32)
                 print(f"     {time.time() - t0:5.0f} s  {ST_NAMES.get(st, st)}  line {lines}  "

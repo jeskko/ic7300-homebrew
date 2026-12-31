@@ -8663,3 +8663,22 @@ MENU > DECODE, `qom-set /machine/ssif fmt-file|fmt-tone`, and memory reads over 
   10 s). RTTY-R with the mirrored file → the same text. RTTY-R with the normal file →
   `IKWHK832(':&'6/'7-2&!2?:)`-style garbage. Gotcha: CI-V mode 05 is FM; RTTY-R is 08.
 
+## Running more of the firmware: three model bugs found (2026-12-31)
+
+`explore_ui.py` and `explore_features.py` drive every part of the radio for a long time without `-icount`. That showed:
+
+- **Main task hung at 0x200b7f00** (V/M, CI-V commands in adjustment mode, 13 times in 36 minutes of exploring). Everything that moves the internal tuner's relays could do it: job type 4 on
+  the shared job ring never completed, busy flag 0x203906ed stayed 1 with an empty ring, GIC 160 (TGI4B) pending but disabled. `tuner_relay_word_send` turns interrupts on inside
+  `shared_job_ring_dispatch`, so with the 16 us strobe of the model all four strobe interrupts could run before the dispatcher had moved to the next job, which then started the job a second
+  time. `mtu2.c`: the strobe takes 0x480 counts as the firmware asks, and 1 ms without `-icount`. Before: always hung; after: 80 of 80 commands answered, and no hang in the next runs.
+  A first theory (memory channel 1 = 0 Hz in the old EEPROM image) was wrong.
+- **The USB CI-V port took commands but never answered**: `P7_12` (`/UDBSY`) read low = busy. `gpio.c`: idles high, like `P7_11`.
+- **CI-V transmit timing**: `scif.c` used 32 MHz for the bit rate, but the firmware's rate table only fits 64 MHz, and a FIFO burst took the time of one byte. Corrected for SCIF0 and SCIF1 only.
+
+Regression checks with the three fixes: loader test 79 of 79 (needs flash, card and apps built together; the old images in `scratch/homebrew/` fail at a QUICK menu check).
+`decode_stimulus_test.py` **no longer passes on this computer, with or without the fixes**: RTTY text comes with lost characters (the text checks failed in 6 of 7 runs), and the
+88.5 Hz tone is found late or not at all (5 of 6 at normal level, 6 of 6 at a tenth of it). Three runs each of the emulator before and after the fixes, on cores of their own, failed at the same places. It passed on 2026-09-25. Open; lost
+audio blocks, as in the SSTV test on a busy computer, are the first suspect.
+
+SSTV test: passes, after it first stayed at LISTENING. A file with 60 start codes in a row, played for 70 s in four emulators each, showed no difference: 40 of 64 caught before the fixes, 47 of 63 after.
+The test had only one try, so it failed about every third time by chance; it now plays the file again. (Four runs each with one try had looked like a clear regression, 4 of 4 against 0 of 4.)

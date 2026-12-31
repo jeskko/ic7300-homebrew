@@ -48,6 +48,8 @@ live-tested in the emulator.
 - Coverage measured 2026-12-31: a quarter of Icom's own code is named or noted; the 1,000 functions missing in Ghidra were added, and about 100 of Icom's
   functions have no caller. Of the 1,453 functions that ran in the emulator without a name, all but 28 are named now, with 493 variables, in
   [main_142.tsv](../tools/symbols/main_142.tsv) ([code-coverage.md](code-coverage.md))
+- 79 % of Icom's functions have run in the emulator (3,623 of 4,615; 39 % before), 1,799 of them still unnamed. Hidden CI-V commands, among them reading and writing the
+  calibration over USB, hidden power-on keys and the limit of the USB scope data: [civ-hidden-commands.md](civ-hidden-commands.md)
 
 ## Multi-CPU images
 

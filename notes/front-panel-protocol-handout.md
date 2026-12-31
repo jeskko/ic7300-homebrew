@@ -66,7 +66,8 @@ narrative) first if you haven't — this handout summarizes and points, it doesn
     address**, a mistake made and caught more than once this project).
 - The **one place we know reads specific bits back out** of that struct: `boot_check_mode1_combo` /
   `boot_check_mode5_combo` (called from `cold_boot_hw_init`) read buffer offset `0xd`, bits 3/4, to
-  detect the MENU+FUNCTION power-on combo that enters factory/service mode. See
+  detect the MENU+FUNCTION power-on combo that enters factory/service mode, and offset `0xd` bit 3 with `0xe` bit 4 for
+  MENU+EXIT, the touch screen calibration (mode 5, corrected 2026-12-31). See
   `notes/kernel-rtos.md`'s "Factory/service mode" section for that flow.
 - **Not yet decoded**: the rest of the type→offset→bit mapping. Which bits correspond to which physical
   key, which to encoder deltas, etc. `scif3_frame_dispatch_by_type`'s own header comment (left by an
@@ -274,11 +275,11 @@ not a static/config blob.
 
 **Two fields now have real, named producers** (both renamed in Ghidra, plate comment added at
 `0x203dca54` itself):
-- **Offset+0** = an SVC-mode-5 (factory/service mode) active flag. Set to `1` by
+- **Offset+0** = an SVC-mode-5 active flag. Mode 5 is the touch screen calibration (seen live 2026-12-31), not the factory mode. Set to `1` by
   `scif3_status_svcmode5_flag_set` (`0x20041d8c`, was `FUN_20041d8c`), cleared by
   `scif3_status_svcmode5_flag_clear` (`0x20041dd8`). Callers: `svc_mode5_idle_loop` (name
   already existed from an earlier session — the "mode 5" naming lines up with the already-
-  documented `boot_check_mode5_combo` MENU+FUNCTION factory-mode entry, see
+  documented `boot_check_mode5_combo` MENU+EXIT entry, see
   `notes/kernel-rtos.md`) and `scif1_svc_status_field_switch`'s own `case '2'`.
 - **Offset+1** = written directly inside `scif1_svc_status_field_switch` (`0x20012ddc`, an
   **SCIF1** — the service-mode link, not SCIF3 — inbound command-byte dispatch switch): chars

@@ -49,7 +49,7 @@ hold (27 17), edge (27 16). The factory default span is ±25 kHz (0x1f4).
 | preamp (16 02), att (11) | none | probably front-end GPIO/latches |
 | squelch, RF power, mic gain, comp level, monitor, VOX, key speed, break-in, CW pitch | none in RX | probably only sent in TX |
 
-Rejected (FA) in this setup: 27 11 (scope data out, may need a CI-V/USB setting), 27 1C (not an
+Rejected (FA) in this setup: 27 11 (scope data out, only over USB at 115200 baud, see [civ-hidden-commands.md](civ-hidden-commands.md)), 27 1C (not an
 IC-7300 command), 1C 01 (no tuner), 50.100 MHz via 05 (not investigated). "No reply" steps
 (att 20 dB, FIL1, CW) are probably collisions with the radio's own CI-V transceive broadcasts,
 which the factory defaults turn on.

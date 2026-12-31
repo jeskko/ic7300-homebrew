@@ -83,7 +83,7 @@ repair and the C library). Order: most callers first, since their names make the
   every line. So trust the name of a function for finding your way, and read the function before building on it.
 - The settings variables (`g_set_…`) take their names from the firmware's own settings table, so they are certain. `g_preset_…` is the copy that the preset screen edits.
 - The names of the Renesas display driver (0x20070000 and up) match Renesas' published source: 35 of 35 public functions come in the same order.
-- Not named: about 2,700 functions of Icom's part that never ran in the emulator, and the third-party libraries (0x200BC000–0x20184B00) apart from the file functions.
+- Not named: about 2,700 functions of Icom's part that hadn't run in the emulator at that time (1,799 of them have now, see below), and the third-party libraries (0x200BC000–0x20184B00) apart from the file functions.
 
 ### Names that were wrong
 
@@ -109,6 +109,29 @@ One earlier reading was also wrong: bit 0 of 0x203DEAAC means "this memory chann
 - **Power reduction at low supply voltage**: `vd_apc_power_limit` 0x200203FC, with thresholds from calibration bytes 0x9A and 0x9B.
 - The SD card's write protect switch is read through the SD controller, to 0x2039080C.
 
-All of these are read from the code, not seen live.
+These are read from the code; what has been seen live since is in the next section.
+
+## Running more features (2026-12-31)
+
+After the five runs above, the emulator was driven through as much of the radio as possible, with `explore_ui.py` (tries keys, buttons and menus by itself)
+and `explore_features.py` (directed scenarios), both in `qemu-machine/tools/`. Same measure for all runs, Icom's part including kernel and C library:
+
+| | Five runs | Now |
+|---|---|---|
+| Functions that ran | 1,778 of 4,615 (39 %) | 3,623 of 4,615 (79 %) |
+| Different instructions that ran | 52,423 | 128,736 |
+| CI-V handlers | | 295 of 311 |
+| Menu settings, screen functions, dialogs | | 296 of 326, 168 of 195, 9 of 15 |
+
+- 1,799 of the newly run functions have no name yet. For each of them it is logged which key, button or command ran it first, which is good evidence for naming
+  (`scratch/coverage/2026-12-31-features/tsv/`, not in git).
+- **992 functions never ran.** 161 of them are at 0x20070000–0x2007FFFF (display driver and text drawing), where 72 have no caller at all. Others: the rest of the functions
+  without a caller, the Fixed Edges screens, the two "Overwrite?" dialogs, tone squelch over CI-V, and power-on over CI-V.
+- Seen live, and until now only read from the code: a low supply voltage cuts the transmit power (`vd_apc_power_limit`; power meter 216 → 143), a too high PA temperature blocks transmit, and
+  the screens for a dead DSP or FPGA ("DSP is not working correctly.", "DSP/FPGA firmware is wrong version. Retry updating the firmware.").
+- With an erased EEPROM the screen stays black and CI-V doesn't answer within 20 s. Not looked into; it may be the emulator.
+- The radio's own firmware update ran from the menu to the end: file check, DSP/FPGA and main CPU written, restart, main screen (1.42 → 1.43, about 70 s).
+- Three emulator bugs came up and are fixed ([README-history](../qemu-machine/README-history.md)). Commands and power-on keys that aren't in the manual:
+  [civ-hidden-commands.md](civ-hidden-commands.md).
 
 The scripts and address lists are in `scratch/coverage/` (not in git).

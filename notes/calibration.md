@@ -15,7 +15,8 @@ chapter and complete runs of the adjustment mode in the emulator. Addresses are 
 
 If the marker is missing at power-on, the firmware writes the default block to the EEPROM (0x2002b0bc → 0x20008328) ✅. It also fills in the other
 defaults: memory channels, message texts, transmit band edges. **The defaults have no bias values** (0x94–0x96 are 0), so they don't replace a real calibration.
-On a radio: save 0x3ec0–0x3fcf before any experiment that writes the EEPROM.
+On a radio: save 0x3ec0–0x3fcf before any experiment that writes the EEPROM. The firmware can read the 180 calibration bytes out over CI-V, USB included
+(`1A E0`, `1A E6`, `1A E1`; ✅ emulator, not tried on a radio): [civ-hidden-commands.md](civ-hidden-commands.md).
 
 ## Registers
 
@@ -62,6 +63,7 @@ How the main ones are used:
 ## The adjustment mode
 
 **Entry** ✅ emulator: hold MENU and FUNCTION while switching on, with the [REMOTE] jack's CI-V line shorted to ground (`P6_10` low, checked at 0x2002ae18).
+The same mode opens with the CI-V command `1A E0` + `SX-3765 Adjust`, and items can be selected and run over CI-V too ([civ-hidden-commands.md](civ-hidden-commands.md)).
 0x203902de becomes 1 and the splash screen says "- ADJUST -". Then a menu: FRONT, Preset, TX/ID, TUNER/REF, RX. [SET] runs the shown item, the arrows step through the items.
 **On a real radio several items transmit at up to full power, and a failed or careless item overwrites good values.** The manual's setup (dummy load,
 power meter, signal generator) isn't optional.

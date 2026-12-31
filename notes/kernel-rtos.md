@@ -391,7 +391,7 @@ front-panel-protocol thread.
 | `diode_matrix_cold_boot_init` (renamed from `FUN_2003c530`) | ✅ resolved this sweep | Calls the already-known `scan_diode_matrix_p5`/`sync_diode_matrix_to_eeprom`, then classifies a status word into a 0/1/2 result stored into another struct. The diode-matrix cold-boot bootstrap entry point. |
 | `FUN_2002c1e0` | 🟡 shape known | Clears an 808-byte (`0x328`) struct via a `memset`-shaped helper (`FUN_2017c766`, not yet renamed — likely `memset_generic`, sibling to `memmove_generic`/`memcmp_generic`), then two more unexplored calls. Runs as part of the `0x3df0` NVRAM-block repair path. |
 | `FUN_2000a0a8`, `FUN_2000a264`, `FUN_2006756c`, `FUN_20035af4` | 🟡 shape known | Small per-field struct clears, subsystems not identified. Not renamed. |
-| `tuner_jack_signal_precheck`, `emergency_screen_checkbox_state_sync`, `boot_check_mode1_combo`, `boot_check_mode5_combo`, `boot_check_challenge_response` | ✅ already named | — |
+| `tuner_jack_signal_precheck`, `emergency_screen_checkbox_state_sync`, `boot_check_mode1_combo`, `boot_check_mode5_combo`, `boot_check_challenge_response` | ✅ already named, all three power-on key checks seen live 2026-12-31 | Adjustment mode, touch calibration (run mode 5) and the hidden copyright line: [civ-hidden-commands.md](civ-hidden-commands.md) |
 
 **What this sweep did NOT do**: descend a second level into every helper (e.g. `FUN_2017c618`'s
 own checksum algorithm, `FUN_2006099c`/`FUN_20024738`/`FUN_200247d4`'s own bodies, the exact

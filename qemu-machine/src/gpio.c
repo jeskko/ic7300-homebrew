@@ -546,6 +546,10 @@ static void rza1h_gpio_reset(DeviceState *dev)
      * to its real idle level, not the generic all-zero convention" reasoning as P1_6/
      * P8_9/P1_7 above. See rza1h_gpio_set_civ_bus_busy() for how to simulate it going busy. */
     s->pin_level[7] |= 0x800;
+    /* P7_12 ("/UDBSY") is the same thing for the USB CI-V port (SCIF1): scif1_svc_rx_service
+     * (0x20012854) sends nothing while it reads low, so the port took commands and never
+     * answered (2026-12-31). */
+    s->pin_level[7] |= 0x1000;
 
     s->icr0 = s->icr1 = 0;
     s->irqrr = 0;

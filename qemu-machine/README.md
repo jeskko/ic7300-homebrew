@@ -181,6 +181,12 @@ Older status entries and the full session-by-session narrative: [README-history.
   - `fp.py` — headless front-panel control client (press/dial/touch/state/keys) over the GTK
     window's control chardev.
   - `civ.py` / `civ_dsp_sweep.py` — CI-V client tooling.
+  - `explore_ui.py` — works through keys, buttons and menus by itself and logs which firmware code each action runs for the first time
+    (`--profile rx|tx|sd|menu`, `--path` for a fixed way into a menu). Its `Emulator` class is handy for other scripts.
+  - `explore_features.py` — the same log for directed scenarios: all CI-V commands, menu settings over CI-V, transmit with PA faults, scans, USB port and
+    scope data, power off and on, broken FPGA/DSP/clock/EEPROM, SD card menu,
+    the radio's own firmware update, adjustment mode over CI-V, keys held at power-on.
+    USB CI-V port: the second `-serial`. Something must read it while scope data is on, or the machine stops.
   - `screenshot.py` — boot N seconds, dump the LCD plane (or arbitrary guest surfaces) as PNG;
     supports GDB-based RAM pokes before capture (`--poke ADDR=VAL`).
   - `bench_boot.py` — wall-time-to-pixel-identical-screen benchmark, the tool used for every
