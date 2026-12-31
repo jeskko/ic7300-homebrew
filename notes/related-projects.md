@@ -18,7 +18,9 @@ Read on 2026-12-31, second search the same day (their README files, and the sour
 | [K9KJ/IC7300-CW-Decoder](https://github.com/K9KJ/IC7300-CW-Decoder) | IC-7300 (1.42) | MIT | Built on this project. CW decoder without SD card, on a real US radio; four fixes to our loader and SDK, see below |
 | [walker6253/ic7300-firmware-mod](https://github.com/walker6253/ic7300-firmware-mod) | IC-7300 (1.43) | MIT parts; `NOTICE` lists material derived from Icom's: don't copy that | Built on this project. CW, FT8/FT4 with transmit, time signals, 3D spectrum; says CW and FT8/FT4 with transmit work on a real radio |
 | [lw7dfm/ic9700-qemu](https://github.com/lw7dfm/ic9700-qemu) | IC-9700 (1.50) | MIT, GPL parts | Our emulator adapted to the IC-9700; boots stock or changed files to the main screen, no DSP, FPGA or sub CPU |
-| [OpenHamShack/hypervisor](https://github.com/OpenHamShack/hypervisor) | IC-7300, 705, 9700, 7610 | MIT | New emulators in Rust, not based on QEMU or ours; receive from a KiwiSDR or a recording, IC-9700 network server works |
+| [OpenHamShack/hypervisor](https://github.com/OpenHamShack/hypervisor) | IC-7300, 705, 9700, 7610 | MIT | Emulator in Rust with its own CPU core, no QEMU. The IC-7300 device models are ported from icom-emu, so partly from ours (credited in its `ATTRIBUTION.md`). See "Emulators compared" |
+| [JJ1BBY/ic705-emulator](https://github.com/JJ1BBY/ic705-emulator) | IC-705, 7300 (1.43), 9700 | GPL-2.0 | Independent, on a patched Unicorn. See "Emulators compared" |
+| [Billytech-org/bicat-ic705-emulator](https://github.com/Billytech-org/bicat-ic705-emulator) | IC-705 | MIT, GPL parts | Our QEMU machine adapted to the IC-705: USB, web panel, Windows installer, a version that runs in the browser. Slower than real time by its own README |
 | [liuweiasia-sketch/icom-ic7610J-flash-recovery](https://github.com/liuweiasia-sketch/icom-ic7610J-flash-recovery) | IC-7610 | docs CC BY-NC-SA, code MIT | A dead radio repaired with a clip programmer: a broken slot header in the **second** flash (DSP side) was the cause |
 | [sq6emm/ic7610-bring-your-own-firmware](https://github.com/sq6emm/ic7610-bring-your-own-firmware) | IC-7610 | MIT | The same author's format notes and tools for the IC-7610 |
 | [sp9uob/ic9700-lan](https://github.com/sp9uob/ic9700-lan) | IC-9700 | GPL-3.0 | I/Q about 17 kHz wide over the network from a stock radio (its 12 kHz IF output), on a real radio |
@@ -26,6 +28,19 @@ Read on 2026-12-31, second search the same day (their README files, and the sour
 | [va3bpf/Open705](https://github.com/va3bpf/Open705) | IC-705 | MIT | Own ARM and DSP firmware started from the SD card. Same name as the one above, another project |
 
 **A signature in new firmware:** DF4MC says that Icom signed IC-9700 firmware 1.60 and that the radio can't go back to 1.50. ✅ By the code: only 1.60's own updater checks the signature ([ic9700-firmware.md](ic9700-firmware.md)). The patches above are for 1.50.
+
+## Emulators compared (IC-7300)
+
+Read 2026-12-31 from their source and README files; **none was built or run here**, so speeds and test results are their claims.
+
+| | Better than ours | Missing against ours |
+|---|---|---|
+| **icom-emu** (`91a1cd2`) | 19 more QEMU patches, most for speed and `-icount` pacing: exact timing at 2.6-2.8 times real time, or held to real time with `align=on`; power off and on to standby; tuner and PA model; region diodes fitted by default; speaker sound; real receivers (KiwiSDR, SDRconnect, I/Q file); web panel; CI-V over TCP; no SD mount stall in 92 boots | broken FPGA/DSP/clock scenarios, `explore_ui.py`/`explore_features.py`, the adjustment routine by touch, recording DSP commands, the DSP simulator |
+| **hypervisor** (`08e8808`) | Ready programs for Linux, Windows and macOS; takes Icom's update file as it is; 11 IC-7300 versions (1.11-1.43) listed as booting; clickable front, sound, live receivers, virtual serial port for WSJT-X etc.; about 730 unit tests over the parts the IC-7300 uses | Transmit is refused on purpose; no homebrew app tests. Its DSP interpreter runs the stock DSP program in a separate test program only, not behind the emulated radio |
+| **JJ1BBY** (`f3f7581`) | Says 5.7 times real time; starts from an empty EEPROM; snapshots of the whole machine; switching flash slots tested | No DSP, FPGA, USB or transmit; only 1.43. GPL-2.0-only: don't copy into this repo |
+
+**Conclusion:** for using an emulated radio, hypervisor is clearly better. For developing firmware and apps none replaces ours; icom-emu is the closest and is ahead in speed and pacing. Its patches (`qemu/patches/`, GPL-2.0-or-later like ours)
+and its power-off and tuner work (MIT) can be taken over with credit.
 
 ## What we took from them
 
