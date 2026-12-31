@@ -171,7 +171,8 @@ output is reused for anything else**: the bad-instruction-count heuristic mislab
 repeating data as `arm`/`thumb` code — don't trust its labels at face value over that address range
 without an independent check. Combined with the bookmark sweep and the direct-boundary sweep above,
 **this closes out ARM/Thumb-bug-hunting across the entire currently-analyzed image** — no known-broken
-address exists anywhere in it. Re-open only if newly-analyzed code (a region Ghidra hasn't touched yet)
+address exists anywhere in it. **Wrong, corrected 2026-12-31**: a comparison with executed code found about 60 spots of ARM
+code stored as Thumb, the largest at `0x2006dba4` ([code-coverage.md](../notes/code-coverage.md)). Re-open only if newly-analyzed code (a region Ghidra hasn't touched yet)
 shows a real problem later.
 
 ## Shift-JIS / bilingual-string sweep tooling

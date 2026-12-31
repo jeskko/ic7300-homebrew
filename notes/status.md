@@ -46,6 +46,8 @@ live-tested in the emulator.
   debug access identified and a connector confirmed populated
   ([hardware-debug-access.md](hardware-debug-access.md)).
 - RZ/A1H peripheral SVD imported into Ghidra (70 peripherals, real register names/structs).
+- Coverage measured 2026-12-31: a quarter of Icom's own code is named or noted; about 50 KB is still undecoded in Ghidra, and about 100 functions have no
+  caller ([code-coverage.md](code-coverage.md))
 
 ## Multi-CPU images
 
