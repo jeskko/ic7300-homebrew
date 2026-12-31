@@ -1,0 +1,92 @@
+diff --git a/hw/intc/arm_gic.c b/hw/intc/arm_gic.c
+index 47b04ef..412c326 100644
+--- a/hw/intc/arm_gic.c
++++ b/hw/intc/arm_gic.c
+@@ -98,8 +98,23 @@ static inline void gic_get_best_irq(GICState *s, int cpu,
+      * this runs on every GIC register access that changes state, some
+      * 80,000 times a guest second on the IC-7300's main screen.
+      */
+-    for (irq = find_first_bit(s->enabled_seen, s->num_irq); irq < s->num_irq;
+-         irq = find_next_bit(s->enabled_seen, s->num_irq, irq + 1)) {
++    /*
++     * icom-emu (gic-enabled-list.patch): the same walk, in the same ascending
++     * order (the lowest IRQ wins a priority tie), over an array rebuilt only
++     * when an IRQ is enabled for the first time; find_next_bit() per IRQ was
++     * as costly as the tests below on the IC-9700, which runs this ~100,000
++     * times an emulated second.
++     */
++    if (s->enabled_list_dirty) {
++        s->enabled_list_n = 0;
++        for (irq = find_first_bit(s->enabled_seen, s->num_irq); irq < s->num_irq;
++             irq = find_next_bit(s->enabled_seen, s->num_irq, irq + 1)) {
++            s->enabled_list[s->enabled_list_n++] = irq;
++        }
++        s->enabled_list_dirty = false;
++    }
++    for (int i = 0; i < s->enabled_list_n; i++) {
++        irq = s->enabled_list[i];
+         if (GIC_DIST_TEST_ENABLED(irq, cm) && gic_test_pending(s, irq, cm) &&
+             (!GIC_DIST_TEST_ACTIVE(irq, cm)) &&
+             (irq < GIC_INTERNAL || GIC_DIST_TARGET(irq) & cm)) {
+diff --git a/hw/intc/arm_gic_common.c b/hw/intc/arm_gic_common.c
+index d8e56f7..492b32a 100644
+--- a/hw/intc/arm_gic_common.c
++++ b/hw/intc/arm_gic_common.c
+@@ -48,6 +48,7 @@ static int gic_post_load(void *opaque, int version_id)
+
+     /* enabled_seen is not migrated: rebuild it from the loaded state. */
+     bitmap_zero(s->enabled_seen, GIC_MAXIRQ);
++    s->enabled_list_dirty = true;
+     for (irq = 0; irq < GIC_MAXIRQ; irq++) {
+         if (s->irq_state[irq].enabled) {
+             set_bit(irq, s->enabled_seen);
+@@ -292,6 +293,7 @@ static void arm_gic_common_reset_hold(Object *obj, ResetType type)
+
+     memset(s->irq_state, 0, GIC_MAXIRQ * sizeof(gic_irq_state));
+     bitmap_zero(s->enabled_seen, GIC_MAXIRQ);
++    s->enabled_list_dirty = true;
+     arm_gic_common_reset_irq_state(s, 0, resetprio);
+
+     if (s->virt_extn) {
+diff --git a/hw/intc/gic_internal.h b/hw/intc/gic_internal.h
+index a85211d..df07707 100644
+--- a/hw/intc/gic_internal.h
++++ b/hw/intc/gic_internal.h
+@@ -26,8 +26,17 @@
+
+ #define ALL_CPU_MASK ((unsigned)(((1 << GIC_NCPU) - 1)))
+
++/* icom-emu: see enabled_list in arm_gic_common.h (gic-enabled-list.patch). */
++static inline void gic_note_enabled(GICState *s, int irq)
++{
++    if (!test_bit(irq, s->enabled_seen)) {
++        set_bit(irq, s->enabled_seen);
++        s->enabled_list_dirty = true;
++    }
++}
++
+ #define GIC_DIST_SET_ENABLED(irq, cm) \
+-    (set_bit((irq), s->enabled_seen), s->irq_state[irq].enabled |= (cm))
++    (gic_note_enabled(s, (irq)), s->irq_state[irq].enabled |= (cm))
+ #define GIC_DIST_CLEAR_ENABLED(irq, cm) (s->irq_state[irq].enabled &= ~(cm))
+ #define GIC_DIST_TEST_ENABLED(irq, cm) ((s->irq_state[irq].enabled & (cm)) != 0)
+ #define GIC_DIST_SET_PENDING(irq, cm) (s->irq_state[irq].pending |= (cm))
+diff --git a/include/hw/intc/arm_gic_common.h b/include/hw/intc/arm_gic_common.h
+index d8d0d07..ef4e528 100644
+--- a/include/hw/intc/arm_gic_common.h
++++ b/include/hw/intc/arm_gic_common.h
+@@ -93,6 +93,14 @@ struct GICState {
+      * not migrated.
+      */
+     unsigned long enabled_seen[BITS_TO_LONGS(GIC_MAXIRQ)];
++    /*
++     * icom-emu (qemu/patches/gic-enabled-list.patch): enabled_seen as an
++     * ascending array, rebuilt when a bit is added (enabled_list_dirty), so
++     * the scan does not search the bitmap for each next IRQ. Not migrated.
++     */
++    uint16_t enabled_list[GIC_MAXIRQ];
++    int enabled_list_n;
++    bool enabled_list_dirty;
+     uint8_t irq_target[GIC_MAXIRQ];
+     uint8_t priority1[GIC_INTERNAL][GIC_NCPU];
+     uint8_t priority2[GIC_MAXIRQ - GIC_INTERNAL];

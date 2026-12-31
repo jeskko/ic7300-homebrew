@@ -51,12 +51,11 @@ python3 qemu-machine/tools/build_flash.py scratch/sd_card_app_142.dat qemu-machi
 python3 qemu-machine/tools/build_sdcard.py -o scratch/sdcard.img --size-mb 64
 mmd -i scratch/sdcard.img@@1M "::IC-7300"
 mcopy -i scratch/sdcard.img@@1M scratch/APP.BIN "::IC-7300/APP.BIN"
-python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --civ /tmp/civ.sock \
+python3 qemu-machine/tools/run_gui.py --no-pwrk --civ /tmp/civ.sock \
     --sd scratch/sdcard.img --display none
 ```
 
-(`--icount off` is required — see `civ-hello-world/README.md`'s own note, same unexplained
-open item.) Trigger and read the frame exactly as in `civ-hello-world/README.md`.
+(Works with exact timing too since 2026-12-31, see `civ-hello-world/README.md`.) Trigger and read the frame exactly as in `civ-hello-world/README.md`.
 
 ## What was actually observed (2026-09-25 session)
 

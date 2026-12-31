@@ -1,0 +1,113 @@
+diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
+index 328d96a..7d64cd3 100644
+--- a/accel/tcg/translate-all.c
++++ b/accel/tcg/translate-all.c
+@@ -257,6 +257,57 @@ static int setjmp_gen_code(CPUArchState *env, TranslationBlock *tb,
+     return tcg_gen_code(tcg_ctx, tb, pc);
+ }
+
++/*
++ * icom-emu (qemu/patches/icount-io-tb-split.patch): under -icount, a load
++ * or store to MMIO is only allowed as the last instruction of a TB. One
++ * anywhere else makes cpu_io_recompile() find the TB by host PC, unwind
++ * it, longjmp out and run the access alone in a one-insn CF_NOIRQ TB, then
++ * look up the TB that follows. Stock QEMU leaves the original TB as it is,
++ * so a loop that polls a status register pays all of that on every pass:
++ * the IC-7300 firmware polls MTU2 TSR_0 about 1.2 million times per guest
++ * second on its main screen, and the unwind and lookups were the largest
++ * single cost of -icount.
++ *
++ * Instead, remember where the access was: the TB that contained it is
++ * invalidated, and when it is translated again it stops just before the
++ * access, which then starts a TB of its own with nothing after it. Both
++ * chain directly to each other, so the next pass costs no exit at all.
++ * The table holds translation hints only: a stale entry (the code at that
++ * address changed) makes TBs shorter and never changes what the guest
++ * executes, and an access in a position the hints miss still takes the
++ * cpu_io_recompile() path. Instruction counting is unchanged, and an
++ * interrupt is still taken right after the access, as with the one-insn
++ * TB; one may now also be taken right before it, which is a TB boundary
++ * that -icount's own budget splitting produces anyway.
++ *
++ * Only reached under -icount, where all vCPUs run on the one round-robin
++ * thread, so the table needs no lock.
++ */
++static GHashTable *io_tb_limit;
++
++static unsigned io_tb_limit_get(vaddr pc)
++{
++    if (!io_tb_limit) {
++        return 0;
++    }
++    return GPOINTER_TO_UINT(g_hash_table_lookup(io_tb_limit,
++                                                (gconstpointer)(uintptr_t)pc));
++}
++
++static void io_tb_limit_set(vaddr pc, unsigned n)
++{
++    unsigned old;
++
++    if (!io_tb_limit) {
++        io_tb_limit = g_hash_table_new(g_direct_hash, g_direct_equal);
++    }
++    old = io_tb_limit_get(pc);
++    if (!old || n < old) {
++        g_hash_table_insert(io_tb_limit, (gpointer)(uintptr_t)pc,
++                            GUINT_TO_POINTER(n));
++    }
++}
++
+ /* Called with mmap_lock held for user mode emulation.  */
+ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+ {
+@@ -283,6 +334,13 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s)
+         max_insns = TCG_MAX_INSNS;
+     }
+     QEMU_BUILD_BUG_ON(CF_COUNT_MASK + 1 != TCG_MAX_INSNS);
++    if (io_tb_limit && max_insns > 1) {
++        /* Shorter, not a different key: s.cflags (the hash key) stays. */
++        unsigned limit = io_tb_limit_get(s.pc);
++        if (limit && limit < max_insns) {
++            max_insns = limit;
++        }
++    }
+
+  buffer_overflow:
+     assert_no_pages_locked();
+@@ -583,7 +641,35 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+         cpu_abort(cpu, "cpu_io_recompile: could not find TB for pc=%p",
+                   (void *)retaddr);
+     }
+-    cpu_restore_state_from_tb(cpu, tb, retaddr);
++    {
++        /*
++         * Where in the TB the access is (see io_tb_limit). The unwind data
++         * gives each insn's first insn-start word, which for every target
++         * is its PC, or with CF_PCREL its PC's offset in the page; a TB
++         * spans less than a page, so the distance from the TB's first insn
++         * is the difference modulo the page size either way.
++         */
++        uint64_t here[INSN_START_WORDS], first0;
++        int left = cpu_unwind_data_from_tb(tb, retaddr, here);
++        int index = left < 0 ? -1 : tb->icount - left;
++
++        if (index >= 0 && tb->icount > 1) {
++            /* The first insn's word 0, decoded as cpu_unwind_data_from_tb does. */
++            const uint8_t *p = tb->tc.ptr + tb->tc.size;
++            first0 = (tb_cflags(tb) & CF_PCREL ? 0 : tb->pc) + decode_sleb128(&p);
++            cpu_restore_state_from_tb(cpu, tb, retaddr);
++            vaddr io_pc = cpu->cc->get_pc(cpu);
++            vaddr start = io_pc - ((here[0] - first0) &
++                                   (TARGET_PAGE_SIZE - 1));
++            if (index > 0) {
++                io_tb_limit_set(start, index);
++            }
++            io_tb_limit_set(io_pc, 1);
++            tb_phys_invalidate(tb, -1);
++        } else {
++            cpu_restore_state_from_tb(cpu, tb, retaddr);
++        }
++    }
+
+     /*
+      * Some guests must re-execute the branch when re-executing a delay

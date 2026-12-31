@@ -1,0 +1,180 @@
+diff --git a/include/system/cpu-timers.h b/include/system/cpu-timers.h
+index a1abed0..3a3b349 100644
+--- a/include/system/cpu-timers.h
++++ b/include/system/cpu-timers.h
+@@ -36,6 +36,14 @@ int64_t cpu_get_ticks(void);
+  */
+ int64_t cpu_get_clock(void);
+
++/*
++ * icom-emu (qemu/patches/rt-clock-hold.patch, comment in system/cpu-timers.c): without
++ * -icount, let the clock run at most @ns ahead of a vCPU that is not running; 0 = off.
++ * cpu_clock_rt_report() is the vCPU thread saying it runs (@idle false) or halts (true).
++ */
++void cpu_clock_set_rt_hold(int64_t ns);
++void cpu_clock_rt_report(bool idle);
++
+ void qemu_timer_notify_cb(void *opaque, QEMUClockType type);
+
+ /* get/set VIRTUAL clock and VM elapsed ticks via the cpus accel interface */
+diff --git a/system/cpu-timers.c b/system/cpu-timers.c
+index 9919b46..dba6db5 100644
+--- a/system/cpu-timers.c
++++ b/system/cpu-timers.c
+@@ -87,16 +87,136 @@ int64_t cpu_get_clock_locked(void)
+  * Return the monotonic time elapsed in VM, i.e.,
+  * the time between vm_start and vm_stop
+  */
++/*
++ * icom-emu (qemu/patches/rt-clock-hold.patch): without -icount the virtual clock is the
++ * host's, whether or not the vCPU thread is running. When the host deschedules the emulator
++ * (a loaded host, or SIGSTOP), the clock keeps going, and on resume every timer that came
++ * due meanwhile fires at once: tens of milliseconds of the board's periodic interrupts
++ * landing on a CPU that executed nothing in between. Real silicon never sees that, and the
++ * IC-9700 firmware does not survive it: after a few such bursts a task resumes with another
++ * context's CPSR (ARM code run in Thumb state) and the CPU ends in its undefined-instruction
++ * or abort handler (machines/ic9700/notes/bring-up.md, gate 29). The IC-7300 copes; the
++ * IC-9700 crashes within a minute with 30 ms stops every 0.3 s, and never under -icount,
++ * where the clock does not move while nothing executes.
++ *
++ * With a hold set (cpu_clock_set_rt_hold(), 0 = off, the default), the clock may run at
++ * most that far ahead of the vCPU's last sign of life while the vCPU is not idle:
++ *   - other threads (the main loop firing timers) see it clamped to last + hold, and kick
++ *     the vCPU once, so a vCPU that is merely busy in chained TBs reports in promptly;
++ *   - the vCPU thread reports in whenever it reads the clock (rate-limited to hold/4) and
++ *     every pass of its loop (qemu_process_cpu_events). If more than the hold went by
++ *     since the last report, the part not covered by the thread's own CPU time (the time it
++ *     was not running: descheduled, stopped, waiting for the BQL) is taken out of the clock
++ *     by moving cpu_clock_offset, so time resumes where the clamp held it: no burst, and
++ *     still monotonic, because nobody saw beyond last + hold;
++ *   - while the vCPU is halted (WFI) the clock runs freely: idle time is real time.
++ * The clock then keeps real time as long as the vCPU gets the CPU it asks for, and loses
++ * only the time the host took away from it, at most `hold` of which reaches the guest at
++ * once. Needs the thread's CPU time (CLOCK_THREAD_CPUTIME_ID: Linux, macOS); without it the
++ * vCPU's own report gives the whole gap back and only the clamp remains. MTTCG only (the
++ * single-threaded round-robin loop does not report in). Off under -icount, whose clock
++ * already stops when nothing executes.
++ */
++static struct {
++    int64_t hold;       /* ns; 0 = off */
++    int64_t last;       /* virtual ns of the vCPU's last report (under vm_clock_seqlock) */
++    int64_t cpu_last;   /* the vCPU thread's CPU time then, -1 = unknown */
++    int64_t kicked;     /* `last` at the last clamp kick */
++    bool idle;
++} rt_hold;
++
++static int64_t rt_thread_cpu_ns(void)
++{
++#ifdef CLOCK_THREAD_CPUTIME_ID
++    struct timespec ts;
++
++    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts) == 0) {
++        return ts.tv_sec * NANOSECONDS_PER_SECOND + ts.tv_nsec;
++    }
++#endif
++    return -1;
++}
++
++void cpu_clock_set_rt_hold(int64_t ns)
++{
++    if (icount_enabled()) {
++        return;
++    }
++    seqlock_write_lock(&timers_state.vm_clock_seqlock, &timers_state.vm_clock_lock);
++    rt_hold.hold = ns > 0 ? ns : 0;
++    rt_hold.last = cpu_get_clock_locked();
++    rt_hold.cpu_last = -1;
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock, &timers_state.vm_clock_lock);
++}
++
++/* The vCPU thread is running: take out the time it was not, beyond the hold. */
++static int64_t rt_hold_report(void)
++{
++    int64_t ti, gap, allowed, cpu = rt_thread_cpu_ns();
++
++    seqlock_write_lock(&timers_state.vm_clock_seqlock, &timers_state.vm_clock_lock);
++    ti = cpu_get_clock_locked();
++    gap = ti - rt_hold.last;
++    if (!rt_hold.idle && gap > rt_hold.hold && cpu >= 0 && rt_hold.cpu_last >= 0) {
++        allowed = MAX(rt_hold.hold, cpu - rt_hold.cpu_last);
++        if (gap > allowed) {
++            timers_state.cpu_clock_offset -= gap - allowed;
++            ti -= gap - allowed;
++        }
++    }
++    if (ti > rt_hold.last) {
++        rt_hold.last = ti;
++    }
++    rt_hold.cpu_last = cpu;
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock, &timers_state.vm_clock_lock);
++    return ti;
++}
++
++void cpu_clock_rt_report(bool idle)
++{
++    if (!rt_hold.hold) {
++        return;
++    }
++    if (idle != rt_hold.idle) {
++        /* Report first: time up to the halt counts as running, time after it is idle. */
++        rt_hold_report();
++        seqlock_write_lock(&timers_state.vm_clock_seqlock, &timers_state.vm_clock_lock);
++        rt_hold.idle = idle;
++        rt_hold.last = MAX(rt_hold.last, cpu_get_clock_locked());
++        rt_hold.cpu_last = rt_thread_cpu_ns();
++        seqlock_write_unlock(&timers_state.vm_clock_seqlock, &timers_state.vm_clock_lock);
++        return;
++    }
++    if (!idle) {
++        rt_hold_report();
++    }
++}
++
+ int64_t cpu_get_clock(void)
+ {
+-    int64_t ti;
++    int64_t ti, last;
+     unsigned start;
++    bool held;
+
+     do {
+         start = seqlock_read_begin(&timers_state.vm_clock_seqlock);
+         ti = cpu_get_clock_locked();
++        last = rt_hold.last;
++        held = rt_hold.hold && !rt_hold.idle;
+     } while (seqlock_read_retry(&timers_state.vm_clock_seqlock, start));
+
++    if (unlikely(held) && ti - last > rt_hold.hold / 4) {
++        if (current_cpu) {
++            return rt_hold_report();
++        }
++        if (ti > last + rt_hold.hold) {
++            ti = last + rt_hold.hold;
++            if (qatomic_read(&rt_hold.kicked) != last && first_cpu) {
++                qatomic_set(&rt_hold.kicked, last);
++                qemu_cpu_kick(first_cpu);
++            }
++        }
++    }
+     return ti;
+ }
+
+diff --git a/system/cpus.c b/system/cpus.c
+index 97e5a5e..a43590c 100644
+--- a/system/cpus.c
++++ b/system/cpus.c
+@@ -470,12 +470,14 @@ void qemu_process_cpu_events(CPUState *cpu)
+         if (!slept) {
+             slept = true;
+             qemu_plugin_vcpu_idle_cb(cpu);
++            cpu_clock_rt_report(true);  /* icom-emu: rt-clock-hold.patch */
+         }
+         qemu_cond_wait(cpu->halt_cond, &bql);
+     }
+     if (slept) {
+         qemu_plugin_vcpu_resume_cb(cpu);
+     }
++    cpu_clock_rt_report(false);
+
+     qemu_process_cpu_events_common(cpu);
+ }

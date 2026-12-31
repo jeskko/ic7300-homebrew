@@ -30,15 +30,31 @@ Four projects have added fields to `struct hb_loader_api` after our version 4, a
 | +0x14 | `spectrum_decoder` | `tx` (pointer) | `exit_request` |
 | +0x18 | `show_window` (pointer) | `rx_mute` | `runtime_flags` |
 | +0x1c | `refresh_window` (pointer) | `ptt_claim` | |
+| +0x20 | `hide_window` (pointer) | `ptt` | |
 
 K9KJ's fields for a panel over part of the screen (`touch_top`, `touch`, `tap`) are at the same place too, but their decoder is built into the loader, so it doesn't meet other loaders.
 
 The version check doesn't catch this. By their code, Cristiano's and LA5VNA's loaders would each accept the other's version 6 apps, which can then call a wrong pointer or overwrite one. An app of walker6253's is accepted by our loader and writes 8 bytes past the end of its interface, into the loader's own memory. Not tried in the emulator.
 
-## Proposal (not agreed with anyone yet)
+## Proposal ([discussion #5](https://github.com/jeskko/ic7300-homebrew/discussions/5); LA5VNA and Cristiano agree, sq6emm, walker6253 and K9KJ haven't answered)
 
 1. **One loader for the IC-7300, both APIs on top.** Keep this loader and the pixel API as the base, and offer `icap.h` as a second API for apps that should also run on the IC-705 and 9700. Cristiano's port already works that way (MIT). No new competitor to ICAP.
 2. **Version 7: extensions by name instead of by offset.** Version 4's fields stay as they are, plus one function, `find(name)`, that returns the table of an extension such as "tx", "window" or "task", or 0. Projects can then add things without colliding.
    The loader still runs version 4 apps, and refuses 5 and 6.
 3. **Take in what already exists**, with credit: the own task (Cristiano), transmit with its guards (LA5VNA), leaving an app on request (walker6253), hardware floating point.
 4. **Ask SQ6EMM about ICAP's future first.** Their work since mid-December goes into [open705](../notes/related-projects.md), whose documents don't mention running ICAP apps. Worth asking for a reserved IC-7300 model number too: the port uses `0x7300`, which `icap.h` doesn't list.
+
+## Answers so far (2026-12-31)
+
+Both agree to version 7 with `find(name)` and won't use 5 or 6 for anything new. Each can test on one IC-7300 with 1.42. Nothing is built yet.
+
+| Point | From | State |
+|---|---|---|
+| "tx" with `end_with`, "ptt", "rxmute", "mic" | LA5VNA | names suggested by us, no objection so far |
+| "decoder": `spectrum_decoder`, `launch_mode` and the metadata trailer of the app file | Cristiano | new |
+| A version and a size at the start of every extension table | Cristiano | new; "tx" then gets two words in front of LA5VNA's table |
+| A list of required extensions in the app file, so the loader can refuse the app before starting it | Cristiano | new |
+| The loader resets every extension when an app ends | Cristiano | new; LA5VNA's loader already clears `rx_mute` and `ptt_claim` |
+| Changes to the DSP program stay a separate build option, off by default | Cristiano | LA5VNA's `--tx-mic` already is |
+
+Cristiano's loader also refuses version 4 apps (`HB_ABI_MIN_APP` is 5), which version 7 would end. They would like to rebuild once, when the interface is settled.

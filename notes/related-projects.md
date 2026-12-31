@@ -31,7 +31,7 @@ Read on 2026-12-31, second search the same day (their README files, and the sour
 
 ## Emulators compared (IC-7300)
 
-Read 2026-12-31 from their source and README files; **none was run here**, so speeds and test results are their claims. Only icom-emu's QEMU patches were tried, with our device models ✅: 1.8 times real time instead of 0.48, and heavy SD mounts in 4-6 s
+Read 2026-12-31 from their source and README files; **none was run here**, so speeds and test results are their claims. Only icom-emu's QEMU patches were tried, with our device models, and taken over ✅: 1.8 times real time instead of 0.48, and heavy SD mounts in 4-6 s
 ([README-history.md](../qemu-machine/README-history.md)).
 
 | | Better than ours | Missing against ours |
@@ -40,11 +40,12 @@ Read 2026-12-31 from their source and README files; **none was run here**, so sp
 | **hypervisor** (`08e8808`) | Ready programs for Linux, Windows and macOS; takes Icom's update file as it is; 11 IC-7300 versions (1.11-1.43) listed as booting; clickable front, sound, live receivers, virtual serial port for WSJT-X etc.; about 730 unit tests over the parts the IC-7300 uses | Transmit is refused on purpose; no homebrew app tests. Its DSP interpreter runs the stock DSP program in a separate test program only, not behind the emulated radio |
 | **JJ1BBY** (`f3f7581`) | Says 5.7 times real time; starts from an empty EEPROM; snapshots of the whole machine; switching flash slots tested | No DSP, FPGA, USB or transmit; only 1.43. GPL-2.0-only: don't copy into this repo |
 
-**Conclusion:** for using an emulated radio, hypervisor is clearly better. For developing firmware and apps none replaces ours; icom-emu is the closest and is ahead in speed and pacing. Its patches (`qemu/patches/`, GPL-2.0-or-later like ours)
-and its power-off and tuner work (MIT) can be taken over with credit.
+**Conclusion:** for using an emulated radio, hypervisor is clearly better. For developing firmware and apps none replaces ours; icom-emu is the closest. Its patches are in
+`qemu-machine/patches/icom-emu/`; its power-off and tuner work (MIT) could be taken over with credit too.
 
 ## What we took from them
 
+- **QEMU speed and timing patches** (GM4BRI, icom-emu `91a1cd2`, 2026-12-31): all 19, unchanged, in `qemu-machine/patches/icom-emu/`. They made a rare hang in our own `riic.c` visible, fixed in `c5672cf`.
 - ✅ **D401** was read backwards here: without it nothing works above 30 MHz ([diode-matrix.md](diode-matrix.md)).
 - ✅ **SDK audio timer.** `sdk/runtime/audio.c` read OSTM0 as a counter that runs up for ever; it counts down and starts over at every tick (CPU manual, table 11.6), and our emulator had the same mistake. On a radio
   a lost audio block would not have been filled. Fixed 2026-12-31 with their clock (`sdk/runtime/clock.c`) and a corrected timer model ([README-history.md](../qemu-machine/README-history.md)).

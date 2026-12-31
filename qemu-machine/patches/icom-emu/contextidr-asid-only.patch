@@ -1,0 +1,23 @@
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -392,12 +392,19 @@
+ {
+     ARMCPU *cpu = env_archcpu(env);
+
+-    if (raw_read(env, ri) != value && !arm_feature(env, ARM_FEATURE_PMSA)
++    if (((raw_read(env, ri) ^ value) & 0xff) && !arm_feature(env, ARM_FEATURE_PMSA)
+         && !extended_addresses_enabled(env)) {
+         /*
+          * For VMSA (when not using the LPAE long descriptor page table
+          * format) this register includes the ASID, so do a TLB flush.
+          * For PMSA it is purely a process ID and no action is needed.
++         *
++         * icom-emu (qemu/patches/contextidr-asid-only.patch): only the
++         * ASID, bits [7:0], takes part in translation; PROCID, bits
++         * [31:8], is a plain process ID for trace and debug. The Icom
++         * RTOS writes the task number to PROCID on every context switch
++         * with the ASID left at 0, and each write used to cost a full
++         * TLB and jump-cache flush.
+          */
+         tlb_flush(CPU(cpu));
+     }

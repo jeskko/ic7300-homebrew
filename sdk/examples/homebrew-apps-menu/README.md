@@ -121,8 +121,8 @@ now (the instruction patch above).
 - Only one app row, one fixed path, same 32 KB cap as `sd-card-app` — no real app-management UI
   (an app picker, multiple installed apps) yet.
 - `-icount`: not independently re-tested here, but see `civ-hello-world/README.md` — the other two
-  examples both hang under `-icount` and work under plain unthrottled execution; this one was
-  tested with `--icount off` from the start on the same basis.
+  examples used to hang under `-icount` and no longer do (2026-12-31). This one was only
+  tested with `--icount off`.
 - The new catalog record's index (`0x881`) and its home in the post-registry padding gap were
   chosen based on static analysis of the 1.42 image specifically — re-verify both before reusing
   this technique against a different firmware version.

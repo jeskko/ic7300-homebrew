@@ -12,7 +12,7 @@ Usage: explore_ui.py --out DIR [--minutes 10] [--sd CARD.img] [--profile rx|tx|s
   --profile  what is mixed in: rx = modes, bands and knobs over CI-V; tx = also transmitting and PA readings; sd = SD card work;
              menu = on the main screens only the keys and tiles that lead into menus, so the time goes to the menus and editors
 Writes DIR/executed.txt (addresses), DIR/first.tsv and DIR/states.txt. The EEPROM and card images are copied first.
-Runs without -icount: with it the radio is half as fast, and SD cards stall. Addresses are for firmware 1.42.
+Runs without -icount. (It was chosen because -icount used to be slow and stall SD cards; since 2026-12-31 it isn't.) Addresses are for firmware 1.42.
 """
 from __future__ import annotations
 

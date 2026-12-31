@@ -22,6 +22,22 @@ else
     git -C "$QEMU_SRC" apply "$HERE/patches/hw-arm-build.patch"
 fi
 
+# icom-emu's speed and timing patches (patches/icom-emu/README.md). A later one can rewrite lines of an
+# earlier one, which then no longer reverses, so the ones applied are noted in qemu-src/.icom-patches.
+echo "Applying icom-emu's patches..."
+DONE="$QEMU_SRC/.icom-patches"
+while read -r p; do
+    if grep -qx "$p" "$DONE" 2>/dev/null; then
+        continue
+    fi
+    if ! git -C "$QEMU_SRC" apply "$HERE/patches/icom-emu/$p.patch"; then
+        echo "error: $p does not apply. If one of the trace patches (tools/apply_*_trace.sh) is in" >&2
+        echo "qemu-src, take it out first: git -C $QEMU_SRC apply --reverse ../patches/NAME.patch" >&2
+        exit 1
+    fi
+    echo "$p" >> "$DONE"
+done < "$HERE/patches/icom-emu/series"
+
 echo "Symlinking sources..."
 # NOTE: this list was missing spi_boot.c until 2026-09-08's peripheral-port
 # pass caught it (it was already symlinked by hand in an earlier session,
@@ -33,9 +49,13 @@ done
 
 mkdir -p "$QEMU_SRC/build"
 cd "$QEMU_SRC/build"
-if [ ! -f build.ninja ]; then
+# Link-time optimisation and no run-time type checks on every device access: about 10 % faster. A build
+# made with other options is configured again (one full rebuild).
+ARGS="--target-list=arm-softmmu --disable-qom-cast-debug --enable-lto"
+if [ ! -f build.ninja ] || [ "$(cat icom-configure-args 2>/dev/null)" != "$ARGS" ]; then
     echo "Configuring (arm-softmmu only)..."
-    ../configure --target-list=arm-softmmu
+    ../configure $ARGS
+    echo "$ARGS" > icom-configure-args
 fi
 
 echo "Building qemu-system-arm..."

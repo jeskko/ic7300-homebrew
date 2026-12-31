@@ -303,12 +303,9 @@ Each example's own README has the fuller per-file writeup and its own regression
 borrowed dialog); the list below still applies to it unless marked.
 
 
-- **The `-icount` hang.** All three examples reliably hang under this machine's usual `-icount`
-  timing (`--fast` included); plain unthrottled execution works correctly and repeatably. Not
-  root-caused — worth a real look before trusting any future hook-based test under `-icount`, and
-  before assuming this class of hook is safe on real hardware (which has no `-icount` equivalent,
-  so may just be unaffected, but that's an assumption, not a confirmed fact). May be related to the
-  RAM-placement question below, surfacing under different boot timing — not established either way.
+- ~~**The `-icount` hang.**~~ In September all three examples hung under `-icount`. Gone on 2026-12-31: `civ-hello-world`
+  and `sd-card-app` (unchanged images) work with and without it. The cause was never found; the emulator's tick,
+  I2C and `-icount` fixes since then are the likely reason. `homebrew-apps-menu` wasn't run again.
 - **The full extent of the "unsafe past static image end" region** — confirmed unsafe at `0x20395b18` and
   `0x20500000` (progressively, not instantly), confirmed safe at `0x20600000` and several points above it
   after a full boot. The exact boundary between unsafe and safe, and whether "safe so far in these tests"

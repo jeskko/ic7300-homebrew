@@ -1,0 +1,44 @@
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+index b1b6c00..45316e1 100644
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -232,6 +232,7 @@ static void icount_warp_rt(void)
+ {
+     unsigned seq;
+     int64_t warp_start;
++    int64_t deadline;
+
+     /*
+      * The icount_warp_timer is rescheduled soon after vm_clock_warp_start
+@@ -246,6 +247,13 @@ static void icount_warp_rt(void)
+         return;
+     }
+
++    /*
++     * The next QEMU_CLOCK_VIRTUAL deadline, read before taking the write lock (computing it
++     * reads the virtual clock, which takes the seqlock). See the clamp below.
++     */
++    deadline = replay_mode == REPLAY_MODE_NONE ?
++        qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL, ~QEMU_TIMER_ATTR_EXTERNAL) : -1;
++
+     seqlock_write_lock(&timers_state.vm_clock_seqlock,
+                        &timers_state.vm_clock_lock);
+     if (runstate_is_running()) {
+@@ -254,6 +262,17 @@ static void icount_warp_rt(void)
+         int64_t warp_delta;
+
+         warp_delta = clock - timers_state.vm_clock_warp_start;
++        /*
++         * icom-emu: never warp past the next virtual timer. The warp timer is a host timer;
++         * on a loaded host it fires late, and the real time it was late by used to be added
++         * to QEMU_CLOCK_VIRTUAL as if the guest had idled through it. Every virtual timer
++         * in that window then fired late in emulated time (by hundreds of microseconds),
++         * which a guest that re-arms a compare register relative to its previous value
++         * (TGRA += period) sees as a missed match and a 16-bit counter wrap.
++         */
++        if (deadline >= 0 && warp_delta > deadline) {
++            warp_delta = deadline;
++        }
+         if (icount_enabled() == ICOUNT_ADAPTATIVE) {
+             /*
+              * In adaptive mode, do not let QEMU_CLOCK_VIRTUAL run too far

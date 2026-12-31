@@ -1,0 +1,55 @@
+diff --git a/target/arm/helper.c b/target/arm/helper.c
+index 65c6932..24af70b 100644
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -8276,7 +8276,14 @@ uint32_t cpsr_read(CPUARMState *env)
+ void cpsr_write(CPUARMState *env, uint32_t val, uint32_t mask,
+                 CPSRWriteType write_type)
+ {
+-    uint32_t changed_daif;
++    uint32_t changed_daif, old_uncached;
++    /*
++     * icom-emu (qemu/patches/cpsr-hflags-on-change.patch): rebuild the cached
++     * TB flags only when M, E or IL really changed, not whenever the write's
++     * mask covered them. An `msr cpsr_c` that only masks or unmasks
++     * interrupts covers M (and its helper rebuilt them a second time); the
++     * IC-9700's firmware does that some 200,000 times an emulated second.
++     */
+     bool rebuild_hflags = (write_type != CPSRWriteRaw) &&
+         (mask & (CPSR_M | CPSR_E | CPSR_IL));
+
+@@ -8405,8 +8412,10 @@ void cpsr_write(CPUARMState *env, uint32_t val, uint32_t mask,
+         }
+     }
+     mask &= ~CACHED_CPSR_BITS;
++    old_uncached = env->uncached_cpsr;
+     env->uncached_cpsr = (env->uncached_cpsr & ~mask) | (val & mask);
+-    if (tcg_enabled() && rebuild_hflags) {
++    if (tcg_enabled() && rebuild_hflags &&
++        ((old_uncached ^ env->uncached_cpsr) & (CPSR_M | CPSR_E | CPSR_IL))) {
+         arm_rebuild_hflags(env);
+     }
+ }
+diff --git a/target/arm/tcg/op_helper.c b/target/arm/tcg/op_helper.c
+index c4433be..55658b7 100644
+--- a/target/arm/tcg/op_helper.c
++++ b/target/arm/tcg/op_helper.c
+@@ -787,8 +787,16 @@ uint32_t HELPER(cpsr_read)(CPUARMState *env)
+ void HELPER(cpsr_write)(CPUARMState *env, uint32_t val, uint32_t mask)
+ {
+     cpsr_write(env, val, mask, CPSRWriteByInstr);
+-    /* TODO: Not all cpsr bits are relevant to hflags.  */
+-    arm_rebuild_hflags(env);
++    /*
++     * icom-emu (qemu/patches/cpsr-hflags-on-change.patch): cpsr_write() has
++     * rebuilt the TB flags if M, E or IL changed, and the flags do not depend
++     * on NZCV, Q, GE, A/I/F, T or the IT bits (T and IT are added per lookup,
++     * not cached). Any other bit (PAN, SSBS, DIT, ...) still rebuilds.
++     */
++    if (mask & ~(CPSR_NZCV | CPSR_Q | CPSR_GE | CPSR_AIF | CPSR_T | CPSR_IT |
++                 CPSR_M | CPSR_E | CPSR_IL)) {
++        arm_rebuild_hflags(env);
++    }
+ }
+
+ /* Write the CPSR for a 32-bit exception return */

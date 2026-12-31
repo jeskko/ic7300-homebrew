@@ -120,7 +120,6 @@ See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/lo
   not reproduced here; this repo's own builds are still emulator-tested only. Going back
   to stock with the same updater is also reported to work ([PR #3](https://github.com/jeskko/ic7300-homebrew/pull/3), 2026-12-30). Still open
   anywhere: recovery of a radio that no longer boots.
-- Heavy SD mounts crawl under `-icount` (use `--icount off` for SD work); icom-emu's QEMU patches cure it.
 - The CI-V `27 00` scope-waveform output and fixed-mode (VFO-offset) scope behaviour are not yet checked
   against the fake FPGA.
 - 6 diode-matrix positions remain unresolved; where real

@@ -1,0 +1,63 @@
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+index f68e613..22487d0 100644
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -312,10 +312,32 @@ static void icount_warp_rt(void)
+  */
+ bool icount_warp_nosleep_in_vcpu(void)
+ {
++    int64_t deadline;
++
+     if (icount_sleep || replay_mode != REPLAY_MODE_NONE || qtest_enabled()) {
+         return false;
+     }
+-    icount_start_warp_timer();
++    /*
++     * icom-emu (qemu/patches/icount-nosleep-idle-loop.patch): say whether
++     * there is a timer to run, so the vCPU thread can warp again while it
++     * stays idle (rr_cpu_thread_fn) instead of handing over to the main loop.
++     * A deadline already due needs no warp, and going through
++     * icount_start_warp_timer() for it notified every timer list (an eventfd
++     * write each to the main loop's and the monitor's AioContext) only for
++     * the vCPU thread to run the timer itself a moment later. No timer, or a
++     * stopped VM, is false: nothing would ever wake the CPU from here.
++     */
++    if (!runstate_is_running()) {
++        return false;
++    }
++    deadline = qemu_clock_deadline_ns_all(QEMU_CLOCK_VIRTUAL,
++                                          ~QEMU_TIMER_ATTR_EXTERNAL);
++    if (deadline < 0) {
++        return false;
++    }
++    if (deadline > 0) {
++        icount_start_warp_timer();
++    }
+     return true;
+ }
+
+diff --git a/accel/tcg/tcg-accel-ops-rr.c b/accel/tcg/tcg-accel-ops-rr.c
+index 1f515a0..ed08856 100644
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -231,8 +231,19 @@ static void *rr_cpu_thread_fn(void *arg)
+              * are now due; the usual case is that one of them wakes a CPU
+              * and the main loop never hears of it. See
+              * icount_warp_nosleep_in_vcpu().
++             *
++             * icom-emu (qemu/patches/icount-nosleep-idle-loop.patch): and
++             * again, as long as the CPUs stay idle. Many deadlines raise no
++             * interrupt (a DMA stream's block, a timer compare nobody
++             * enabled), and each of those used to fall through to the
++             * qemu_notify_event() below: an eventfd write and a bottom half
++             * that woke the main loop and the monitor's iothread, which then
++             * took the BQL from this thread, about 2,500 times an emulated
++             * second on the IC-9700. The bound only guards against a timer
++             * that keeps re-arming at the current time.
+              */
+-            if (icount_warp_nosleep_in_vcpu()) {
++            for (int n = 0; n < 1000 && all_cpu_threads_idle() &&
++                            icount_warp_nosleep_in_vcpu(); n++) {
+                 icount_handle_deadline();
+             }
+         }

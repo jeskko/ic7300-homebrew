@@ -1,0 +1,201 @@
+diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
+index 2572112..c976407 100644
+--- a/accel/tcg/cpu-exec.c
++++ b/accel/tcg/cpu-exec.c
+@@ -996,6 +996,13 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
+ #endif
+             /* See if we can patch the calling TB. */
+             if (last_tb) {
++#ifndef CONFIG_USER_ONLY
++                /* icom-emu: see tb_cross_page_linked (tb-maint.c). */
++                if (!(tb_cflags(last_tb) & CF_PCREL) &&
++                    ((last_tb->pc ^ tb->pc) & TARGET_PAGE_MASK)) {
++                    tb_cross_page_linked = true;
++                }
++#endif
+                 tb_add_jump(last_tb, tb_exit, tb);
+             }
+
+diff --git a/accel/tcg/cputlb.c b/accel/tcg/cputlb.c
+index 7f7c208..9c8292d 100644
+--- a/accel/tcg/cputlb.c
++++ b/accel/tcg/cputlb.c
+@@ -374,6 +374,11 @@ static void tlb_flush_by_mmuidx_async_work(CPUState *cpu, run_on_cpu_data data)
+     int64_t now = get_clock_realtime();
+
+     assert_cpu_is_self(cpu);
++    /* icom-emu: a mapping may change, see tb_cross_page_linked (tb-maint.c). */
++    if (tb_cross_page_linked) {
++        tb_cross_page_linked = false;
++        tb_unlink_all_jumps();
++    }
+
+     tlb_debug("mmu_idx:0x%04" PRIx16 "\n", asked);
+
+@@ -535,6 +540,11 @@ static void tlb_flush_page_by_mmuidx_async_0(CPUState *cpu,
+     int mmu_idx;
+
+     assert_cpu_is_self(cpu);
++    /* icom-emu: a mapping may change, see tb_cross_page_linked (tb-maint.c). */
++    if (tb_cross_page_linked) {
++        tb_cross_page_linked = false;
++        tb_unlink_all_jumps();
++    }
+
+     tlb_debug("page addr: %016" VADDR_PRIx " mmu_map:0x%x\n", addr, idxmap);
+
+@@ -724,6 +734,11 @@ static void tlb_flush_range_by_mmuidx_async_0(CPUState *cpu,
+     int mmu_idx;
+
+     assert_cpu_is_self(cpu);
++    /* icom-emu: a mapping may change, see tb_cross_page_linked (tb-maint.c). */
++    if (tb_cross_page_linked) {
++        tb_cross_page_linked = false;
++        tb_unlink_all_jumps();
++    }
+
+     tlb_debug("range: %016" VADDR_PRIx "/%u+%016" VADDR_PRIx " mmu_map:0x%x\n",
+               d.addr, d.bits, d.len, d.idxmap);
+diff --git a/accel/tcg/internal-common.h b/accel/tcg/internal-common.h
+index 9e7be2d..07ae690 100644
+--- a/accel/tcg/internal-common.h
++++ b/accel/tcg/internal-common.h
+@@ -51,6 +51,9 @@ TranslationBlock *tb_gen_code(CPUState *cpu, TCGTBCPUState s);
+ void page_init(void);
+ void tb_htable_init(void);
+ void tb_reset_jump(TranslationBlock *tb, int n);
++/* icom-emu (qemu/patches/tb-chain-cross-page.patch), see tb-maint.c. */
++extern bool tb_cross_page_linked;
++void tb_unlink_all_jumps(void);
+ TranslationBlock *tb_link_page(TranslationBlock *tb);
+ void cpu_restore_state_from_tb(CPUState *cpu, TranslationBlock *tb,
+                                uintptr_t host_pc);
+diff --git a/accel/tcg/tb-maint.c b/accel/tcg/tb-maint.c
+index 4313864..1b80681 100644
+--- a/accel/tcg/tb-maint.c
++++ b/accel/tcg/tb-maint.c
+@@ -865,6 +865,81 @@ static inline void tb_remove_from_jmp_list(TranslationBlock *orig, int n_orig)
+     g_assert_not_reached();
+ }
+
++/*
++ * icom-emu (qemu/patches/tb-chain-cross-page.patch): direct jumps between TBs
++ * on different guest pages. Stock QEMU chains a TB only to one on the page it
++ * starts on, because the page a direct branch lands on can be remapped while
++ * the jump stays patched; every branch or call to another page went through
++ * helper_lookup_tb_ptr and the jump cache instead. On the Icom radios that is
++ * half of the 6.3 million lookups per emulated second the IC-9700 made, and
++ * chaining them is worth some 20% of its speed on the build host.
++ *
++ * Which pages a virtual address maps to, and whether they may be executed,
++ * changes only together with a TLB flush: QEMU's own TLB would otherwise be
++ * stale. So the jumps are made, and every flush -- full, page or range,
++ * elided or not -- first unlinks every jump of every TB (tb_unlink_all_jumps,
++ * from cputlb.c), and the next pass through each exit links it again through
++ * a fresh lookup. That walk costs about a millisecond; none of the three
++ * radios flushes its TLB once booted. Only TBs with a fixed virtual PC are
++ * chained this way: with CF_PCREL one TB serves every virtual alias of its
++ * physical page, and the next page of one alias need not be the next page of
++ * another (target/arm leaves CF_PCREL off in this build for that reason).
++ * Single-threaded TCG only (no CF_PARALLEL), so no other vCPU can be inside a
++ * TB while its jumps change.
++ *
++ * The one case this does not cover is a guest that edits a page table without
++ * the matching TLBI: a guest bug, since the architecture requires the flush,
++ * and such a guest would already be running against stale QEMU TLB entries.
++ */
++bool tb_cross_page_linked;
++
++/* Unlink jump n of @orig, leaving the slot free to be linked again. */
++static void tb_unlink_jump(TranslationBlock *orig, int n)
++{
++    uintptr_t ptr = qatomic_read(&orig->jmp_dest[n]);
++    TranslationBlock *dest = (TranslationBlock *)(ptr & ~1);
++    TranslationBlock *tb;
++    uintptr_t *pprev;
++    int m;
++
++    if (!dest || (ptr & 1)) {
++        return;     /* not linked, or its source is being invalidated */
++    }
++    qemu_spin_lock(&dest->jmp_lock);
++    if (qatomic_read(&orig->jmp_dest[n]) != ptr) {
++        qemu_spin_unlock(&dest->jmp_lock);
++        return;
++    }
++    pprev = &dest->jmp_list_head;
++    TB_FOR_EACH_JMP(dest, tb, m) {
++        if (tb == orig && m == n) {
++            *pprev = tb->jmp_list_next[m];
++            break;
++        }
++        pprev = &tb->jmp_list_next[m];
++    }
++    tb_reset_jump(orig, n);
++    qatomic_set(&orig->jmp_dest[n], (uintptr_t)NULL);
++    qemu_spin_unlock(&dest->jmp_lock);
++}
++
++static gboolean tb_unlink_all_jumps_one(gpointer key, gpointer value,
++                                        gpointer data)
++{
++    TranslationBlock *tb = value;
++
++    tb_unlink_jump(tb, 0);
++    tb_unlink_jump(tb, 1);
++    return false;
++}
++
++void tb_unlink_all_jumps(void)
++{
++    qemu_thread_jit_write();
++    tcg_tb_foreach(tb_unlink_all_jumps_one, NULL);
++    qemu_thread_jit_execute();
++}
++
+ /*
+  * Reset the jump entry 'n' of a TB so that it is not chained to another TB.
+  */
+diff --git a/accel/tcg/translator.c b/accel/tcg/translator.c
+index 57daded..a2d6bad 100644
+--- a/accel/tcg/translator.c
++++ b/accel/tcg/translator.c
+@@ -115,6 +115,16 @@ bool translator_use_goto_tb(DisasContextBase *db, vaddr dest)
+         return false;
+     }
+
++#ifndef CONFIG_USER_ONLY
++    /*
++     * icom-emu (qemu/patches/tb-chain-cross-page.patch): a TB with a fixed
++     * virtual PC may jump straight to another page; cputlb.c unlinks such
++     * jumps on every TLB flush (see tb_cross_page_linked in tb-maint.c).
++     */
++    if (!(tb_cflags(db->tb) & (CF_PCREL | CF_PARALLEL))) {
++        return true;
++    }
++#endif
+     /* Check for the dest on the same page as the start of the TB.  */
+     return translator_is_same_page(db, dest);
+ }
+diff --git a/target/arm/cpu.c b/target/arm/cpu.c
+index 787e4dc..cb8d528 100644
+--- a/target/arm/cpu.c
++++ b/target/arm/cpu.c
+@@ -1819,10 +1819,13 @@ static void arm_cpu_realizefn(DeviceState *dev, Error **errp)
+     CPUARMState *env = &cpu->env;
+     Error *local_err = NULL;
+
+-#if defined(CONFIG_TCG) && !defined(CONFIG_USER_ONLY)
+-    /* Use pc-relative instructions in system-mode */
+-    tcg_cflags_set(cs, CF_PCREL);
+-#endif
++    /*
++     * icom-emu (qemu/patches/tb-chain-cross-page.patch): no CF_PCREL, so
++     * that a TB has a fixed virtual PC and may be chained to a TB on another
++     * page (accel/tcg/tb-maint.c, tb_cross_page_linked). A physical page
++     * executed through two virtual aliases then gets a TB for each, as it
++     * did before QEMU 8.
++     */
+
+     /* If we needed to query the host kernel for the CPU features
+      * then it's possible that might have failed in the initfn, but

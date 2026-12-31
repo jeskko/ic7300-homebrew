@@ -37,13 +37,11 @@ project's own `tools/icom_fw` packer — boots and runs correctly.
 
 ```
 python3 qemu-machine/tools/build_flash.py scratch/civ_hello_world_142.dat qemu-machine/flash.bin
-python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --civ /tmp/civ.sock --display none
+python3 qemu-machine/tools/run_gui.py --no-pwrk --civ /tmp/civ.sock --display none
 ```
 
-**`--icount off` is required**, not just faster — under `-icount` (this machine's usual default,
-`--fast` included) the patched image reliably hangs. Root cause not fully chased (a real, separate
-open item — see `sdk/app-loader-design.md`); plain, unthrottled execution works correctly and
-matches this project's own existing `-icount`-related SD-card gotcha in kind, not in mechanism.
+In September this needed `--icount off`, because the patched image hung under `-icount`. That is gone: on
+2026-12-31 the same image worked with `off`, `shift=1`, `shift=1,sleep=off` and `shift=1,sleep=off,align=on`.
 
 Trigger it (the socket path is whatever `run_gui.py` printed, normally `/tmp/qemu_run_gui_fp.sock`):
 

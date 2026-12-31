@@ -1,0 +1,20 @@
+diff --git a/accel/tcg/tb-jmp-cache.h b/accel/tcg/tb-jmp-cache.h
+index c3a505e..14938e3 100644
+--- a/accel/tcg/tb-jmp-cache.h
++++ b/accel/tcg/tb-jmp-cache.h
+@@ -12,7 +12,14 @@
+ #include "qemu/rcu.h"
+ #include "exec/cpu-common.h"
+
+-#define TB_JMP_CACHE_BITS 12
++/*
++ * icom-emu (qemu/patches/jmp-cache-64k.patch): 65536 entries, not 4096. Every
++ * indirect branch (bx lr, pop {pc}, ldr pc) looks its target up here, and the
++ * IC-9700's firmware jumps among more code than 4096 slots hold: 1.5 million of
++ * its 6.3 million lookups per emulated second missed and went to the global
++ * hash table. 1 MiB per vCPU.
++ */
++#define TB_JMP_CACHE_BITS 16
+ #define TB_JMP_CACHE_SIZE (1 << TB_JMP_CACHE_BITS)
+
+ /*

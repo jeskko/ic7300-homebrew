@@ -1,0 +1,24 @@
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+index b1b6c00..213fe7f 100644
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -430,10 +430,15 @@ bool icount_configure(QemuOpts *opts, Error **errp)
+         return true;
+     }
+
+-    if (align && !sleep) {
+-        error_setg(errp, "align=on and sleep=off are incompatible");
+-        return false;
+-    }
++    /*
++     * icom-emu (qemu/patches/icount-align-nosleep.patch): align=on with
++     * sleep=off is allowed. sleep=off advances the virtual clock exactly to
++     * the next timer deadline when the vCPU idles, so a slow or busy host
++     * never makes a guest timer interrupt late in guest time; align=on then
++     * holds the vCPU back whenever the virtual clock gets more than
++     * VM_CLOCK_ADVANCE ahead of the host's, so the guest still runs at real
++     * time. Upstream rejects the pair, but neither path depends on the other.
++     */
+
+     if (strcmp(option, "auto") != 0) {
+         if (qemu_strtol(option, NULL, 0, &time_shift) < 0

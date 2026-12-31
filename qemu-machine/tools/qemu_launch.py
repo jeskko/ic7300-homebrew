@@ -15,9 +15,11 @@ HERE = Path(__file__).resolve().parent.parent
 QEMU = HERE / "qemu-src" / "build" / "qemu-system-arm"
 FLASH = HERE / "flash.bin"
 
-# 2026-09-23: switched from shift=auto -- under shift=auto main_idle_loop starves the renderer after the boot splash (see README.md 2026-09-23 Status); shift=1 = 2ns/insn ~ the real 400MHz Cortex-A9.
-# See README.md's "Running it" section for why this is the recommended default now.
-DEFAULT_ICOUNT = "shift=1"
+# shift=1 = 2 ns per instruction, about the real 400 MHz Cortex-A9. sleep=off: an idle guest's clock goes
+# exactly to its next timer, so a busy computer costs no ticks or audio. align=on: held to real time (needs
+# icom-emu's patches: "incompatible" means setup.sh has to be run again). Scripts that should run as fast as
+# they can leave align=on out. Never shift=auto: the screen stops after the splash (README-history.md).
+DEFAULT_ICOUNT = "shift=1,sleep=off,align=on"
 
 
 def launch_qemu(

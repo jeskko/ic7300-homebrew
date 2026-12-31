@@ -1,0 +1,55 @@
+diff --git a/util/qemu-timer.c b/util/qemu-timer.c
+--- a/util/qemu-timer.c
++++ b/util/qemu-timer.c
+@@ -343,6 +343,11 @@
+ }
+
+
++#ifndef CONFIG_PPOLL
++/* How long a sub-millisecond wait sleeps between looks at the descriptors. */
++#define QEMU_POLL_SLICE_NS (50 * SCALE_US)
++#endif
++
+ /* qemu implementation of g_poll which uses a nanosecond timeout but is
+  * otherwise identical to g_poll
+  */
+@@ -365,6 +370,39 @@
+         return ppoll((struct pollfd *)fds, nfds, &ts, NULL);
+     }
+ #else
++    /*
++     * g_poll() takes whole milliseconds, and qemu_timeout_ns_to_ms() rounds
++     * up so a short wait never becomes a busy loop. That makes every wait
++     * for a timer less than 1 ms away last a full millisecond (or the
++     * host's poll granularity), so a guest whose timers are tens or
++     * hundreds of microseconds apart runs many times slower than real
++     * time on hosts without ppoll(), macOS among them, while the CPU
++     * sits idle. Poll for the whole milliseconds, then spend the sub-
++     * millisecond remainder in short sleeps, looking at the descriptors
++     * after each: an event (another thread moving a timer earlier, say)
++     * is then noticed within QEMU_POLL_SLICE_NS rather than after the
++     * whole remainder.
++     */
++    if (timeout > 0 && timeout % SCALE_MS) {
++        int64_t end = get_clock() + timeout;
++        int ret = g_poll(fds, nfds, timeout / SCALE_MS);
++
++        while (ret == 0) {
++            int64_t left = end - get_clock();
++
++            if (left <= 0) {
++                break;
++            }
++            /*
++             * g_usleep() is nanosleep() on POSIX hosts. On Windows it is
++             * Sleep(), whole milliseconds again, so a sub-millisecond rest
++             * there only yields: precise, but busier.
++             */
++            g_usleep((MIN(left, QEMU_POLL_SLICE_NS) + SCALE_US - 1) / SCALE_US);
++            ret = g_poll(fds, nfds, 0);
++        }
++        return ret;
++    }
+     return g_poll(fds, nfds, qemu_timeout_ns_to_ms(timeout));
+ #endif
+ }

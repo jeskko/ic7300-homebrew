@@ -1,0 +1,82 @@
+diff --git a/hw/intc/arm_gic.c b/hw/intc/arm_gic.c
+index 4d4b79e..9d2ed22 100644
+--- a/hw/intc/arm_gic.c
++++ b/hw/intc/arm_gic.c
+@@ -91,7 +91,15 @@ static inline void gic_get_best_irq(GICState *s, int cpu,
+     *best_irq = 1023;
+     *best_prio = 0x100;
+
+-    for (irq = 0; irq < s->num_irq; irq++) {
++    /*
++     * icom-emu: only IRQs that have ever been enabled can pass the first
++     * test, so walk those (enabled_seen) rather than all num_irq: the
++     * RZ/A1H's GIC has 608, of which the radios enable a few dozen, and
++     * this runs on every GIC register access that changes state, some
++     * 80,000 times a guest second on the IC-7300's main screen.
++     */
++    for (irq = find_first_bit(s->enabled_seen, s->num_irq); irq < s->num_irq;
++         irq = find_next_bit(s->enabled_seen, s->num_irq, irq + 1)) {
+         if (GIC_DIST_TEST_ENABLED(irq, cm) && gic_test_pending(s, irq, cm) &&
+             (!GIC_DIST_TEST_ACTIVE(irq, cm)) &&
+             (irq < GIC_INTERNAL || GIC_DIST_TARGET(irq) & cm)) {
+diff --git a/hw/intc/arm_gic_common.c b/hw/intc/arm_gic_common.c
+index 304d89c..d8e56f7 100644
+--- a/hw/intc/arm_gic_common.c
++++ b/hw/intc/arm_gic_common.c
+@@ -44,7 +44,15 @@ static int gic_post_load(void *opaque, int version_id)
+ {
+     GICState *s = (GICState *)opaque;
+     ARMGICCommonClass *c = ARM_GIC_COMMON_GET_CLASS(s);
++    int irq;
+
++    /* enabled_seen is not migrated: rebuild it from the loaded state. */
++    bitmap_zero(s->enabled_seen, GIC_MAXIRQ);
++    for (irq = 0; irq < GIC_MAXIRQ; irq++) {
++        if (s->irq_state[irq].enabled) {
++            set_bit(irq, s->enabled_seen);
++        }
++    }
+     if (c->post_load) {
+         c->post_load(s);
+     }
+@@ -283,6 +291,7 @@ static void arm_gic_common_reset_hold(Object *obj, ResetType type)
+     }
+
+     memset(s->irq_state, 0, GIC_MAXIRQ * sizeof(gic_irq_state));
++    bitmap_zero(s->enabled_seen, GIC_MAXIRQ);
+     arm_gic_common_reset_irq_state(s, 0, resetprio);
+
+     if (s->virt_extn) {
+diff --git a/hw/intc/gic_internal.h b/hw/intc/gic_internal.h
+index b821f1f..a85211d 100644
+--- a/hw/intc/gic_internal.h
++++ b/hw/intc/gic_internal.h
+@@ -26,7 +26,8 @@
+
+ #define ALL_CPU_MASK ((unsigned)(((1 << GIC_NCPU) - 1)))
+
+-#define GIC_DIST_SET_ENABLED(irq, cm) (s->irq_state[irq].enabled |= (cm))
++#define GIC_DIST_SET_ENABLED(irq, cm) \
++    (set_bit((irq), s->enabled_seen), s->irq_state[irq].enabled |= (cm))
+ #define GIC_DIST_CLEAR_ENABLED(irq, cm) (s->irq_state[irq].enabled &= ~(cm))
+ #define GIC_DIST_TEST_ENABLED(irq, cm) ((s->irq_state[irq].enabled & (cm)) != 0)
+ #define GIC_DIST_SET_PENDING(irq, cm) (s->irq_state[irq].pending |= (cm))
+diff --git a/include/hw/intc/arm_gic_common.h b/include/hw/intc/arm_gic_common.h
+index b169394..d8d0d07 100644
+--- a/include/hw/intc/arm_gic_common.h
++++ b/include/hw/intc/arm_gic_common.h
+@@ -85,6 +85,14 @@ struct GICState {
+     uint32_t cpu_ctlr[GIC_NCPU_VCPU];
+
+     gic_irq_state irq_state[GIC_MAXIRQ];
++    /*
++     * icom-emu (qemu/patches/gic-enabled-scan.patch): every IRQ that has had
++     * an enable bit set since reset or migration, so gic_get_best_irq() scans
++     * those instead of all num_irq. A superset of the enabled IRQs (a
++     * disable leaves its bit), rebuilt on reset and after loading state;
++     * not migrated.
++     */
++    unsigned long enabled_seen[BITS_TO_LONGS(GIC_MAXIRQ)];
+     uint8_t irq_target[GIC_MAXIRQ];
+     uint8_t priority1[GIC_INTERNAL][GIC_NCPU];
+     uint8_t priority2[GIC_MAXIRQ - GIC_INTERNAL];

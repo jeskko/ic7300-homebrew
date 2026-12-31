@@ -5,9 +5,11 @@ listed below.
 
 Exceptions — the MIT licence in LICENSE does not cover the following:
 
-1. qemu-machine/patches/*.patch modify QEMU's own source files and are
+1. The .patch files under qemu-machine/patches/ modify QEMU's own source files and are
    therefore licensed under the GNU General Public License, version 2 or (at
    your option) any later version, like QEMU itself.
+   Those in qemu-machine/patches/icom-emu/ were written by GM4BRI for the
+   OpenHamShack project (https://github.com/OpenHamShack/icom-emu).
 
    The device models in qemu-machine/src/ are original work under the MIT
    licence in LICENSE. They are built into QEMU, so a QEMU binary that includes them

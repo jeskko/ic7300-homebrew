@@ -75,11 +75,12 @@ def main():
     ap.add_argument("--screendump")
     ap.add_argument("--after", type=float, default=170.0)
     ap.add_argument("--fast", action="store_true",
-                     help="-icount shift=1,sleep=off (emulated clock may run ahead of real "
-                          "time; the on-screen clock runs fast). Mutually exclusive with "
-                          "--icount.")
+                     help="-icount shift=1,sleep=off: same exact timing as the default, but as "
+                          "fast as the computer can (the on-screen clock runs fast). Mutually "
+                          "exclusive with --icount.")
     ap.add_argument("--icount",
-                     help="pass -icount SPEC verbatim (e.g. shift=2, shift=auto); "
+                     help="pass -icount SPEC verbatim (e.g. shift=2; default "
+                          "shift=1,sleep=off,align=on, held to real time); "
                           "'off' = no -icount at all. Mutually exclusive with --fast.")
     ap.add_argument("--sd", help="SD card image for the slot (raw, power-of-two size; "
                     "tools/build_sdcard.py makes one); without it the slot is empty")
@@ -210,7 +211,7 @@ def main():
             qmp_cmd(s, "qom-set", path=GPIO_PATH, property="pwrk-pressed", value=True)
             if reached_checkpoint:
                 print("PWRK pressed and held -- the main screen comes up after roughly 4s of "
-                      "emulated time (~12s wall with the default pacing; less with --fast).")
+                      "emulated time (about the same in real time; less with --fast).")
             else:
                 print("WARNING: gave up waiting for the pre-PWRK checkpoint (pc == 0x20029b18) "
                       "after 15s and pressed PWRK anyway -- the guest never reached the normal "

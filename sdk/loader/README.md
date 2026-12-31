@@ -236,7 +236,7 @@ mmd -i $D/sd_big.img@@1M ::homebrew; mcopy -i $D/sd_big.img@@1M $D/BIG.BIN $D/TO
 
 python3 sdk/loader/test_emu.py                                # scripted end-to-end test (--fw 143 for a 1.43 image)
 python3 sdk/loader/test_clock.py $D/flash.bin $D/clock         # the SDK's 32 MHz clock, hb_clock32
-python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bin --sd $D/sdcard.img
+python3 qemu-machine/tools/run_gui.py --no-pwrk --flash $D/flash.bin --sd $D/sdcard.img
 ```
 
 The default scenario and `--grab` (only these checks) also cover the ways an app could lock the user out: a touch tag that
@@ -331,5 +331,4 @@ still screenshots pixel-identical to the reference.
 - Inherited from the proof-of-concept loader and still open: `fw_rpc_wait` is unbounded if the
   SD RPC ring is full, and there's no SD-ready / recorder-busy gate before scanning or loading.
   With no card, the directory open simply fails and the picker shows "No apps".
-- `--icount`: tested only with `--icount off`, like the earlier examples (open item in
-  `civ-hello-world/README.md`).
+- `--icount`: `test_emu.py` runs without it; the clock, SSTV and RTTY tests run with `shift=1,sleep=off`.

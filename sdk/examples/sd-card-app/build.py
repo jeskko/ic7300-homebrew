@@ -14,7 +14,7 @@ Defaults to $ICOM_FW_DIR/7300_142.dat (default firmware/7300_142.dat) -> scratch
     python3 qemu-machine/tools/build_sdcard.py -o scratch/sdcard.img --size-mb 64
     mmd -i scratch/sdcard.img@@1M "::IC-7300"
     mcopy -i scratch/sdcard.img@@1M scratch/APP.BIN "::IC-7300/APP.BIN"
-    python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --civ /tmp/civ.sock \
+    python3 qemu-machine/tools/run_gui.py --no-pwrk --civ /tmp/civ.sock \
         --sd scratch/sdcard.img --display none
 Then trigger and read the frame exactly as in sdk/examples/civ-hello-world/README.md.
 """

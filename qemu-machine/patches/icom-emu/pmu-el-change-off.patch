@@ -1,0 +1,40 @@
+diff --git a/target/arm/cpregs-pmu.c b/target/arm/cpregs-pmu.c
+index 46df659..3927468 100644
+--- a/target/arm/cpregs-pmu.c
++++ b/target/arm/cpregs-pmu.c
+@@ -612,13 +612,35 @@ void pmu_op_finish(CPUARMState *env)
+     }
+ }
+
++/*
++ * icom-emu (qemu/patches/pmu-el-change-off.patch): with PMCR.E clear and no
++ * EL2 (whose MDCR_EL2.HPME could enable counters on its own), no counter
++ * counts at any exception level, so an exception level change cannot start
++ * or stop one and the pair of hooks has nothing to account. They ran on every
++ * exception entry and return, some 60,000 times an emulated second on the
++ * IC-9700, whose firmware never enables the PMU. A counter's saved delta is
++ * not used while it is disabled, and the PMCR or PMCNTENSET write that
++ * enables one recomputes it (pmu_op_start/finish around the write), so
++ * skipping both hooks leaves nothing stale.
++ */
++static bool pmu_globally_off(CPUARMState *env)
++{
++    return !arm_feature(env, ARM_FEATURE_EL2) && !(env->cp15.c9_pmcr & PMCRE);
++}
++
+ void pmu_pre_el_change(ARMCPU *cpu, void *ignored)
+ {
++    if (pmu_globally_off(&cpu->env)) {
++        return;
++    }
+     pmu_op_start(&cpu->env);
+ }
+
+ void pmu_post_el_change(ARMCPU *cpu, void *ignored)
+ {
++    if (pmu_globally_off(&cpu->env)) {
++        return;
++    }
+     pmu_op_finish(&cpu->env);
+ }
+

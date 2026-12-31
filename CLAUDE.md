@@ -14,7 +14,7 @@
 
 ## qemu-machine
 - Before hand-rolling a device model, check `qemu-machine/qemu-src/hw/` for a reusable or cross-checkable existing one.
-- Use `--icount off` for SD-card work (heavy mounts stall under `-icount`). `-icount shift=1` is the normal default otherwise.
+- Default timing is `-icount shift=1,sleep=off,align=on` (exact, held to real time); drop `align=on` for scripts that should run as fast as they can. Both work with SD cards since icom-emu's QEMU patches (2026-12-31); run `setup.sh` again on an older checkout.
 - For timing-sensitive inspection prefer QMP (`human-monitor-command` → `xp`/`info registers`) over GDB: a breakpoint/watchpoint/single-step perturbs IRQ and timer scheduling (see `icom-gdb-perturbation-resolved` memory / `qemu-machine/README-history.md`). If a GDB breakpoint is needed, keep it bounded/one-shot and pin `-icount shift=N`, then cross-check against a GDB-free re-capture.
 
 ## Subagents

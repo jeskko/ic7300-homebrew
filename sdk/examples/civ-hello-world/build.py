@@ -10,7 +10,7 @@ Usage:
 Defaults to $ICOM_FW_DIR/7300_142.dat (default firmware/7300_142.dat) -> scratch/civ_hello_world_142.dat (repo-relative).
 To boot it in qemu-machine:
     python3 qemu-machine/tools/build_flash.py scratch/civ_hello_world_142.dat qemu-machine/flash.bin
-    python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --civ /tmp/civ.sock --display none
+    python3 qemu-machine/tools/run_gui.py --no-pwrk --civ /tmp/civ.sock --display none
 Then trigger with (needs the fp control socket run_gui.py prints):
     RZA1H_FPCTL=<sock> python3 qemu-machine/tools/fp.py combo XFC "SPEECH/LOCK" --hold 0.5
 and read the HOMEBREW frame off /tmp/civ.sock (tools/civ.py, or a raw socket read --

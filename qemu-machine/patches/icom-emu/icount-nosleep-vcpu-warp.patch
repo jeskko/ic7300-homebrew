@@ -1,0 +1,81 @@
+diff --git a/accel/tcg/tcg-accel-ops-rr.c b/accel/tcg/tcg-accel-ops-rr.c
+index cdaa3e1..1f515a0 100644
+--- a/accel/tcg/tcg-accel-ops-rr.c
++++ b/accel/tcg/tcg-accel-ops-rr.c
+@@ -225,6 +225,17 @@ static void *rr_cpu_thread_fn(void *arg)
+             qatomic_set(&cpu->exit_request, false);
+         }
+
++        if (icount_enabled() && all_cpu_threads_idle()) {
++            /*
++             * icom-emu: under sleep=off, warp here and run the timers that
++             * are now due; the usual case is that one of them wakes a CPU
++             * and the main loop never hears of it. See
++             * icount_warp_nosleep_in_vcpu().
++             */
++            if (icount_warp_nosleep_in_vcpu()) {
++                icount_handle_deadline();
++            }
++        }
+         if (icount_enabled() && all_cpu_threads_idle()) {
+             /*
+              * When all cpus are sleeping (e.g in WFI), to avoid a deadlock
+diff --git a/include/exec/icount.h b/include/exec/icount.h
+index 7a26b40..436cc19 100644
+--- a/include/exec/icount.h
++++ b/include/exec/icount.h
+@@ -70,6 +70,8 @@ int64_t icount_round(int64_t count);
+
+ /* if the CPUs are idle, start accounting real time to virtual clock. */
+ void icount_start_warp_timer(void);
++/* icom-emu: the vCPU thread's own warp under sleep=off; false if not that mode. */
++bool icount_warp_nosleep_in_vcpu(void);
+ void icount_account_warp_timer(void);
+ void icount_notify_exit(void);
+
+diff --git a/stubs/icount.c b/stubs/icount.c
+index ceb73b4..ca0e01e 100644
+--- a/stubs/icount.c
++++ b/stubs/icount.c
+@@ -22,6 +22,10 @@ void icount_start_warp_timer(void)
+ {
+     abort();
+ }
++bool icount_warp_nosleep_in_vcpu(void)
++{
++    abort();
++}
+ void icount_account_warp_timer(void)
+ {
+     abort();
+diff --git a/accel/tcg/icount-common.c b/accel/tcg/icount-common.c
+index b1b6c00..d53b999 100644
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -280,6 +280,26 @@ static void icount_warp_rt(void)
+     }
+ }
+
++/*
++ * icom-emu (qemu/patches/icount-nosleep-vcpu-warp.patch): with sleep=off, an
++ * idle vCPU's clock jumps straight to the next virtual timer deadline; host
++ * time plays no part. Stock QEMU still made that jump in the main loop: the
++ * vCPU thread woke the main loop and slept on its condition variable, the
++ * main loop warped the clock and kicked the vCPU back, so every WFI cost two
++ * thread hand-offs (on the Icom radios' main screens, about 5,000 a second).
++ * The vCPU thread holds the BQL here as the main loop does, and the jump is
++ * the same one, so it makes it itself. Record/replay and qtest keep the main
++ * loop's path, as does sleep=on, whose warp is paced by real time.
++ */
++bool icount_warp_nosleep_in_vcpu(void)
++{
++    if (icount_sleep || replay_mode != REPLAY_MODE_NONE || qtest_enabled()) {
++        return false;
++    }
++    icount_start_warp_timer();
++    return true;
++}
++
+ static void icount_timer_cb(void *opaque)
+ {
+     /*

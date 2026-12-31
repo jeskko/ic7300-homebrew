@@ -7,8 +7,8 @@ by default), then polls over QMP every --poll wall seconds:
   - the LCD plane GR2 framebuffer, compared with the reference main-screen screenshot.
 Reports wall and emulated time of the first exact match ("time to main screen").
 
-Extra QEMU args after `--`, e.g. `bench_boot.py -- -icount shift=2`. Default icount comes
-from qemu_launch.DEFAULT_ICOUNT unless the extra args contain -icount (or --no-icount).
+Extra QEMU args after `--`, e.g. `bench_boot.py -- -icount shift=2`. The default is
+shift=1,sleep=off (as fast as it can) unless the extra args contain -icount (or --no-icount).
 
 Usage: bench_boot.py [--timeout S] [--poll S] [--no-pwrk] [--no-icount] [--label L] [-- qemu args]
 """
@@ -28,7 +28,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from qemu_launch import QEMU, FLASH, HERE, DEFAULT_ICOUNT  # noqa: E402
+from qemu_launch import QEMU, FLASH, HERE  # noqa: E402
 from vdc5_framebuffer_peek import GPIO_PATH  # noqa: E402
 
 REF = HERE / "screenshots" / "2026-12-31-main-screen-all-reset.png"  # EEPROM from a real All Reset, with a calibration
@@ -89,7 +89,7 @@ def main():
     image = HERE / ("riic2_eeprom.img" if args.no_pwrk else "riic2_eeprom_pwrk_test.img")
     extra = list(args.qemu_args)
     if "-icount" not in extra and not args.no_icount:
-        extra += ["-icount", DEFAULT_ICOUNT]
+        extra += ["-icount", "shift=1,sleep=off"]
     cmd = [str(QEMU), "-M", "rz-a1h", "-nographic", "-kernel", str(FLASH),
            "-serial", "none", "-monitor", "none", "-global", f"rza1h-riic.image={image}",
            "-qmp", f"unix:{sock},server,nowait"] + extra

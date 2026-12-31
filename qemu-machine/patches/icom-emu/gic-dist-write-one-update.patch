@@ -1,0 +1,78 @@
+diff --git a/hw/intc/arm_gic.c b/hw/intc/arm_gic.c
+index 9d2ed22..47b04ef 100644
+--- a/hw/intc/arm_gic.c
++++ b/hw/intc/arm_gic.c
+@@ -1196,8 +1196,18 @@ static MemTxResult gic_dist_read(void *opaque, hwaddr offset, uint64_t *data,
+     return MEMTX_OK;
+ }
+
+-static void gic_dist_writeb(void *opaque, hwaddr offset,
+-                            uint32_t value, MemTxAttrs attrs)
++/*
++ * icom-emu (qemu/patches/gic-dist-write-one-update.patch): one byte of a
++ * distributor write, without the gic_update() that recomputes the CPU
++ * interface outputs; false for a bad offset. A halfword or word write used to
++ * run gic_update() once per byte, four full scans for one store, and the
++ * IC-9700's firmware masks and unmasks interrupts with 32-bit ICDICER/ICDISER
++ * writes some 40,000 times an emulated second, most of whose bytes are zero.
++ * The guest cannot see the intermediate states (it is in the middle of one
++ * store), so updating once after the last byte is the same to it.
++ */
++static bool gic_dist_writeb_noupdate(void *opaque, hwaddr offset,
++                                     uint32_t value, MemTxAttrs attrs)
+ {
+     GICState *s = (GICState *)opaque;
+     int irq;
+@@ -1489,18 +1499,35 @@ static void gic_dist_writeb(void *opaque, hwaddr offset,
+     } else {
+         goto bad_reg;
+     }
+-    gic_update(s);
+-    return;
++    return true;
+ bad_reg:
+     qemu_log_mask(LOG_GUEST_ERROR,
+                   "gic_dist_writeb: Bad offset %x\n", (int)offset);
++    return false;
++}
++
++static void gic_dist_writeb(void *opaque, hwaddr offset,
++                            uint32_t value, MemTxAttrs attrs)
++{
++    if (gic_dist_writeb_noupdate(opaque, offset, value, attrs)) {
++        gic_update((GICState *)opaque);
++    }
++}
++
++static bool gic_dist_writew_noupdate(void *opaque, hwaddr offset,
++                                     uint32_t value, MemTxAttrs attrs)
++{
++    bool ok = gic_dist_writeb_noupdate(opaque, offset, value & 0xff, attrs);
++
++    return gic_dist_writeb_noupdate(opaque, offset + 1, value >> 8, attrs) || ok;
+ }
+
+ static void gic_dist_writew(void *opaque, hwaddr offset,
+                             uint32_t value, MemTxAttrs attrs)
+ {
+-    gic_dist_writeb(opaque, offset, value & 0xff, attrs);
+-    gic_dist_writeb(opaque, offset + 1, value >> 8, attrs);
++    if (gic_dist_writew_noupdate(opaque, offset, value, attrs)) {
++        gic_update((GICState *)opaque);
++    }
+ }
+
+ static void gic_dist_writel(void *opaque, hwaddr offset,
+@@ -1540,8 +1567,10 @@ static void gic_dist_writel(void *opaque, hwaddr offset,
+         gic_update(s);
+         return;
+     }
+-    gic_dist_writew(opaque, offset, value & 0xffff, attrs);
+-    gic_dist_writew(opaque, offset + 2, value >> 16, attrs);
++    if (gic_dist_writew_noupdate(opaque, offset, value & 0xffff, attrs) |
++        gic_dist_writew_noupdate(opaque, offset + 2, value >> 16, attrs)) {
++        gic_update(s);
++    }
+ }
+
+ static MemTxResult gic_dist_write(void *opaque, hwaddr offset, uint64_t data,

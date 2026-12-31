@@ -8719,7 +8719,10 @@ The benchmark's reference picture was replaced: since the EEPROM image from a re
 ## icom-emu's QEMU patches tried; a rare I2C hang found and fixed (2026-12-31)
 
 **What was tried.** All 19 QEMU patches of [icom-emu](https://github.com/OpenHamShack/icom-emu) (`91a1cd2`, `qemu/patches/`, GPL-2.0-or-later) that we don't have, on a separate copy of our QEMU 11.1.1 with our own device models. Every patch
-was read first and all apply unchanged. Not taken into this repository yet.
+was read first and all apply unchanged. Taken over the same day (`patches/icom-emu/`, applied by `setup.sh`, with LTO and without the QOM cast checks);
+the tools' default is now `shift=1,sleep=off,align=on`. The rebuilt main emulator passed: 40 boots, 8 SD mounts, loader 93 checks
+each on 1.42 and 1.43, SSTV 14, RTTY 19, clock 9, audio against the stimulus file. The September examples that hung under
+`-icount` (`civ-hello-world`, `sd-card-app`) work with it now.
 
 Three builds side by side on this computer, main screen pixel-exact in all of them:
 

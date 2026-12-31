@@ -25,11 +25,11 @@ python3 sdk/tools/build_app.py -o $D/HELLO.BIN sdk/examples/hello-gui/main.c
 python3 qemu-machine/tools/build_sdcard.py -o $D/sdcard.img --size-mb 128
 mmd   -i $D/sdcard.img@@1M ::homebrew
 mcopy -i $D/sdcard.img@@1M $D/HELLO.BIN ::homebrew/
-python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bin --sd $D/sdcard.img
+python3 qemu-machine/tools/run_gui.py --no-pwrk --flash $D/flash.bin --sd $D/sdcard.img
 ```
 
-In the window: MENU > SET > SD Card, page to **Homebrew Apps**, tap **HELLO**. Use
-`--icount off` for anything touching the SD card (heavy mounts stall under `-icount`).
+In the window: MENU > SET > SD Card, page to **Homebrew Apps**, tap **HELLO**. If QEMU says that
+`align=on` and `sleep=off` are incompatible, run `qemu-machine/setup.sh` again: your emulator is older than 2026-12-31.
 
 A minimal app:
 

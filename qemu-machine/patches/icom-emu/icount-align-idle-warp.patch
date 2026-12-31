@@ -1,0 +1,118 @@
+Subject: [PATCH] icount: pace exact idle warps when align=on
+
+Unpaced sleep=off warps can accumulate a huge guest lead during WFI.
+cpu-exec then sleeps that lead away on wakeup, freezing virtual timers.
+Wait asynchronously on VIRTUAL_RT before each exact warp when align=on;
+use the same gate from both threads and leave instruction pacing intact.
+
+--- a/accel/tcg/icount-common.c
++++ b/accel/tcg/icount-common.c
+@@ -300,12 +300,45 @@
+ }
+
+ /*
++ * sleep=off always warps exactly to the next deadline. With align=on, wait
++ * until that deadline's host time first: otherwise repeated WFI warps can
++ * build an arbitrary lead, which cpu-exec's alignment repays in one long
++ * sleep on wakeup. No guest timers can run during that sleep.
++ *
++ * Use a host timer, not a sleep under the BQL. Returning false lets the idle
++ * vCPU release the lock and wait, so QMP, input, and VM stop remain usable.
++ * Both the main loop and the vCPU must use this gate. The callback rechecks
++ * runstate, idleness, and the earliest deadline before it actually warps.
++ */
++static bool icount_warp_nosleep(int64_t deadline)
++{
++    if (icount_align_option) {
++        int64_t now = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL_RT);
++        int64_t wake = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + deadline;
++
++        if (wake > now) {
++            timer_mod_anticipate(timers_state.icount_warp_timer, wake);
++            return false;
++        }
++    }
++
++    seqlock_write_lock(&timers_state.vm_clock_seqlock,
++                       &timers_state.vm_clock_lock);
++    qatomic_set(&timers_state.qemu_icount_bias,
++                timers_state.qemu_icount_bias + deadline);
++    seqlock_write_unlock(&timers_state.vm_clock_seqlock,
++                         &timers_state.vm_clock_lock);
++    qemu_clock_notify_active(QEMU_CLOCK_VIRTUAL);
++    return true;
++}
++
++/*
+  * icom-emu (qemu/patches/icount-nosleep-vcpu-warp.patch): with sleep=off, an
+  * idle vCPU's clock jumps straight to the next virtual timer deadline; host
+- * time plays no part. Stock QEMU still made that jump in the main loop: the
+- * vCPU thread woke the main loop and slept on its condition variable, the
+- * main loop warped the clock and kicked the vCPU back, so every WFI cost two
+- * thread hand-offs (on the Icom radios' main screens, about 5,000 a second).
++ * time plays no part unless align=on. Stock QEMU made that jump in the main
++ * loop: the vCPU thread woke the main loop and slept on its condition
++ * variable, the main loop warped the clock and kicked the vCPU back, so
++ * every WFI cost two thread hand-offs (on the main screens, about 5,000/s).
+  * The vCPU thread holds the BQL here as the main loop does, and the jump is
+  * the same one, so it makes it itself. Record/replay and qtest keep the main
+  * loop's path, as does sleep=on, whose warp is paced by real time.
+@@ -336,7 +369,7 @@
+         return false;
+     }
+     if (deadline > 0) {
+-        icount_start_warp_timer();
++        return icount_warp_nosleep(deadline);
+     }
+     return true;
+ }
+@@ -347,7 +380,11 @@
+      * No need for a checkpoint because the timer already synchronizes
+      * with CHECKPOINT_CLOCK_VIRTUAL_RT.
+      */
+-    icount_warp_rt();
++    if (icount_sleep) {
++        icount_warp_rt();
++    } else {
++        icount_start_warp_timer();
++    }
+ }
+
+ void icount_start_warp_timer(void)
+@@ -419,14 +456,7 @@
+              * It is useful when we want a deterministic execution time,
+              * isolated from host latencies.
+              */
+-            seqlock_write_lock(&timers_state.vm_clock_seqlock,
+-                               &timers_state.vm_clock_lock);
+-            qatomic_set(&timers_state.qemu_icount_bias,
+-                        timers_state.qemu_icount_bias + deadline);
+-            seqlock_write_unlock(&timers_state.vm_clock_seqlock,
+-                                 &timers_state.vm_clock_lock);
+-            /* Only lists with a timer care (see qemu_clock_notify_active). */
+-            qemu_clock_notify_active(QEMU_CLOCK_VIRTUAL);
++            icount_warp_nosleep(deadline);
+         } else {
+             /*
+              * We do stop VCPUs and only advance QEMU_CLOCK_VIRTUAL after some
+@@ -498,8 +528,9 @@
+      * the next timer deadline when the vCPU idles, so a slow or busy host
+      * never makes a guest timer interrupt late in guest time; align=on then
+      * holds the vCPU back whenever the virtual clock gets more than
+-     * VM_CLOCK_ADVANCE ahead of the host's, so the guest still runs at real
+-     * time. Upstream rejects the pair, but neither path depends on the other.
++     * VM_CLOCK_ADVANCE ahead of the host's. Idle warps must also be paced,
++     * using the host timer in icount_warp_nosleep(), to bound that lead before
++     * instruction execution resumes. Upstream rejects this pair.
+      */
+
+     if (strcmp(option, "auto") != 0) {
+@@ -517,7 +548,7 @@
+     }
+
+     icount_sleep = sleep;
+-    if (icount_sleep) {
++    if (icount_sleep || align) {
+         timers_state.icount_warp_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL_RT,
+                                          icount_timer_cb, NULL);
+     }
