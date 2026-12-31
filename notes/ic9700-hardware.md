@@ -123,9 +123,25 @@ So the receiver and its filter pass DMR without harm. What is left for a DMR mod
 | Piece | State |
 |---|---|
 | 4-level FSK, 4800 symbols/s, 12.5 kHz | the radio path is wide enough for FM and DV. Own code on the main CPU or in IC502 |
-| Samples for the main CPU | received audio at 48 kHz arrives there and transmit audio leaves from there (icom-emu's `audio-path.md`; SQ6EMM's ICAP uses both). On the PC side the IF is clean enough ✅; which of the CPU's inputs carries the IF (icom-emu lists an unassigned `DX_IF`) and whether the transmit path is flat are not known |
+| Samples for the main CPU | ✅ the 12 kHz IF arrives there all the time, on `DX_IF` (next section). No FPGA or DSP change needed for receive |
+| Transmit audio from the main CPU (`DR_MOD`) | not flat: OpenHamShack measured pre-emphasis, nothing below about 100 Hz and a limiter (their radio, December 2026). They got 4-level FSK through it to a handheld with a correction filter, at about 2 % bit errors. The D-STAR input from the DSP (`DR_DVTX`) is the candidate for a clean path; not measured |
 | AMBE+2 | needs other software: mbelib decodes. Encoding is harder; patents and licences need checking |
 | Transmitting in time slots, 27.5 ms on, 32.5 ms off | the open question: how fast the FPGA and the power stages switch. Continuous transmission, as a repeater or hotspot does, avoids it |
+
+### `DX_IF`: the receiver's IF at the main CPU (firmware 1.50)
+
+Read from the listing of 1.50 on 2026-12-31. Icom-emu had marked it as a guess; OpenHamShack's `icom-docs` (`ic9700/signal-chain.md`) reached the same result separately and measured it on a radio.
+
+- **Wire** (N): FPGA ball E10 → R8127 → CPU ball G19, P4_14. The pin set-up at 0x200e5a3c selects its function 6, which is `SSIRxD3` in the RZ/A1H manual ✅.
+- **Transfer** ✅: DMA channel 8 (set up at 0x200e5e38) fills two buffers in turn, 0x204ac640 and 0x204ac880, 0x240 bytes each = 36 samples = 0.75 ms. Four 32-bit words per 48 kHz sample; the firmware uses the top 16 bits of the first two.
+- **Always running** ✅ (code): all seven audio channels start together. Handler 0x200e721c, called from the timer interrupt (call at 0x20005cf0), marks each half as done whatever the settings are.
+- **What the stock firmware does with it** ✅: only "LAN Output Select" (byte 0x20481235, CI-V `1A 05 0110`). AF = the handler of `DX_AF` (0x200e6d60) feeds the LAN sender, IF = this one does. With IF the LAN squelch setting is skipped (0x20054fc0).
+- **The setting stays in the CPU** ✅ (code): it is copied to the parameter block (0x20479f1f), but no reader was found there. The USB and ACC selections are read and become bits 9 and 4 of an FPGA register for each receiver (0x200fe950, 0x200fe764). So `DX_IF` doesn't depend on the menu.
+- **Content**: a real IF around 12 kHz. OpenHamShack recorded it over the LAN on their radio and decoded 4-level FSK (C4FM) without errors. Not measured on ours; our recording is the USB output, which is chosen inside the FPGA.
+- 🟡 **Which word is MAIN**: the stock code treats the first as MAIN. OpenHamShack's own DMA set-up on a radio found MAIN in the second. An app must find out for itself, for example with SUB switched off.
+- `DX_FMT` (SSIF5) is no substitute: OpenHamShack measured it as cut off at about 300 Hz in FM, and `DX_REC` at about 3 kHz.
+
+**For an app:** replace the call at 0x20005cf0 with a wrapper. It reads channel 8's status (0xe8200424: bit 6 = a half is ready, bit 7 = which one) before calling the stock handler, which clears bit 6, and then copies that half into a queue for a task. Not tried.
 
 ## Sub CPU IC311
 
