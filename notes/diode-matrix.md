@@ -4,7 +4,7 @@ A grid of small diodes on the main board tells the firmware which country's vers
 Addresses are for main firmware 1.42; the same bits are tested in all eleven versions from 1.11 to 1.43.
 
 To see what a given set of diodes does: `python3 tools/diodes.py eur`, or `0x13fe9`, `civ:09070F0C0800`, `401,402,…`, or a change such as `eur -422`. `tools/diodes_check.py` compares that tool with
-Icom's own code for 1,280 combinations, and they agree. **None of it has been tried by changing diodes on a real radio.**
+Icom's own code for 1,280 combinations, and they agree. **We haven't changed diodes on a real radio.** What others report from theirs is [below](#reports-from-real-radios).
 
 Marks: ✅ confirmed (code read, and run in the emulator where it says *live*), 🟢 very likely, 🟡 a guess. "Fitted" = the diode is there, its bit is 1.
 
@@ -27,7 +27,7 @@ Older text and how this was found: [diode-matrix-history.md](diode-matrix-histor
 | **D409** | 18 | none listed | power class 2 (if D406 isn't fitted) | | ✅ code, 🟡 which model |
 | **D410** | 3 | Europe, Taiwan, Korea | region code, weight 2 | | ✅ |
 | **D411** | 11 | all | nothing reads it | | ✅ |
-| **D413** | 4 | Spain, Korea, export; USA 🟢 | region code, weight 1 | | ✅ |
+| **D413** | 4 | USA, Spain, Korea, export | region code, weight 1 | | ✅ |
 | **D414** | 12 | all | nothing reads it | | ✅ |
 | **D416** | 5 | all | Taiwan and Korea receive only their ham bands | they receive 0.03–74.8 MHz like the others | ✅ live |
 | **D417** | 13 | Europe, Italy, Spain | with ∆TX on, the shifted transmit frequency must be in the band too | only the dial frequency is checked | ✅ live |
@@ -127,8 +127,8 @@ Index = 8·D404 + 4·D407 + 2·D410 + 1·D413, looked up at 0x20198a40 ✅.
 
 | D404 | D407 | D410 | D413 | Region code | Country |
 |---|---|---|---|---|---|
-| – | – | – | – | **0** | Japan 🟢 |
-| – | – | – | ● | **1** | USA 🟢 |
+| – | – | – | – | **0** | Japan |
+| – | – | – | ● | **1** | USA |
 | – | – | ● | – | **2** | Europe |
 | – | ● | – | – | **3** | Italy |
 | – | ● | – | ● | **4** | Spain |
@@ -137,16 +137,16 @@ Index = 8·D404 + 4·D407 + 2·D410 + 1·D413, looked up at 0x20198a40 ✅.
 | ● | – | – | ● | **7** | export |
 | | | | | 0 | every other combination |
 
-**Why code 0 is Japan and code 1 the USA** 🟢. Code 0 gets Japanese speech, the UTC +9 clock offset, a Japanese preset name and the Japanese band plan as defaults. Code 1 is the only one that keeps 60 m, and it has
-the five US 60 m channels. But the parts list gives D413 only to #06, #08 and #12, not to #02 (USA). With the parts list taken literally, a US radio would have Japanese defaults and no 60 m, so the list is probably
-wrong. **A `1A D5` from a US radio would settle it**: `08 0F 0F 08 08 00` if this is right, `08 07 0F 08 08 00` if the parts list is.
+**Code 0 is Japan, code 1 the USA** ✅. In the firmware, code 0 gets Japanese speech, the UTC +9 clock offset, a Japanese preset name and the Japanese band plan as defaults. Code 1 is the only one that keeps 60 m, and
+it has a list of US 60 m channels. On the boards, N5YIZ's diagram of all versions and an owner's description of photos of US boards both have D413 on the US radio ([forum thread](https://www.worldwidedx.com/threads/ic-7300-confusion.265600/), posts 11 and 13); the same owner's
+radio, bought in Japan, has exactly the Japanese set. The parts list doesn't give D413 to #02 (USA), so it is wrong or incomplete there.
 
 What else the region code decides:
 
 | Code | Effect | Code address |
 |---|---|---|
 | 0 | After a reset: "Band Edge Beep" = ON (User) & TX Limit, speech in Japanese, UTC +9:00. Preset 1 has a Japanese name. The User Band Edges start as the Japanese band plan, so **transmit is limited to it** until the setting is changed ✅ live | 0x2003dcc0, 0x2004bf2c, 0x2003c20c |
-| 1 | 60 m stays in spite of D405. In USB five channel frequencies count as in band: 5.3305, 5.3465, 5.3665, 5.3715, 5.4035 MHz | 0x2003be94, 0x200133d8 |
+| 1 | 60 m stays in spite of D405. A list of five US channels for USB: 5.3305, 5.3465, 5.3665, 5.3715, 5.4035 MHz. The third is the old one: the US moved it to 5.357 in 2012 and no firmware version has the new value. The band itself is open from 5.255 to 5.405, so 5.357 works too ✅ live. The list only matters when the owner's User Band Edges leave these frequencies out: they transmit even then | 0x2003be94, 0x200133d8 |
 | 2, 3, 4 | 70 MHz: its band button, SWR graph band and "TX Delay (70M)" (needs D401) | 0x2003c634 |
 | 3–6 | other start-up frequencies in the band stacking registers for some bands | 0x2003c600 |
 | 5, 6 | with D416: ham bands only on receive | 0x2003bd80 |
@@ -182,12 +182,13 @@ Receive always limits transmit. Without D401, all of these end at 30 MHz.
 
 ## The factory versions
 
-`1A D5` and the number follow from the parts list and the code; no value has been read from a radio yet.
+The diodes are from the service manual's parts list and from [N5YIZ's diagram](https://www.worldwidedx.com/threads/ic-7300-confusion.265600/) of the eight versions. They agree except for D413: only the diagram gives it to the USA, only the parts list to the export version.
+The firmware has a region code for each of the two with D413 (1 and 7) and none for D404 alone, so both should have it 🟢. The number and `1A D5` follow from that; nobody has sent us an answer from a radio yet.
 
 | Version | Diodes besides the ten in every radio | Code | Number | CI-V `1A D5` |
 |---|---|---|---|---|
 | #01 Japan | D420 D423 | 0 | 0x1dfe1 | `08 07 0F 0B 08 00` |
-| #02 USA 🟢 | D413 (see above) | 1 | 0x11ff1 | `08 0F 0F 08 08 00` |
+| #02 USA | D413 | 1 | 0x11ff1 | `08 0F 0F 08 08 00` |
 | #03 Europe | D410 D417 | 2 | 0x13fe9 | `09 07 0F 0C 08 00` |
 | #05 Italy | D407 D417 | 3 | 0x13fe5 | `0A 07 0F 0C 08 00` |
 | #06 Spain | D407 D413 D417 | 4 | 0x13ff5 | `0A 0F 0F 0C 08 00` |
@@ -262,8 +263,18 @@ fits the diodes of a European radio.
 
 **EI3HG's value 0x8040** (D419 and D423 only, issue #2) ✅ live: receive ends at 30 MHz, transmit is one range 0.1–30 MHz, region code 0. With D401 added (0x8041) both go to 74.8 MHz.
 
+## Reports from real radios
+
+Not checked by us. All fit the tables above unless noted.
+
+- **D422 out** opens transmit to 0.1–74.8 MHz, and **D405 out** opens 60 m, on a European radio ([YO3HJV](https://yo3hjv.blogspot.com/2016/03/icom-ic-7300-marscap-extended-tx.html), after PA2DB).
+- **D416 out** "opens receive", says the same page. Only Taiwanese and Korean radios need that; others already receive 0.03–74.8 MHz.
+- **Japanese radio, D420 and D423 out** is described as making a US radio ([thread](https://www.worldwidedx.com/threads/ic-7300-confusion.265600/), quoting a seller). It doesn't ✅ live (0x11fe1): the region code stays 0, so 60 m is missing and a reset brings back the Japanese band plan and speech. That needs
+  D413 as well. The seller's "gaps in 80 m" are the Japanese User Band Edges.
+- **D413 removed by mistake** lost 6 m, and putting it back didn't help (YO3HJV's page). The tables don't explain that; perhaps something else was damaged.
+
 ## Open
 
-- `1A D5` from real radios, above all a US one (is D413 fitted?) and a Japanese 50 W or 10 W model (D406 or D409?).
+- `1A D5` from any real radio, and whether a Japanese 50 W or 10 W model has D406 or D409.
 - What D408, D411 and D414 were meant for. They are fitted everywhere and no firmware reads them.
-- Nothing here has been tried by changing diodes on a radio.
+- Is D413 really fitted on the export version? If not, it has region code 0 with the Japanese defaults, which is unlikely.

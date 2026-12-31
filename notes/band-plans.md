@@ -11,7 +11,7 @@ With its own diodes fitted ✅ (firmware code run for every version; Europe, USA
 
 | Band | Japan | USA | Europe | Italy | Spain | Taiwan | Korea | export |
 |---|---|---|---|---|---|---|---|---|
-| Region code | 0 🟢 | 1 🟢 | 2 | 3 | 4 | 5 | 6 | 7 |
+| Region code | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 | 160 m | 1.8–2.0 | 1.8–2.0 | 1.81–2.0 | **1.83**–2.0 | 1.81–**1.85** | 1.8–**1.9** | 1.8–**1.825** | 1.81–2.0 |
 | 80 m | 3.5–4.0 | 3.5–4.0 | 3.5–3.8 | 3.5–3.8 | 3.5–3.8 | 3.5–3.5125, 3.55–3.5625 | 3.5–3.55, 3.79–3.8 | 3.5–4.0 |
 | 60 m | – | **5.255–5.405** | – | – | – | – | – | – |
@@ -27,7 +27,7 @@ With its own diodes fitted ✅ (firmware code run for every version; Europe, USA
 | **Receive** | 0.03–74.8 | 0.03–74.8 | 0.03–74.8 | 0.03–74.8 | 0.03–74.8 | only the bands above | only the bands above | 0.03–74.8 |
 
 - **Japan** is narrower in practice: see below.
-- **USA**: in USB, five channel frequencies count as in band by themselves: 5.3305, 5.3465, 5.3665, 5.3715 and 5.4035 (0x20198e34, 0x200133d8). That the USA is code 1 is an inference, see [diode-matrix.md](diode-matrix.md#1-region-code-d404-d407-d410-d413).
+- **USA**: there is also a list of five channels for USB: 5.3305, 5.3465, 5.3665, 5.3715 and 5.4035 (0x20198e34, 0x200133d8). The third is the US channel from before 2012 (5.357 now), but the whole range is open anyway. How the USA was tied to code 1: [diode-matrix.md](diode-matrix.md#1-region-code-d404-d407-d410-d413).
 - The service manual gives codes, not countries: JAP, USA, EUR, ITR, ESP, TPE, KOR, EXP. Taiwan for TPE (Taipei) is a reading of the code 🟢.
 - The manual's "HF/50/70 MHz" for EUR, ITR and ESP and "HF/50 MHz" for the others match the 4 m row ✅.
 
@@ -98,5 +98,4 @@ Sources: [ARRL: Spain Extends Amateur Privileges on 70 MHz](https://www.arrl.org
 
 ## Open
 
-- `1A D5` from a US radio, to confirm region code 1.
 - No published Taiwanese band plan has been found to compare with code 5.

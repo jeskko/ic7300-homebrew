@@ -39,7 +39,7 @@ firmware runs in its own simulator, and every signal between CPU, DSP and FPGA i
   identified, [bitmaps.md](bitmaps.md)); UI menu/touchscreen list-widget and physical-button dispatch
   chain traced end-to-end ([ui-menu.md](ui-menu.md)).
 - Region diodes: every reader of the diode word is traced, with flow charts and tables ([diode-matrix.md](diode-matrix.md), [band-plans.md](band-plans.md)). `tools/diodes.py` predicts what any
-  set of diodes does and agrees with the firmware's own code. D408, D411 and D414 are fitted but no version reads them. Wanted: `1A D5` from real radios, above all a US one.
+  set of diodes does and agrees with the firmware's own code. D408, D411 and D414 are fitted but no version reads them. Wanted: `1A D5` from real radios.
 - Full hardware BOM for the IC-7300 (all 5 boards) and, as a side investigation, the IC-9700
   ([ic7300-hardware.md](ic7300-hardware.md), [ic9700-hardware.md](ic9700-hardware.md)); hardware JTAG
   debug access identified and a connector confirmed populated, but not used yet

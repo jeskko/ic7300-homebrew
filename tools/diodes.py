@@ -18,12 +18,11 @@ import sys
 
 BIT = {401 + 3 * col + row: 8 * row + col for col in range(8) for row in range(3)}      # D401 = bit 0, D402 = bit 8...
 FIXED = (401, 402, 403, 405, 408, 411, 414, 416, 419, 422)                              # in every version
-VERSIONS = {                    # service manual, parts list. usa: see the note in VERSION_NOTE
+VERSIONS = {                    # service manual, parts list; D413 of usa: see VERSION_NOTE
     "jap": (420, 423), "usa": (413,), "eur": (410, 417), "itr": (407, 417), "esp": (407, 413, 417),
     "tpe": (407, 410), "kor": (407, 410, 413), "exp": (404, 413),
 }
-VERSION_NOTE = {"usa": "The parts list doesn't give D413 to #02 (USA). It is here because code 1 is the one with the US "
-                       "60 m channels, and code 0 has Japanese defaults. Not confirmed on a radio.",
+VERSION_NOTE = {"usa": "The parts list doesn't give D413 to #02 (USA), but N5YIZ's diagram and photos of US boards have it.",
                 "jap": "50 W and 10 W models probably have D406 or D409 as well."}
 
 CODE = (0, 1, 2, 0, 3, 4, 5, 6, 0, 7, 0, 0, 0, 0, 0, 0)     # 0x20198a40, index 8*D404 + 4*D407 + 2*D410 + D413
@@ -161,7 +160,7 @@ def describe(word: int) -> str:
         ("Transmit, MHz", _ranges(tx_ranges(word))),
     ]
     if code == 1:
-        lines.append(("60 m channels", "in USB also 5.3305, 5.3465, 5.3665, 5.3715, 5.4035"))
+        lines.append(("60 m channels", "list for USB: 5.3305, 5.3465, 5.3665 (before 2012), 5.3715, 5.4035"))
     lines += [
         ("RIT/dTX", yes(417, "with dTX, the shifted transmit frequency must be in the band too", "with dTX, only the dial frequency is checked")),
         ("Power class", ("0: 100 W", "1: lower-power model (D406)", "2: lower-power model (D409)")[power_class(word)]),
