@@ -77,13 +77,13 @@ repair and the C library). Order: most callers first, since their names make the
 | Named | 1,425 of the 1,453, plus 14 that were missing from the list and 80 that didn't run but were clear from the context |
 | Left | 28, looked at but not understood well enough |
 
-- The names are in [main_142.tsv](../tools/symbols/main_142.tsv), 1,519 functions and 493 variables, and in the Ghidra project. `ApplySymbols.java` puts them in and keeps existing
+- The names are in [main_142.tsv](../tools/symbols/main_142.tsv) (this round: 1,519 functions and 493 variables) and in the Ghidra project. `ApplySymbols.java` puts them in and keeps existing
   names, except those in the section "wrong names". For 18 places that already had a name, the new one is a second label.
 - 342 names are marked "likely". "live" means the behavior was seen in the emulator. All others are read from the code only, most with the first lines of the function and its callers, not
   every line. So trust the name of a function for finding your way, and read the function before building on it.
 - The settings variables (`g_set_…`) take their names from the firmware's own settings table, so they are certain. `g_preset_…` is the copy that the preset screen edits.
 - The names of the Renesas display driver (0x20070000 and up) match Renesas' published source: 35 of 35 public functions come in the same order.
-- Not named: about 2,700 functions of Icom's part that hadn't run in the emulator at that time (1,799 of them have now, see below), and the third-party libraries (0x200BC000–0x20184B00) apart from the file functions.
+- Not named in this round: about 2,700 functions of Icom's part that hadn't run in the emulator at that time (most have now, see the last section), and the third-party libraries (0x200BC000–0x20184B00) apart from the file functions.
 
 ### Names that were wrong
 
@@ -123,7 +123,7 @@ and `explore_features.py` (directed scenarios), both in `qemu-machine/tools/`. S
 | CI-V handlers | | 295 of 311 |
 | Menu settings, screen functions, dialogs | | 296 of 326, 168 of 195, 9 of 15 |
 
-- 1,799 of the newly run functions have no name yet. For each of them it is logged which key, button or command ran it first, which is good evidence for naming
+- For each newly run function it is logged which key, button or command ran it first, which is good evidence for naming
   (`scratch/coverage/2026-12-31-features/tsv/`, not in git).
 - **992 functions never ran.** 161 of them are at 0x20070000–0x2007FFFF (display driver and text drawing), where 72 have no caller at all. Others: the rest of the functions
   without a caller, the Fixed Edges screens, the two "Overwrite?" dialogs, tone squelch over CI-V, and power-on over CI-V.
@@ -133,5 +133,34 @@ and `explore_features.py` (directed scenarios), both in `qemu-machine/tools/`. S
 - The radio's own firmware update ran from the menu to the end: file check, DSP/FPGA and main CPU written, restart, main screen (1.42 → 1.43, about 70 s).
 - Three emulator bugs came up and are fixed ([README-history](../qemu-machine/README-history.md)). Commands and power-on keys that aren't in the manual:
   [civ-hidden-commands.md](civ-hidden-commands.md).
+
+## Naming the newly run functions (2026-12-31)
+
+| Icom's part, kernel, C library | Functions |
+|---|---|
+| Total (148 more than counted above) | 4,763 |
+| Ran in the emulator | 3,771 (79 %) |
+| Named by this round | 1,832 (and 22 outside this part) |
+| Ran, but still without a name | 33 |
+| Never ran and without a name | 944 |
+
+- **148 functions had been missing from the project.** They are reached only by a jump at the end of another function, and Ghidra had made them part of that function. All
+  148 ran. `tools/ghidra_scripts/AddTailCalled.java` with `tools/symbols/tail_called_142.txt` separates them; the functions they were in got shorter.
+- [main_142.tsv](../tools/symbols/main_142.tsv) now has 3,370 functions and 544 variables; 745 function names are marked "likely". The 177 CI-V handlers are named after the command
+  table and the manual (`civ_1a_05_…`).
+- **How far to trust the names**: they are from reading the code, the tables that point to it, and the logged first trigger. About 100, picked at random, were compared with the code again and
+  fit. Four outside that sample were wrong and are corrected. "Named" doesn't mean "understood in detail".
+
+23 older names were wrong and are replaced. The important ones:
+
+| Old | New | Why |
+|---|---|---|
+| `partial_reset_…` and `all_reset_…`, six functions | swapped, or `emergency_4630khz_…` | Partial and All Reset were the wrong way round, ✅ live ([diode-matrix.md](diode-matrix.md)) |
+| `emergency_4630khz_…`, `emergency_tuner_…` | `emergency_tuner_…`, `emergency_restart_…` | the same list table, read one row off |
+| `operating_mode_change_dispatch` 0x2005807C | `screen_open` | its number is a screen, not an operating mode |
+| `digital_mode_log_file_io_states_22_37` and two related | `sd_ui_…` | SD card screens; the first saves the settings before a firmware update |
+| `region_is_japan` 0x2003C61C | `region_code_is_1` | no known version of the radio has code 1; Japan and USA are 0 |
+
+The state before is in `ghidra_project/backup-2026-12-31-before-names-3/` (not in git). No function or comment was lost.
 
 The scripts and address lists are in `scratch/coverage/` (not in git).

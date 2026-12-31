@@ -381,18 +381,31 @@ decompiled the whole chain this session (full evidence trail in
 [notes/diode-matrix-history.md](diode-matrix-history.md)'s 10th-session entry — this section is the
 condensed reference).
 
-**Trigger chain**: pressing "Partial Reset"/"All Reset" in the touchscreen list-widget (same generic
-infrastructure `notes/ui-menu.md` documents) shows a confirm dialog (`ui_show_message_dialog`, message IDs
-`0x57`/`0x59` respectively, resolved via the confirm-string table at `0x2032c91c`, 76-byte stride, indexed by
-message ID — also home to `0x54` "Reset All Edges?" and the generic, reused `0x52` "Reset to the default
-settings?"). On confirm, each writes a value (`3` for Partial, `5` for All — Partial's write directly traced
-to `*0x20390310 = 3` via `FUN_2002b818`; All's path to writing `5` into the same shared variable not traced to
-a single instruction) into a "system mode request" byte that turns out to be the *same* variable
-`system_mode_request_dispatch` (`0x2002a6b8`, already documented in `notes/kernel-rtos-history.md`'s 30th
-session) polls and switches on. Its `case 3`/`case 5` each write an EEPROM record (tag `16000`) and then call
-**`FUN_2002a4c8(reset_type)`** — `0` for Partial, `1` for All — the real bulk-reset function. (1.43 adds an argument, see [[firmware-versions]].)
+**Trigger chain** (corrected 2026-12-31, ✅ live: screenshots of the dialogs, and which code ran after each):
 
-**The defaults table**: `FUN_2002a4c8` calls `FUN_2003ddd4(reset_type)`, which loops all 326 item codes
+| | Partial Reset | All Reset |
+|---|---|---|
+| Row on the RESET screen | `reset_partial_row_press` 0x20041BF8 | `reset_all_row_press` 0x20041C5C |
+| Dialogs | 0x58 "Partial Reset?" | 0x56 "All Reset? Carefully read the next caution.", then 0x57 "Clears all settings and memories." |
+| Mode request (0x20390310) | 5 | 3 |
+| Runs | `reset_partial_run` 0x2002A678 | `reset_all_run` 0x2002A698 |
+| EEPROM 0x3E80 meanwhile | the text "Partial" | FF bytes |
+| `factory_reset_apply_defaults` 0x2002A4C8 with `reset_type` | **1** | **0** |
+| MY CALL afterwards | kept | erased |
+
+Until 2026-12-31 all these names were swapped here and in the Ghidra project. The list table at 0x2018ED48 had been read one row off: each 20-byte
+record is action, query, kind, English label, Japanese label. The code that uses it (0x2003F184) settles that. Also, a dialog's text number
+is in its record (0x2018B8F0, 16 bytes each, at +6) and is not the dialog number. (1.43 adds an argument to 0x2002A4C8, see [[firmware-versions]].)
+
+**An All Reset also happens without the menu** (✅ live, all of them erased MY CALL):
+
+- `CLEAR` and `V/M` held at power-on, as the manual says (`boot_all_reset_keys_are_held` 0x2002AEB4).
+- CI-V `1A D0` ([civ-hidden-commands.md](civ-hidden-commands.md)).
+- **At power-on after a diode change that changes the receive range.** `diode_matrix_cold_boot_init` compares the receive band table for the diodes stored
+  in EEPROM 0x3E44 with the one for the diodes found. Tried: a stored value that differs in bit 0, and one with all bits set, gave the reset; bits 6, 17 and 21 alone didn't.
+  So save the settings to the SD card before changing diodes.
+
+**The defaults table**: `factory_reset_apply_defaults` calls `FUN_2003ddd4(reset_type)`, which loops all 326 item codes
 (`0`–`0x145`) calling `FUN_2003dcc0(item_code, reset_type)`. `FUN_2003dcc0` indexes a **64-byte-stride,
 326-entry table at `0x20190ecc`** (the same base address this file's own confirmed 13-row band-edge min/max
 table already uses, there as `DAT_2000f0c4` — one canonical per-item-code record table serving both roles) —
@@ -409,39 +422,20 @@ come back in:
 | `0x22` | region_code == 0 (`diode_region_code_lookup(...) == 0`) | `3` |
 | `0x32` | region_code == 0 | `1` |
 | `0x79` | region_code == 0 | `0x6c` (108) |
-| `0x4b` | Partial reset only (`reset_type == 0`) | copied from a live-mirror byte, not the table — not traced further |
+| `0x4b` | All Reset only (`reset_type == 0`) | copied from a live-mirror byte, not the table — not traced further |
 
 None of the six checked item codes' gating tests bits 10/11/12/13/14 (D408/D411/D414/D417/D420) — see those
 diodes' rows above; this is a genuinely new code path and it reconfirms, rather than merely repeats, the
 existing negative result for all five.
 
-**A seventh, `reset_type`-gated (not diode/region-gated) special case, found later while tracing
-`SET → DISPLAY → MY CALL` for `notes/ui-menu.md`/`qemu-machine/`'s own boot-splash investigation**:
-`FUN_2003dcc0`'s own outer condition for applying the *normal* table-default copy is
-`(reset_type == 0) || (item_code != 0x71 && (item_code - 0x8f) unsigned > 0x67)` — i.e. for
-`reset_type == 1` (All reset), item `0x71` (`MY CALL`, confirmed live-value pointer `0x203de53c` —
-see `notes/ui-menu.md`) and the whole item-code range `0x90`-`0xf6` are skipped entirely (left
-untouched), while for `reset_type == 0` (Partial reset) every item in that range, including `0x71`,
-gets its normal default applied like anything else. **Read literally against this section's own
-already-confirmed `0`=Partial/`1`=All labelling, that means All Reset preserves the configured
-callsign and Partial Reset clears it — backwards from the intuitive expectation** (a full/all reset
-wiping personal identity info, a partial reset leaving it alone). Not resolved — either real hardware
-genuinely behaves this way (worth checking against the operating manual's own reset-scope table, pp.
-14-3/14-4, next time it's in hand) or the `0`/`1` reset-type labelling itself needs re-verifying. The
-`0x90`-`0xf6` range hasn't been individually characterized item-by-item; `0x71` is the only one
-identified by name so far.
+**What a Partial Reset leaves alone** (`reset_type` 1): item `0x71` (MY CALL) and items `0x8f`–`0xf6` keep their values, and the memory channels, preset memories,
+CW keyer memories and the User Band Edges aren't touched. An All Reset sets all of them back. The manual (p. 14-4) lists the same as kept: memory channels, MY Call,
+Memory Keyer, RTTY memory, User Band Edge, REF Adjust (item `0x4b`), Fixed Edges and PRESET memory. So `0x8f`–`0xf6` should be the RTTY memories and Fixed Edges 🟡 (not gone
+through one by one). The contradiction noted here earlier came from the swapped labels.
 
 **"Reset All Edges" (User Band Edge screen)** — the callback `user_band_edges_reset_callback` (`0x2003fc30`)
 loads the default list with `tx_band_table_working_load` (`0x2003c20c`) into the 30 low/high pairs at `0x203de24c`.
 The button at `0x2003331c`, described here before as this reset, asks "Delete all memo pads?" ✅ code.
-
-**Not found this session**: the hardware `CLEAR`+`V/M`-at-power-on forced-reset path the manual also
-documents. `cold_boot_hw_init` does run three real, already-documented (`notes/kernel-rtos.md`, 30th session)
-boot-time button-combo checks (`boot_check_mode1_combo`/`_mode5_combo`/`_challenge_response`) right where
-the reset-request variable gets zero-initialized at cold boot, but all three are **service-mode entry**
-combos (`MENU`+`FUNCTION`+shorted REMOTE jack, and two others) — not `CLEAR`+`V/M`, and none of them touch the
-Partial/All-Reset variable. Genuinely not located this session, not just unconfirmed — open for a future
-session or JTAG.
 
 ## 4630 kHz "Emergency Communication Mode" / Tuner — real feature, full chain traced, D420 confirmed as its gate (11th-16th sessions)
 
@@ -460,12 +454,11 @@ a genuine, named, JP-flavored firmware feature (非常通信モード/"Emergency
 bilingual strings at `~0x2032a000`/`~0x2035axxx`), not a coincidental string match.
 
 **Full UI→commit chain, real code, ARM-ground-truth-verified**:
-- Both warning dialogs (`0x5a` 4630kHz, `0x5b` Tuner) share one OK-callback,
-  `emergency_screen_warning_ok_callback` (`0x20041cd0`), which just sets a "confirmed" flag.
-- The actual commit happens at the separate "Restart to Set" tap: `emergency_mode_restart_commit`
-  (`0x2000de64`) reads the pending 0/1 value, writes it to `0x2039021d`/`e` (the live checkbox-state
-  bytes), and calls `FUN_2002b818(4)` — the same "system mode request" mechanism Partial/All Reset use
-  with values 3/5 — which sets mode-request value 4.
+- 4630kHz: `emergency_4630khz_row_press` (`0x20041c9c`) shows dialog `0x59`, whose OK (`0x20041c70`) ticks the box (`0x2039021d`).
+- Tuner: `emergency_tuner_row_press` (`0x20041cfc`) shows dialog `0x5a` (with the 50 W limit) or `0x5b` (without), whose OK (`0x20041cd0`) ticks
+  the box (`0x2039021e`).
+- `<<Restart to SET>>`: `emergency_restart_row_press` (`0x20041d54`) requests mode 4. (These names were one row off until 2026-12-31.)
+- The function at `0x2000de64`, described here before as the commit behind that row, is the CI-V command `1A D1`: it writes the 4630 kHz choice and requests mode 4.
 - `system_mode_request_dispatch`'s mode-4 branch (already documented, `notes/kernel-rtos-history.md`'s
   30th session) commits the pending value into persistent status bits at `0x203de175` (bit 3 = 4630kHz,
   bit 2 = Tuner — the byte that also drives `FUN_2009060c`'s status-bar "4630kHz / TUNER" indicator, whose
@@ -504,7 +497,7 @@ case in the gate and is therefore always included, unconditionally) — both ind
 down via the checkbox-state-byte identity in `settings_list_item_kind_renderer` (`0x20042458`), the
 per-item kind-based renderer found the session before the walker. The Emergency screen's own registry
 category (`0x22`, 3 items: `val`=5/6/7) is tied to this specific screen by two convergent, non-inferential
-matches (`settings_list_builder(0)` is called directly from `emergency_screen_warning_ok_callback`; the
+matches (`settings_list_builder(0)` is called directly from `emergency_tuner_warning_ok`; the
 item shape matches indices 5/6 exactly) rather than a literal string/label xref — strongly evidenced, the
 one honest gap left in an otherwise fully byte-verified chain. Why 16 sessions of `references_to` sweeps
 missed this: the walker's own key pointers are compile-time-fixed into a shared "current settings screen"
@@ -603,10 +596,7 @@ reference) and its own history file — summarized here for the diode-matrix-spe
    searches" above; final answer needs JTAG (see [[hardware-debug-access]]).
 9. ~~Partial reset seems to wipe the User Band Edges, against the manual~~ — **RESOLVED 2026-12-31**: the 11
    entries cleared at `0x20045800` are the memo pads, not band edges.
-10. **10th session.** The hardware `CLEAR`+`V/M`-held-at-power-on forced-reset path the manual documents
-    was not found. The three real boot-time button-combo checks in `cold_boot_hw_init` are all
-    **service-mode entry** combos, not this one, and none touch the Partial/All-Reset request variable.
-    Genuinely unfound, not just unconfirmed — a real target for a future session or JTAG.
+10. ~~The `CLEAR`+`V/M` reset at power-on~~ — **RESOLVED 2026-12-31**: `boot_all_reset_keys_are_held` (`0x2002aeb4`), tried live, see the reset section.
 11. ~~D420's role~~ — **RESOLVED, 16th session.** Found the settings-list walker
     (`settings_list_builder`) and its per-item filter chain down to `settings_item_diode_region_gate`,
     which tests D420 (bit 14, `0x4000`) directly to decide whether the "4630kHz" checkbox is included in

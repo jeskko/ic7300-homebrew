@@ -112,11 +112,14 @@ screen-descriptor render callback is `0x20042f3c` (now `settings_list_page_fill`
 Emergency/Others screens, LOAD OPTION, the firmware-update file list, and so on. Everything below was
 checked this session against decompiles, listings and byte reads of the 1.42 image.
 
+Until 2026-12-31 `screen_open` (`0x2005807c`) was called `operating_mode_change_dispatch` and `screen_table_entry_get` (`0x200576c4`)
+`operating_mode_table_entry_lookup`; older notes and the SDK header still use the first.
+
 **Data, three levels:**
-1. **Operating-mode table** `0x2019add4` (`operating_mode_table_entry_lookup`, 24-byte records, index
+1. **Screen table** `0x2019add4` (`screen_table_entry_get`, 24-byte records, index
    `screen-0x13`). This is a different table from `g_screen_descriptor_table` `0x2018fe24`, which holds the
    names and the render callback. `+4` u16 = **category id**, `+8` = screen-enter callback.
-   `operating_mode_change_dispatch` copies `+4` into `*(u16*)0x20390366`. Screens 0x13–0x67 map to
+   `screen_open` copies `+4` into `*(u16*)0x20390366`. Screens 0x13–0x67 map to
    categories 0x00–0x49 (0xff = not a list screen). **SD CARD = screen `0x2f` → category `0x18`**. Its
    enter callback `0x20057010` only calls `settings_list_builder(0)`.
 2. **`g_settings_category_registry`** `0x201993e0`: 0x4a × `{u32 count; ptr list; u32 flags}`. List
@@ -180,7 +183,7 @@ Labels come from `settings_list_row_label_ptr` (`0x20086000`). For type 3 that i
 - **MULTI push**: command `0x40` → `multi_push_cmd_handler` (`0x20032a44`) → `settings_list_query_row` →
   `settings_list_activate_row(cursor - page)`.
 - **`settings_list_activate_row`** (`0x2003f184`), per type:
-  - type 1 → `operating_mode_change_dispatch(val)`
+  - type 1 → `screen_open(val)`
   - type 2 → `*(u16*)0x20390220 = val`, then dispatch(0x68)
   - **type 3 → `bx` to `catalog[val].action`**, with no arguments (actions read the cursor from
     `*(u16*)0x20390222`)
@@ -189,7 +192,7 @@ Labels come from `settings_list_row_label_ptr` (`0x20086000`). For type 3 that i
   with the no-op action `0x20041b48`.
 
 **Firmware Update, concretely**: catalog idx 18 has action `0x2005dc3c` → `sd_firmware_update_row_impl`
-(`0x2005dba0`) → SD checks → `operating_mode_change_dispatch(0x38)`. The file row on the file-list screen
+(`0x2005dba0`) → SD checks → `screen_open(0x38)`. The file row on the file-list screen
 (screen `0x37`, category `0x1e`, catalog idx 19, action `0x2005dd1c`) goes to
 `sd_firmware_update_file_row_impl` (`0x2005dc4c`), which sets SD-UI state `0x37`. So the update takes two
 taps, not one. This corrects the earlier tap-chain trace in `notes/kernel-rtos.md`; the downstream part of
@@ -279,13 +282,13 @@ progress messages...) goes through this one mechanism.
 Traced for the SDK's app picker (`sdk/loader/`); everything below was checked against the 1.42
 image, and the navigation/restore behaviour was confirmed live.
 
-- **Screen ids** run `0x00`–`0x73`. `operating_mode_change_dispatch` maps anything above `0x73`
+- **Screen ids** run `0x00`–`0x73`. `screen_open` maps anything above `0x73`
   to 0. Ids below `0x13` are the operating screens (main screen etc.); `0x13`+ are menu screens.
 - **Two tables, both indexed by `screen - 0x13`, 0x61 entries each, both packed against other
   data** (no room to append a screen):
-  - `operating_mode_table` `0x2019add4`, 24-byte records: `+4` u16 category (`0xff` = not a
+  - `screen table` `0x2019add4`, 24-byte records: `+4` u16 category (`0xff` = not a
     list screen), `+8` enter callback, `+0x11` flag word the dispatcher tests bit by bit. One
-    code reference (literal at `0x20057e8c`, in `operating_mode_table_entry_lookup`); the table
+    code reference (literal at `0x20057e8c`, in `screen_table_entry_get`); the table
     is followed directly by other data at `0x2019b6ec`.
   - **`g_screen_descriptor_table`** `0x2018fe24`, 24-byte records: `+0` render callback
     (`settings_list_page_fill` `0x20042f3c` for SET-style lists), `+8` English title, `+0xc`
@@ -424,13 +427,8 @@ specifically — `MY CALL`, `FILE NAME`, `MEMORY NAME`, `Fixed Edges`, and 7 oth
   `0x20059450`) — `references_to` on the resolved address only finds code going through one specific
   cell, not sibling cells holding the identical value. A raw pointer-value byte search finds all
   aliases. Same class of gotcha as `notes/memory-map.md`'s SVD-xref caveat.
-- **Unresolved discrepancy against the manual**: `reset_apply_item_default` (`0x2003dcc0`) skips item
-  `0x71` (MY CALL) — and item codes `0x90`-`0xf6` — when `reset_type != 0`. Per `notes/diode-matrix.md`'s
-  confirmed `0`=Partial/`1`=All labelling, this means **All Reset preserves MY CALL, Partial Reset
-  clears it** — the opposite of intuition (a full reset wiping identity info, a partial reset leaving it
-  alone). Not resolved — either the manual's real behavior really is this counter-intuitive, or the
-  Partial/All `reset_type` mapping needs re-checking. Also flagged in `notes/diode-matrix.md`'s own
-  Factory Reset section.
+- `reset_apply_item_default` (`0x2003dcc0`) leaves item `0x71` (MY CALL) alone in a Partial Reset (`reset_type` 1); an All Reset (0) erases it ✅ live
+  2026-12-31. The labels were swapped here before ([diode-matrix.md](diode-matrix.md)).
 
 Ghidra renames: `text_entry_session_init` (`0x2001acec`), `text_entry_session_open` (`0x2001ad80`),
 `text_entry_open_generic_field` (`0x20040de4`), `text_entry_commit_generic_field` (`0x20040e28`),

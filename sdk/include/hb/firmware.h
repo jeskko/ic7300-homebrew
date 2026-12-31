@@ -141,6 +141,7 @@ struct fw_screen_descriptor {           /* g_screen_descriptor_table, indexed by
 /* Per-category saved list cursor (EEPROM-backed region 2). */
 #define fw_saved_cursor(cat)    (*(volatile uint32_t *)(0x203de4cc + 0x288 + (cat) * 4))
 
+/* Opens a screen by its id. The name is an old misreading (it has nothing to do with the operating mode), kept for existing apps. */
 #define fw_operating_mode_change_dispatch FW_FN(0x2005807c, void, (unsigned screen))
 
 /* Stock placeholder row: non-selectable, no-op action. */

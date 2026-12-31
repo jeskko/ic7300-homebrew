@@ -3495,3 +3495,48 @@ path above also calls unconditionally.
    preserves User Band Edge. Not reconciled: either something else restores/skips this specifically for
    Partial reset (not found), the call is gated on something upstream of what was traced, or the manual's
    wording and the firmware's real behavior simply don't match. Worth a fresh, targeted look.
+
+
+## Replaced 2026-12-31: Partial and All Reset were swapped
+
+The text below was in `diode-matrix.md`. Its labels are wrong; see there for the corrected version and the live test.
+
+**Trigger chain**: pressing "Partial Reset"/"All Reset" in the touchscreen list-widget (same generic
+infrastructure `notes/ui-menu.md` documents) shows a confirm dialog (`ui_show_message_dialog`, message IDs
+`0x57`/`0x59` respectively, resolved via the confirm-string table at `0x2032c91c`, 76-byte stride, indexed by
+message ID — also home to `0x54` "Reset All Edges?" and the generic, reused `0x52` "Reset to the default
+settings?"). On confirm, each writes a value (`3` for Partial, `5` for All — Partial's write directly traced
+to `*0x20390310 = 3` via `FUN_2002b818`; All's path to writing `5` into the same shared variable not traced to
+a single instruction) into a "system mode request" byte that turns out to be the *same* variable
+`system_mode_request_dispatch` (`0x2002a6b8`, already documented in `notes/kernel-rtos-history.md`'s 30th
+session) polls and switches on. Its `case 3`/`case 5` each write an EEPROM record (tag `16000`) and then call
+**`FUN_2002a4c8(reset_type)`** — `0` for Partial, `1` for All — the real bulk-reset function. (1.43 adds an argument, see [[firmware-versions]].)
+
+
+### The passage about MY CALL, also replaced 2026-12-31
+
+**A seventh, `reset_type`-gated (not diode/region-gated) special case, found later while tracing
+`SET → DISPLAY → MY CALL` for `notes/ui-menu.md`/`qemu-machine/`'s own boot-splash investigation**:
+`FUN_2003dcc0`'s own outer condition for applying the *normal* table-default copy is
+`(reset_type == 0) || (item_code != 0x71 && (item_code - 0x8f) unsigned > 0x67)` — i.e. for
+`reset_type == 1` (All reset), item `0x71` (`MY CALL`, confirmed live-value pointer `0x203de53c` —
+see `notes/ui-menu.md`) and the whole item-code range `0x90`-`0xf6` are skipped entirely (left
+untouched), while for `reset_type == 0` (Partial reset) every item in that range, including `0x71`,
+gets its normal default applied like anything else. **Read literally against this section's own
+already-confirmed `0`=Partial/`1`=All labelling, that means All Reset preserves the configured
+callsign and Partial Reset clears it — backwards from the intuitive expectation** (a full/all reset
+wiping personal identity info, a partial reset leaving it alone). Not resolved — either real hardware
+genuinely behaves this way (worth checking against the operating manual's own reset-scope table, pp.
+14-3/14-4, next time it's in hand) or the `0`/`1` reset-type labelling itself needs re-verifying. The
+`0x90`-`0xf6` range hasn't been individually characterized item-by-item; `0x71` is the only one
+identified by name so far.
+
+
+### The Emergency handlers, also replaced 2026-12-31
+
+- Both warning dialogs (`0x5a` 4630kHz, `0x5b` Tuner) share one OK-callback,
+  `emergency_screen_warning_ok_callback` (`0x20041cd0`), which just sets a "confirmed" flag.
+- The actual commit happens at the separate "Restart to Set" tap: `emergency_mode_restart_commit`
+  (`0x2000de64`) reads the pending 0/1 value, writes it to `0x2039021d`/`e` (the live checkbox-state
+  bytes), and calls `FUN_2002b818(4)` — the same "system mode request" mechanism Partial/All Reset use
+  with values 3/5 — which sets mode-request value 4.

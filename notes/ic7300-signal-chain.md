@@ -231,7 +231,7 @@ listed above turns out to be exactly what's used, not a red herring) — found b
 against `scratch/r01an5093ej0170-rza1-swpkg`'s `INTC_ID_IRQ7=39`), cross-checked independently by a
 direct search for a `PPR1` (`g_ppr_register_base+4`) bit `0x80` test. Three functions, all renamed in
 Ghidra:
-- **`power_state_pwrk_wait_and_bringup`** (`0x20029ca4`) — the actual wait-for-power-key-press loop
+- **`power_state_pwrk_wait_and_bringup`** (`0x20029ca4`; since 2026-12-31 two functions: `power_off_shutdown_and_wait_pwrk` there, which jumps to `power_on_pwrk_wait_and_bringup` `0x20029914`) — the actual wait-for-power-key-press loop
   (`0x20029918`): busy-waits on `PPR1` bit `0x80` (`P1_7`/`PWRK`) reading `0` (active-low, plain
   pull-up + switch-to-ground). On press, sets a status byte (`DAT_2002a0dc+6` = 1), brings up the
   front-panel/SCIF1 drivers, arms the release-detect interrupt, then runs a CI-V/SCIF1 servicing loop

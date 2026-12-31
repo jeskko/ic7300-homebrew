@@ -89,7 +89,7 @@ FACTORY_BASE = Path(__file__).resolve().parent / "eeprom_factory_defaults.bin"
 def build(output_path: Path, size: int = DEFAULT_SIZE, pwrk_hold: bool = False,
           cal_image: Path | None = None) -> None:
     # 2026-09-24: start from the firmware's own factory defaults (captured by
-    # tools/capture_factory_eeprom.py via a real All Reset), so every setting -- CI-V address
+    # tools/capture_factory_eeprom.py via a real Partial Reset, without memories and band edges), so every setting -- CI-V address
     # 0x94, etc. -- has its real default instead of 0. ENTRIES then only pin what the boot
     # path needs (they already agree with the factory image; kept for documentation).
     data = bytearray(FACTORY_BASE.read_bytes()[:size]) if FACTORY_BASE.exists() else bytearray(size)

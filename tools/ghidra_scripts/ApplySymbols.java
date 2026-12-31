@@ -1,6 +1,7 @@
 // Applies a names file (address, name, comment; tab-separated) from tools/symbols/ to the open program.
 // Existing names and comments are kept: where a name is already set, the new one is added as a second label.
 // Only lines in the "wrong names" section replace a name, and only if it is still the one in the fourth column.
+// Lines in the "corrected comments" section go in front of the comment that is there.
 // Argument: the names file. Undo is one step.
 //@category ICOM
 import ghidra.app.script.GhidraScript;
@@ -12,16 +13,23 @@ public class ApplySymbols extends GhidraScript {
   public void run() throws Exception {
     String file=getScriptArgs().length>0?getScriptArgs()[0]:askFile("Names file","Apply").getPath();
     SymbolTable S=currentProgram.getSymbolTable(); FunctionManager F=currentProgram.getFunctionManager(); Listing L=currentProgram.getListing();
-    int before=count(), named=0, second=0, same=0, data=0, noted=0, missing=0, renamed=0; boolean funcs=true, wrong=false;
+    int before=count(), named=0, second=0, same=0, data=0, noted=0, missing=0, renamed=0; boolean funcs=true, wrong=false, fix=false;
     for(String l:Files.readAllLines(Paths.get(file))){
       if(l.startsWith("#")){
+        fix=l.equals("# corrected comments");
         if(l.equals("# functions")){ funcs=true; wrong=false; }
         else if(l.equals("# wrong names")) wrong=true;
         else if(l.startsWith("# variables")){ funcs=false; wrong=false; }
         continue;
       }
       String[] p=l.split("\t",-1); if(p.length<2) continue;
-      Address a=toAddr(Long.parseLong(p[0],16)); Function f=F.getFunctionAt(a); Symbol s=S.getPrimarySymbol(a);
+      Address a=toAddr(Long.parseLong(p[0],16));
+      if(fix){
+        String old=L.getComment(CodeUnit.PLATE_COMMENT,a);
+        if(old==null||!old.startsWith(p[2])){ L.setComment(a,CodeUnit.PLATE_COMMENT,old==null?p[2]:p[2]+"\n\n"+old); noted++; }
+        continue;
+      }
+      Function f=F.getFunctionAt(a); Symbol s=S.getPrimarySymbol(a);
       if(S.getSymbol(p[1],a,currentProgram.getGlobalNamespace())!=null){ same++; continue; }
       if(wrong){
         Symbol o=S.getSymbol(p[3],a,currentProgram.getGlobalNamespace()); String old=L.getComment(CodeUnit.PLATE_COMMENT,a);

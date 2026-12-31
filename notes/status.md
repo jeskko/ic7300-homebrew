@@ -46,9 +46,9 @@ live-tested in the emulator.
   ([hardware-debug-access.md](hardware-debug-access.md)).
 - RZ/A1H peripheral SVD imported into Ghidra (70 peripherals, real register names/structs).
 - Coverage measured 2026-12-31: a quarter of Icom's own code is named or noted; the 1,000 functions missing in Ghidra were added, and about 100 of Icom's
-  functions have no caller. Of the 1,453 functions that ran in the emulator without a name, all but 28 are named now, with 493 variables, in
+  functions have no caller. Of the 3,771 that ran in the emulator, all but 33 are named now (745 names in the list are only likely), with 544 variables, in
   [main_142.tsv](../tools/symbols/main_142.tsv) ([code-coverage.md](code-coverage.md))
-- 79 % of Icom's functions have run in the emulator (3,623 of 4,615; 39 % before), 1,799 of them still unnamed. Hidden CI-V commands, among them reading and writing the
+- 79 % of Icom's functions have run in the emulator (3,771 of 4,763; 39 % before). Partial and All Reset were swapped in the notes until 2026-12-31, corrected and tried live ([diode-matrix.md](diode-matrix.md)). Hidden CI-V commands, among them reading and writing the
   calibration over USB, hidden power-on keys and the limit of the USB scope data: [civ-hidden-commands.md](civ-hidden-commands.md)
 
 ## Multi-CPU images
