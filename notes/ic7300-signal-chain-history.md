@@ -231,3 +231,24 @@ Text replaced in the main note:
 
 Cause: the test EEPROM had no user transmit band edges (0x1798), so every frequency was outside them. Bias values (0x94-0x96) were suspected first and ruled out:
 transmit works with them at zero. Found by copying regions of a firmware-initialised EEPROM into the test image one at a time.
+
+## Moved from ic7300-signal-chain.md, 2026-12-31 (outdated)
+
+**Conclusion**: the main CPU sets `DRESD` (`P2_6`) as a plain GPIO output, drives it LOW once at boot/wake,
+and **never touches it again** — there is no reset-pulse or write-protect-toggle sequence anywhere in the
+traced firmware. **Polarity resolved (14th session)**: user re-checked the schematic and confirmed
+`DRESD` lands on DSP (`IC901`, TMS320C6745) pin 146, labeled `\RESET` — the backslash is the schematic's
+own active-low notation, so this is unambiguously the DSP's reset input (not, as first transcribed,
+pin 145 — corrected here). **LOW means the DSP is held in reset**, and the same net's other leg
+write-protects the neighbor `EN25QH32A` flash — both asserted together, permanently, by this firmware.
+
+**Important scoping caveat**: this whole mechanism sits on `power_state_pwrk_wait_and_bringup`, one of
+two branches `power_state_dispatch`'s (renamed from `FUN_2002b29c`) power-state dispatcher chooses
+between — the other is `cold_boot_mode_dispatch` → `cold_boot_hw_init`, the RIIC2/EEPROM path where
+`qemu-machine`'s emulation currently traps (see `qemu-machine/README.md`). A genuine cold power-on takes
+the `cold_boot_hw_init` branch and never reaches this PWRK-wait loop at all — it's specifically the
+warm/standby-wake path, taken when the CPU is already running and software must poll for the button
+press rather than have hardware bring-up proceed unconditionally. So the emulator isn't "close" to this
+point in the sense of sequential progress along one boot path; it's on the *other* branch entirely, and
+getting the emulator here would need forcing the dispatcher's `bVar8`/`*DAT_2002b4d4` condition down the
+warm-wake side rather than just running further.

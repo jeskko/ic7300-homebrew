@@ -134,7 +134,7 @@ what this region turned out to be.
 present, byte-for-byte, at `body.bin`'s very entry point and still at `kernel_start`'s entry) but is
 **zeroed out by the time `cold_boot_hw_init` starts** — i.e., wiped during kernel/RTOS bring-up, well before
 `main_idle_loop` ever runs. Traced (not fully, but far enough to be useful) to `kernel_start` →
-`FUN_20186d2c` → `FUN_20188574`, a lazy memory-manager init routine whose own plate comment already
+`osKernelInitialize` (0x20186d2c) → `svcKernelInitialize` (0x20188574), a lazy memory-manager init routine whose own plate comment already
 correctly identified it as matching `R_OS_InitMemManager`'s shape; it initializes a heap starting at
 `DAT_201885e0` = `0x20416198` with a `size` field read from `0x20336054` = `0x9f88` (~40 KB) — too small on
 its own to explain reaching `0x20395b18` or beyond, so this specific pool isn't the full story, but it
@@ -167,14 +167,12 @@ sweep) — not the same as "confirmed safe all the way to `0x209fffff`."
   each time the hook fires is still the design (first cut: a fixed path, e.g. `C:\IC-7300\APP.BIN`, fixed
   max size well under budget — 64 KB placeholder) into RAM **at or above the newly-confirmed-safe
   `0x20600000`+ region** (not `0x20500000` — see the correction above). This is the actual "install an app =
-  drop a file on the SD card, no reflash" ergonomics `roadmap.md`'s reframing promised. **Not yet built** —
-  `civ-hello-world`'s payload is baked in, not SD-loaded; this is the next real increment.
+  drop a file on the SD card, no reflash" ergonomics `roadmap.md`'s reframing promised. **Built:**
+  `sdk/loader/` does this.
 - Loaded via `file_rpc_post_command` (`0x200bc048`) commands `6` (open) / `0x13` (read-at-offset) — this
   primitive is a cross-task RPC (consumed by the separate `sdcard_file_rpc_dispatch_task`), so it's safe
   to call from either candidate hook context, not just from inside `sd_menu_dispatch_task`.
-- **Still open**: `file_rpc_post_command`'s command catalogue (`sdk/api/filesystem.md`) doesn't yet
-  document a "close" ID (`6`/`9`/`0x13`/`0x17` known) — needed before this leaks a handle on every run; a
-  single manually-triggered test can tolerate the leak, a real feature can't.
+- **Closed:** the close job is `0x10` ([`api/filesystem.md`](api/filesystem.md)).
 - **Superseded**: the earlier "`ram_placeholder` execute-permission" open item assumed the wrong region was
   even the right place to check — moot now, since live testing already proves code executes correctly once
   placed somewhere the region isn't being overwritten (RAM there is demonstrably executable; the failure
@@ -294,6 +292,7 @@ maintenance fix is unverified on real hardware; `homebrew-apps-menu`'s catalog i
 truncated byte by one unrelated consumer (confirmed harmless in the 1.42 image checked, but
 version-dependent); the registry/catalog patch's cursor state persists to EEPROM (confirmed benign
 against stock firmware, but a real persistent side effect).
+(The catalog index was not harmless: it gave bogus QUICK menu entries. Fixed 2026-12-30, loader patch 5.)
 
 Each example's own README has the fuller per-file writeup and its own regression-test confirmation.
 
@@ -339,7 +338,7 @@ borrowed dialog); the list below still applies to it unless marked.
 - **App SDK** — started (loader v1: C apps, versioned ABI, blocking UI calls; ABI v3 2026-09-25: 1 MB region + 448 KB heap).
   Multiple apps are done too (`\homebrew\*.BIN` + a picker, at most 14). Not yet done:
   per-app metadata (display name, icon, version) beyond the file name.
-- Minor: `operating_mode_change_dispatch` (`0x2005807c`) was flagged mid-trace as a strong candidate for
+- Minor: `screen_open` (old name `operating_mode_change_dispatch`, `0x2005807c`) was flagged mid-trace as a strong candidate for
   `notes/ui-menu.md`'s own long-standing "final hand-off" mystery — not chased here, noted for whoever
   picks that specific thread back up.
 - Closed, checked negative: the `0x2019b70c` SD-UI state table has no dead/unused entry — don't re-sweep it.

@@ -35,8 +35,8 @@ fact.
 
 ## The region_code mapping — fully resolved this session
 
-`region_code` (0-7) is computed by `diode_region_code_lookup` (`FUN_2003bca8`/`FUN_2003c0ec`, entry
-`0x2003bca8`) from 4 diodes only — **D404** (weight 8), **D407** (weight 4), **D410** (weight 2), **D413**
+`region_code` (0-7) is computed by `diode_region_code_lookup` (`FUN_2003bca8`, called from
+`region_band_tables_build` `0x2003c0ec`) from 4 diodes only — **D404** (weight 8), **D407** (weight 4), **D410** (weight 2), **D413**
 (weight 1), 1 = diode present:
 
 ```c
@@ -86,8 +86,8 @@ and **D423** layered on top of this same base region_code=0 table, not by a uniq
 ## Per-region_code band tables (raw ROM, before diode overlays)
 
 TX table selector: `tx_band_table_ptrs_by_region_code` (`0x20198a20`, 8 pointers, one per `region_code`).
-RX table selector: `rx_band_table_ptrs_by_region_code` (`0x20198a00`). Selection logic: `FUN_2003be94`
-(TX)/`FUN_2003bd80` (RX), confirmed to index purely by `region_code` — see `notes/diode-matrix.md`'s
+RX table selector: `rx_band_table_ptrs_by_region_code` (`0x20198a00`). Selection logic: `tx_band_table_build` (0x2003be94)
+(TX)/`rx_band_table_build` (0x2003bd80) (RX), confirmed to index purely by `region_code` — see `notes/diode-matrix.md`'s
 17th-session section for the full trace. All values below hand-decoded directly from ROM bytes, independently
 cross-checked (not taken from any single tool's summary).
 
@@ -128,9 +128,9 @@ derivations live in `notes/diode-matrix.md`; summarized here for a single refere
 |---|---|---|
 | **D401** | present, all variants | Allows everything above 30 MHz. If absent, no receive or transmit there; the bands below 30 MHz don't change (corrected 2026-12-31, live; it said that every frequency becomes valid) |
 | **D402** | **absent**, all documented variants | With D402 absent (the real shipping state), any 40m upper edge strictly between 7.000000-7.300000 MHz gets clamped up to the full 7.300000 MHz — so **region 5 (TPE)'s raw 7.0-7.1 and region 6 (KOR)'s raw 7.0-7.2 both actually ship as 7.0-7.3 MHz**, same as everyone else. The raw-table 7.1/7.2 values above are the pre-clamp numbers, not what real units transmit |
-| **D405** | present, all documented variants | Gates a specific ~5.255 MHz point in the RX range table (`FUN_2003bd80`) — a narrow RX-side edge-inclusion nuance, not a whole-band exclusion (60m 5.255-5.405 MHz TX is confirmed present in every region's raw table above). Exact real-hardware effect on the single 5.255 MHz point not fully pinned down; see `notes/diode-matrix.md` |
+| **D405** | present, all documented variants | Gates a specific ~5.255 MHz point in the RX range table (`rx_band_table_build`) — a narrow RX-side edge-inclusion nuance, not a whole-band exclusion (60m 5.255-5.405 MHz TX is confirmed present in every region's raw table above). Exact real-hardware effect on the single 5.255 MHz point not fully pinned down; see `notes/diode-matrix.md` |
 | **D416** | present, all documented variants | With D416 present, RX for region_code 5/6 (TPE/KOR) switches from their own restrictive/channelized table to the same unrestricted 0.03-74.8 MHz general-coverage table everyone else gets — **so real TPE/KOR units get full general-coverage RX despite their narrower, channelized TX allocations shown above** |
-| **D419** / **D422** | **both present**, all documented variants | `FUN_2003bd34` selects a *third*, separate "continuous coverage" TX range depending on which of these two is present: D419-only → continuous TX 0.1-74.8 MHz; D422-only → continuous TX 1.6-54 MHz. **On real hardware both are always present together**, so neither override fires and the normal per-region_code table above applies — this pair is very likely the mechanism behind the well-known "open TX" hardware mod (physically removing D422 to leave only D419, unlocking continuous 0.1-74.8 MHz TX) |
+| **D419** / **D422** | **both present**, all documented variants | `region_tx_coverage_override_get` (0x2003bd34) selects a *third*, separate "continuous coverage" TX range depending on which of these two is present: D419-only → continuous TX 0.1-74.8 MHz; D422-only → continuous TX 1.6-54 MHz. **On real hardware both are always present together**, so neither override fires and the normal per-region_code table above applies — this pair is very likely the mechanism behind the well-known "open TX" hardware mod (physically removing D422 to leave only D419, unlocking continuous 0.1-74.8 MHz TX) |
 | **D420** | JP-only (`#01`) | Gates visibility of the JP-exclusive "4630kHz" Emergency-mode checkbox (forces CW-only TX on 4630 kHz) — checked directly (20th session) against the band-edge/table-selection chain below: no test of this diode exists anywhere in it |
 | **D423** | JP-only (`#01`) | Master gatekeeper for a large set of region-conditional menu items/features (`is_feature_enabled_for_region`) plus the factory-reset display-language default — also checked directly (20th session) against the band-edge chain: no test of this diode there either |
 | **D417** | EUR/ITR/ESP only (`#03`/`#05`/`#06`) | **Checked directly this session and ruled out as a band-table gate of any kind** (see below) — its actual function is still unknown |
@@ -186,8 +186,8 @@ one (`3.662-3.687` here vs. JARL's currently published `3.680-3.687`) differs on
 (possibly an older JARL revision or an Icom-internal margin, not independently dated). The missing 60m
 band and the 7.0-7.2 MHz 40m cap both match Japan's real allocations too.
 
-**Not gated by D420/D423 at the table-selection layer**: `FUN_2003c20c` (loads this table) branches
-purely on `is_region_code_zero()`; `FUN_2003c0ec` (builds the "live" TX/RX tables) uses only
+**Not gated by D420/D423 at the table-selection layer**: `tx_band_table_working_load` (0x2003c20c) (loads this table) branches
+purely on `is_region_code_zero()`; `region_band_tables_build` (0x2003c0ec) (builds the "live" TX/RX tables) uses only
 `region_code` plus D401/D402/D405/D416 — no D420/D423 test anywhere. The table loads into a *separate*
 scratch buffer (`DAT_2003c840`, `0x203de24c`), identically for USA and JAP, whenever `region_code==0`.
 **That buffer is the User Band Edge list** (found 2026-12-31): "Band Edge Beep" set to "ON (User)" or "ON (User) & TX Limit"
@@ -198,9 +198,10 @@ So the narrow Japanese table is only the default content of the user's own list 
 - **`classify_frequency_to_band`** (`0x20013218`) is a single, widely-used classifier (21 call sites via
   `references_to`, including the user-band-edge setter and a general frequency-validity checker) that
   underlies real, broad frequency validation everywhere in the firmware — its default mode classifies
-  against the live TX-table buffer `FUN_2003c0ec` builds (`0x203d9ff4`); a second mode classifies against
-  the JP-narrow buffer (`0x203de24c`) instead.
-- The JP-buffer mode has exactly one real caller: **`band_edge_beep_check_and_fire`** (`0x20017830`,
+  against the live TX-table buffer `region_band_tables_build` builds (`0x203d9ff4`); a second mode classifies against
+  the User Band Edge buffer (`0x203de24c`, the JP-narrow default) instead. That mode is also used by the
+  transmit check `freq_is_out_of_band` (`0x200132f0`) when Band Edge Beep is "ON (User) & TX Limit" 🟢.
+- In the beep path, the buffer mode is used by **`band_edge_beep_check_and_fire`** (`0x20017830`,
   called from a per-tuning-tick VFO-frequency-change handler), Icom's real **"Band Edge Beep"** menu
   feature (confirmed via two "Band Edge" ROM strings) — it beeps (`FUN_2000a17c(6)`/`(7)`, a confirmed
   beep-pattern player) when the current frequency's classification changes across two successive calls.
@@ -214,7 +215,7 @@ So the narrow Japanese table is only the default content of the user's own list 
 
 **Closed**: by factory default, Band Edge Beep on any `region_code=0` unit — USA or JAP, undifferentiated
 — beeps against Japan's real JARL-matching narrow band segments rather than the plain contiguous
-USA-shaped table, because both the beep-mode default and the JP-table selection key off the identical
+USA-shaped table, and blocks transmit outside them ✅ ([calibration.md](calibration.md)), because both the beep-mode default and the JP-table selection key off the identical
 `region_code == 0` test. **D420 and D423 play no role anywhere in this chain.** The user can change the
 setting away from mode 3 via the normal settings UI like any other item — this is a factory default, not
 a hard-coded permanent state. Full narrative (the multi-session search for the flag's writer, including a

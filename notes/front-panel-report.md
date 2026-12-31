@@ -43,8 +43,8 @@ scanners diff against to find what changed.
 | 0x1b | TWIN PBT inner | u8 counter | consumer 0x200194a0, clamped ±15/read | ✅ |
 | 0x1c | TWIN PBT outer | u8 counter | same consumer | ✅ |
 | 0x1d | MULTI | u8 counter (also RIT/ΔTX — there's no separate RIT knob) | consumer 0x20018ed0 | ✅ |
-| 0x1e | AF pot | u8, 0..255 absolute | `FUN_2006ca3c` → `FUN_2006c8b0` | ✅ |
-| 0x1f | RF/SQL pot | u8, 0..255 absolute | `FUN_2006ca3c` → `FUN_2006c7e8`; pickup mode `FUN_2006c950` needs ≥10 counts movement when flags 0x203902d4/…fe/…d5 are set | ✅ |
+| 0x1e | AF pot | u8, 0..255 absolute | `front_pots_poll` (0x2006ca3c) → `af_gain_level_set` (0x2006c8b0) | ✅ |
+| 0x1f | RF/SQL pot | u8, 0..255 absolute | `front_pots_poll` → `rfsql_pot_apply` (0x2006c7e8); pickup mode `front_pot_change_gate` (0x2006c950) needs ≥10 counts movement when flags 0x203902d4/…fe/…d5 are set | ✅ |
 
 ## 3. RF/SQL and squelch (live-verified) ✅
 
@@ -97,10 +97,10 @@ the table itself is ✅ even though most individual byte.bit → key-name pairin
 | 0x1a | MULTI push | 0x10.2 | 0x40 |
 | 0x1b | M.SCOPE | 0x0d.5 | 0x21 |
 | 0x1c | FUNCTION | 0x0d.4 | 0x1d |
-| 0x1d/0x1e | synthetic touch-press / touch-hold | — | from `FUN_20064944` |
+| 0x1d/0x1e | synthetic touch-press / touch-hold | — | from `touch_input_poll` (0x20064944) |
 | 0x1f–0x22 | external keypad 1–4 | 0x11.5 / 0x11.4 / 0x11.3 / 0x11.2 | gated by settings 0x203de4cc+0x55/56/57 |
-| 0x23/0x24 | auto-repeat M-CH UP/DN | — | `FUN_2002fa9c` |
-| 0x25/0x26 | auto-repeat mic UP/DN | — | `FUN_2002fa9c` |
+| 0x23/0x24 | auto-repeat M-CH UP/DN | — | `updown_button_repeat_poll` (0x2002fa9c) |
+| 0x25/0x26 | auto-repeat mic UP/DN | — | `updown_button_repeat_poll` |
 
 POWER is not in this report 🟢. Live-verified: MENU opens the menu, EXIT closes it ✅.
 
@@ -112,19 +112,19 @@ previously stated MENU = key code 9 and QUICK = key code 12. Those were FRONT CH
 ## 5. Long press ✅
 
 `FUN_2002fd44` (misnamed `ui_queue_screen_open_request`) arms a hold: it's given a key bit
-index, a threshold of 0x54 ticks, and release/hold callbacks. `FUN_2002eec8` re-tests the live
+index, a threshold of 0x54 ticks, and release/hold callbacks. `key_longpress_tick` (0x2002eec8) re-tests the live
 bit every tick to see if it's still held.
 
 **Where it's polled** (2026-09-25): `main_idle_loop` calls `ui_input_poll_tick` (`0x2002fca8`)
 once per pass, from `0x20052f24`. That one function runs the touch state machine
-(`FUN_20064944`), the key scanner and auto-repeat, routes key events, and ticks long-presses
-(`FUN_2002eec8`). The dials are consumed by separate calls in the same loop. `sdk/loader/`
+(`touch_input_poll`), the key scanner and auto-repeat, routes key events, and ticks long-presses
+(`key_longpress_tick`). The dials are consumed by separate calls in the same loop. `sdk/loader/`
 retargets that call to gate it for apps that grab input.
 
 ## 6. Touch ✅
 
-Chain: buffer offsets 0x13–0x17 → `FUN_200640c8` → `FUN_20064944` (state 0x203fc708) → hit-test
-`FUN_20064884`/`FUN_20064120` against rects `{u16 id, x0, x1, y0, y1}` in screen pixels → key
+Chain: buffer offsets 0x13–0x17 → `FUN_200640c8` → `touch_input_poll` (state 0x203fc708) → hit-test
+`touch_code_from_coords` (0x20064884)/`touch_area_list_hit_test` (0x20064120) against rects `{u16 id, x0, x1, y0, y1}` in screen pixels → key
 codes 0x1d/0x1e. Pressed is a level, sampled every tick, not an edge.
 
 Calibration is done by the RL78, not the main CPU 🟢: the calibration screen (0x20041e18) reads
@@ -170,12 +170,12 @@ the control socket at `/tmp/qemu_run_gui_fp.sock`.
 
 ## Open questions
 
-- Buffer bytes 0x00 and 0x12, and offset 0x10 bits 0/1: no consumer found yet.
+- Buffer bytes 0x00 and 0x12: no consumer found yet. Offset 0x10 bit 0: meaning unknown.
 - The real "no touch" tag value (0xFF is the emulator's choice, not confirmed against hardware).
 - Which of MIC UP/DN is actually 0x01 vs 0x02 — the byte.bit assignment is confirmed, the
   physical up/down direction is not.
 - The tick period of the key scan (ticks/second, not yet measured against a clock).
-- Full TX (outbound) file layout: `TX[1]` looks like LED bits (POWER/TX/RX LEDs at 1/4/2 per
-  FRONT CHECK's own conventions); `TX[3]` looks backlight-like. Neither is confirmed.
+- Full TX (outbound) file layout. Known: `TX[0]` = 1 during touch calibration, `TX[1]` = LED bits (POWER/TX/RX at
+  1/4/2; written by 0x20020068), `TX[3]` = backlight level (0x200201d8).
 - Why the real radio's default RF/SQL setting doesn't show an "RFG" indicator on screen at the
   emulator's chosen default (0x60) — may just be a UI-threshold difference, not investigated.

@@ -276,3 +276,35 @@ production units, it isn't done by this SoC's own debug-enable register from sof
 OTP/fuse setting, a board-level strap, or some other security mechanism not covered by this specific
 register (the manual also mentions `ICDISRn` "security status bits" and other debug-security registers not
 yet checked). Not chased further, but a clean, real negative result worth having on record.
+
+## Moved from firmware-update.md, 2026-12-31 (outdated)
+
+9. If the boot loader was unchanged (`!bVar12`), the marker-write is
+   instead deferred to *after* the checksum check passes (further down,
+   after additional font/chunk writes with their own per-chunk
+   checksums) — correctly gated in this case.
+
+**Conclusion, precise:** flash writes always happen before the checksum
+is checked in every case (a failed checksum never rolls back a write —
+matches the earlier finding). But the *boot decision* (the marker flip)
+is only actually gated by the checksum when the boot loader itself is
+unchanged by the update.
+
+**Correction — checked directly, this is not a rare edge case:**
+`md5sum`-compared `base.dat` across all 10 real releases
+(`firmware/7300_1XX/base.dat`) — **every single one has a
+different hash.** This isn't necessarily the boot-loader *code*
+differing — `base.dat` = `container[0x0:0x101d0]`, which includes the
+`size1..size7` header fields, and `size1` (the compressed body's length)
+changes on essentially every release regardless of whether the executable
+logic changed. Either way, the practical result is the same:
+**`bVar12` (marker-flips-before-checksum-check) is true for essentially
+every real Icom update, not an occasional corner case.** The
+unverified-boot-into-new-slot behavior described above is the normal
+path, not a rare one.
+
+The `chunk5`/tail region ([[multi-cpu-images]]) remains
+unexplained by this investigation and is the one open thread left if the
+companion-chip question is still worth pursuing — otherwise this closes
+the updater investigation and firmware analysis proper can start from a
+known-good `body.bin` at the correct base.

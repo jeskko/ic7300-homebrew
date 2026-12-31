@@ -213,3 +213,22 @@ sweep are still unexamined, lowest priority given the pattern so far (most turn 
 instances of the same generic per-screen buffer architecture). **Not yet found**: who calls
 `sdcard_date_key_lookup` — tracing that would confirm which specific SD-card feature (voice memo,
 screen capture, or something else) this serves.
+
+## Moved from band-scope-state.md, 2026-12-31 (outdated)
+
+- **`DAT_20038304`'s target struct (`0x203fa170`)** — the actual live-radio-state source
+  (VFO frequency, span setting, etc.) that `scope_state_recompute` reads from. Not examined at
+  all yet; a natural next step, and probably where the *user-facing* span setting (steps like
+  ±5/10/20/50/100 kHz) actually lives before being turned into the derived state documented here.
+
+- **`FUN_20056e98`** (the binary-search-shaped position lookup `scope_freq_to_position` calls) —
+  not decompiled yet; would confirm or refute the "frequency→pixel" reading directly.
+
+**Related finding, different thread (2026-08-30)**: [[kernel-rtos]]'s `spectrum_scope_fft_task`
+(renamed from `status_poll_task_200095d8`) is a real, confirmed 512-point FFT computing dB-scaled
+per-bin magnitude bytes — very likely the scope's actual "bar height" data, complementing this
+file's frequency-axis/"bar position" state. Its own per-mode threshold table lives at a different
+base (`0x203de174`) than `g_radio_ui_state_base` (`0x2040376c`) — confirmed not the same struct —
+so the two subsystems' exact relationship (shared producer/trigger?) is still open. See
+`notes/kernel-rtos-history.md`'s "the band-scope's real-time FFT engine" section for the full
+derivation.

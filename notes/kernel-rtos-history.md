@@ -3197,3 +3197,47 @@ not a loose end.
 
 The first reading of the table at `0x20336090` (above) had several commands wrong, because `vfs_open` (`0x200cb278`) really deletes and `vfs_read_record`/`vfs_write_record` handle file information,
 not contents. Commands 0x02, 0x03 and 0x0c delete, 0x05 and 0x0e set attributes, 0x14 formats the card, 0x15 and 0x16 mount and unmount. The table in use is in `sdk/api/filesystem.md`.
+
+## Moved from kernel-rtos.md, 2026-12-31 (outdated)
+
+what that trampoline actually invokes remains genuinely unresolved (same standing "how does `SWI(0)` dispatch" open question below), and the old "`FUN_2002b29c` is reached through this mechanism" hypothesis is weaker now, not confirmed
+
+Real progress on the actual decoder question came from a different angle instead: found `operating_mode_change_dispatch` (`0x2005807c`) and its per-mode "on enter this mode" function-pointer table (`0x2019ac0c`) — initially flagged as the best lead in the project, **retracted same day**: once the user applied the manual ARM/Thumb fix and the RTTY/CW-R-shared entry (`0x20056fd4`) actually decompiled, it turned out to be a single-line flag clear, not demod-arming code. The whole table is now confirmed to be lightweight UI/interlock bookkeeping (mostly no-ops), closing it as a lead. Two CPU-side approaches (file-write path, mode-change path) have now dead-ended on "who produces the decoded characters" — working theory is the DSP demodulates continuously and the boundary is DSP-internal, unreachable from `body.bin`. Full trace in `notes/kernel-rtos-history.md`'s "Tracing the RTTY decoder", "Following up on the bookmark-cleanup fixes", and "Picking the RTTY/SSTV thread back up" (+ same-day correction) sections
+
+**What remains open**: the `itron_act_tsk` call site activating this task (descriptor `0x20361318`) — re-confirmed via a fresh literal-byte search as a genuine, permanent static-analysis dead end, the same "runtime-populated, needs live JTAG" signature as `kernel_start`'s own mystery task
+
+- **This changes the injection-point picture**: the `0x2019b70c` 104-entry state table is itself very
+  likely to have dead/unused state IDs the same way `sd_menu_dispatch_task`'s own case table did (not yet
+  swept for one) — repurposing a dead *state* there, rather than a dead *case* here, would let a custom
+  app's whole load-and-run sequence execute in **`main_idle_loop`'s own context**, which matters for CI-V
+  emission (see the CI-V section above/below): the confirmed TX pump (`civ_tx_pump`, see below) also runs
+  from `main_idle_loop`, so same-context execution avoids a real cross-task race the case-based approach
+  would otherwise need a lock-and-retry loop to guard against. See `sdk/app-loader-design.md` for the
+  updated concrete plan.
+
+- `FUN_20188574` calls **`FUN_201876f0(heap_base, heap_size)`** — a genuine heap/pool initializer:
+  places a single free-block header at `heap_base + heap_size - 4` and zeros two words there. Live literal
+  values: `heap_base = 0x20416198` (`DAT_201885e0`), `heap_size = 0x9f88` (~40 KB, read from
+  `*(u32*)0x20336054`). This specific pool is too small on its own to explain code being wiped as far out
+  as `0x20500000`+ (see below), so it's evidence the region is genuine heap/kernel-object territory, not
+  the complete mechanism — the rest of the picture needs either deeper tracing or live JTAG, not attempted
+  further this session.
+
+Open: the exact allocator responsible for the `0x20500000`-ish writes (this ~40 KB pool alone doesn't
+explain it), and the true upper bound of the affected region (confirmed unsafe up to somewhere between
+`0x20500000` and `0x20600000`, confirmed safe at `0x20600000`-`0x209f0000` in spot checks after one
+specific boot sequence — not proven safe under heavier/longer-running activity).
+
+- `FUN_2002aeac` is not a trivial always-0 stub — its return value is genuinely stored and branched
+  on inside `cold_boot_hw_init`, and its sibling branch writes the same NVRAM offset `16000` slot
+  `FUN_20024738` reads and dispatches on — a plausible (not proven) deliberately-disabled feature
+  gate.
+
+### Cold-boot sweep rows replaced 2026-12-31 (guesses that turned out wrong)
+
+| Call | Status | Text |
+|---|---|---|
+| `rf_status_block_clear` (0x200b4800) | 🟡 shape known | Clears ~30 individually-selected fields (not a bulk memset) of the same struct `FUN_200b47f0` touches, spanning offsets up to `+0x306` — a real, moderately complex status/context struct reset. Subsystem not identified. |
+| `ui_render_semaphore_create` / `ui_present_semaphore_create` (0x2007ede0) | 🟡 shape known | ITRON message-buffer-creation shape (`osSemaphoreCreate` (0x20186e98), no following `itron_act_tsk`). Address sits just before `ui_graphics_lifecycle_task`'s own entry point — plausibly that task's own resource setup (see plate comment at `0x2007ed9c`), not confirmed. |
+| `FUN_2005f8ac`, `ssif_rx1_ring_reset` (0x2005fcb4), `ssif_txR_ring_reset` (0x2005f9b0), `ssif_rx0L_ring_reset` (0x2005fac4), `speech_state_init` (0x200609c0) | 🟡 shape known | Small per-field clears of what looks like one shared driver's state struct(s), all in the same code-address neighborhood as the next row. RTC suspected, not confirmed. |
+| `ssif_audio_start` (0x200605fc) | 🟡 shape known, plate comment added | Disables IRQs, bit-bangs ~20 alternating clock/status-poll cycles against a small register pair (`FUN_20360b0c`/`FUN_20360b24`, this project's own generic single-bit helpers), re-enables IRQs. Strongest candidate: a software-bit-banged serial link to a simple external chip — the IC-7300's real-time clock is the leading hypothesis. Worth a dedicated follow-up session (resolve the live `DAT_` addresses, correlate with a real RTC read/set). |

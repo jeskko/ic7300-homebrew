@@ -5,7 +5,7 @@ following live code from the reset handler onward, then jumping to the
 SPI-flash driver once literal-pool xrefs to `SPI_BASE` (`0x3fefa000`, read
 directly from `base.dat` on disk — same register `base.dat`'s own
 `setup_spi`/`config_spi` use, see [[base-loader]]) turned up real callers.
-All addresses below are v1.42; offsets should hold across versions.
+All addresses below are v1.42. 1.43 moves code by up to 0x24 bytes ([firmware-versions.md](firmware-versions.md)).
 
 See [notes/firmware-update-history.md](firmware-update-history.md) for the full session-by-session narrative and evidence trail.
 
@@ -88,7 +88,7 @@ connection this session's own investigation missed.**
 User's hunch: `FUN_200aa750` (called from `FUN_200ab148`) might render the update-progress dialogs from
 the video sequence above, since it has progress-bar-shaped code and is called from the same top-level
 screen-dispatcher tail that also runs `ui_version_screen_draw_and_compare`. First pass traced its dispatch
-state to `FUN_20038450`'s menu-item-property mapping and concluded (wrongly) that this was unrelated to
+state to `ui_model_build_dialog_if_open` (0x20038450)'s menu-item-property mapping and concluded (wrongly) that this was unrelated to
 firmware updates — a coincidental value match confused two different numbering axes (menu-*item-index* vs.
 item-*property-byte*, which happen to share small integers like `0x1c` for unrelated items).
 
@@ -185,7 +185,7 @@ Superseded — see the confirmed `FUN_200aa750` chain above; full derivation in 
 
 Per 64 KB chunk, until `len` is exhausted:
 1. Fill a RAM scratch buffer with `0xff` (handles a short final chunk).
-2. `FUN_200bc6a4` — read up to 64 KB from the open SD-card file handle
+2. `file_post_file_read` (0x200bc6a4) — read up to 64 KB from the open SD-card file handle
    into the scratch buffer.
 3. `FUN_2003d38c` — fold the chunk into a running checksum/CRC context.
 4. **`FUN_2017c81e(scratch, flash_offset | 0x18000000, 0x10000)`** —
@@ -207,7 +207,7 @@ checks at boot, see [[base-loader]] and [[multi-cpu-images]]) with a
 
 The full update sequence:
 
-1. Open the SD-card update file (`FUN_200bc5f4`), then read/seek through
+1. Open the SD-card update file (`file_post_file_open` (0x200bc5f4)), then read/seek through
    its header exactly like [[container-format]] documents: 16-byte
    version string, `size1..size7` at offset `0x10`. **Unlike `tunk3.py`,
    this code computes chunk offsets dynamically from the `size*` fields**
@@ -239,10 +239,10 @@ The full update sequence:
    the body to the chosen slot.
 6. If anything actually changed: `FUN_20024d60` writes the new marker at
    `0x187f0000`, flipping the active slot for the *next* boot.
-7. Verifies a checksum, then writes up to 3 more optional
-   chunks/components (fonts etc., via the same read/compare/write
-   pattern) with their own per-chunk checksum verification
-   (`FUN_20025044`) before finishing.
+7. Verifies a checksum (the fonts are part of the slot write above),
+   then sends the DSP Program, DSP Data and FPGA parts to the DSP if
+   their versions differ, each with its own checksum
+   (`FUN_20025044`), see [multi-cpu-images.md](multi-cpu-images.md).
 
 ## `firmware_update_main`'s own calling convention, and the real SD-card path convention (2026-09-08, `qemu-machine/` dynamic-testing session)
 
@@ -252,7 +252,7 @@ the `qemu-machine/` QEMU port, rather than reaching it through the real SD-menu 
 dynamic-testing narrative; this note covers only the durable RE facts that came out of it).
 
 **`firmware_update_main` (`0x20025ae4`) takes no arguments at all.** It opens a single fixed
-global path, `DAT_200264a0`, via `FUN_200bc5f4` — not anything passed in by its caller
+global path, `DAT_200264a0`, via `file_post_file_open` — not anything passed in by its caller
 (`sd_menu_dispatch_task`'s case `0xb`, an ordinary SD-menu dispatch entry — full entry-point trace in history). **`DAT_200264a0` has zero
 static writers anywhere in `body.bin`** — genuinely surprising at first (matches this
 project's recurring "computed/indexed write defeats direct xref tracing" pattern), until
@@ -279,11 +279,8 @@ firmware updates specifically (per the manual — not independently confirmed ag
 since the actual join happens inside the untraced file-browser UI, not
 `firmware_update_main` itself).
 
-**Genuinely still open, not attempted by tracing further**: whether the browser scans
-`IC-7300\` for *any* file matching a recognizable firmware-container shape (size/header
-sanity, matching "Touch the Firmware (Example: 7300_101)" implying multiple candidates can
-be listed) or expects one specific fixed filename — the manual's own wording ("the
-Firmware") reads as the former. Also open: the drive-letter/path-separator convention this
+The browser lists every container in `IC-7300/` by basename ✅ (emulator, see below).
+Still open: the drive-letter/path-separator convention this
 custom (non-FatFs, see [[sd-card-filesystem-security]]) VFS layer actually expects for a
 directly-supplied path string (`\IC-7300\...` vs `C:\IC-7300\...` vs no prefix at all) —
 `qemu-machine/`'s own forced-call testing tried the backslash-only form and got real
@@ -319,27 +316,19 @@ The full sequence, addresses/offsets exact:
    (`memcmp`-equivalent) against the expected value from step 2.
 9. If the boot loader was unchanged (`!bVar12`), the marker-write is
    instead deferred to *after* the checksum check passes (further down,
-   after additional font/chunk writes with their own per-chunk
-   checksums) — correctly gated in this case.
+   after the DSP/FPGA parts with their own checksums) — correctly gated
+   in this case.
 
 **Conclusion, precise:** flash writes always happen before the checksum
-is checked in every case (a failed checksum never rolls back a write —
-matches the earlier finding). But the *boot decision* (the marker flip)
-is only actually gated by the checksum when the boot loader itself is
-unchanged by the update.
+is checked (a failed checksum never rolls back a write — matches the
+earlier finding). The *boot decision* (the marker flip) is gated by the
+checksum only when the boot loader is unchanged by the update.
 
-**Correction — checked directly, this is not a rare edge case:**
-`md5sum`-compared `base.dat` across all 10 real releases
-(`firmware/7300_1XX/base.dat`) — **every single one has a
-different hash.** This isn't necessarily the boot-loader *code*
-differing — `base.dat` = `container[0x0:0x101d0]`, which includes the
-`size1..size7` header fields, and `size1` (the compressed body's length)
-changes on essentially every release regardless of whether the executable
-logic changed. Either way, the practical result is the same:
-**`bVar12` (marker-flips-before-checksum-check) is true for essentially
-every real Icom update, not an occasional corner case.** The
-unverified-boot-into-new-slot behavior described above is the normal
-path, not a rare one.
+✅ That is the normal case: the flashed boot region, file
+`[0x2c, 0x1002c)`, is the same in 1.12 through 1.43 (only 1.11 differs).
+So for updates between those releases the marker is written only after
+the MD5 matches. (Until 2026-12-31 this said the opposite, from comparing
+`base.dat`, which includes the header's size fields.)
 
 ## Checksum algorithm: CONFIRMED as plain MD5 (no keying, no signature)
 
@@ -388,11 +377,8 @@ complete, concrete mechanism:**
 **No embedded companion-chip ("SX3765") firmware image found anywhere in
 this path** — the "SX3765 Vx.xx-xxx" string is conclusively a repurposed
 marker/tag, not evidence of a second processor's code bundled in the
-container. The `chunk5`/tail region ([[multi-cpu-images]]) remains
-unexplained by this investigation and is the one open thread left if the
-companion-chip question is still worth pursuing — otherwise this closes
-the updater investigation and firmware analysis proper can start from a
-known-good `body.bin` at the correct base.
+container. The tail of the update file holds the DSP Program, DSP Data and FPGA
+parts ([[multi-cpu-images]]).
 
 ## 2026-09-24 — end-to-end repack-and-boot test PASSES in the emulator
 
@@ -431,14 +417,14 @@ decompression against a genuine repacked container end to end. It does NOT exerc
 flow's* own acceptance path (that reads the .dat off a FAT card, checks the MD5, and writes flash) — that
 check runs only on real hardware and is the remaining part of `sdk/roadmap.md` Phase 0. `flash_image.py`
 drops the container's body slot straight into flash, which is what the loader boots from, so the update
-flow's write step is bypassed in the emulator.
+flow's write step is bypassed in the emulator. (The SD updater itself ran in the emulator the next day, see below.)
 
 ## 2026-09-25 — the stock SD updater installs a modified firmware in the emulator
 
 Full procedure: repack with `tools/icom_fw` (here: `1.42`→`9.99` at body offsets 0x327f4,
 0x3e72c and 0x64680 — the splash, VERSION-screen and `IC-7300 Ver` literals), put it on a card
 (`qemu-machine/tools/build_sdcard.py X.dat -o sd.img --name 7300_999.dat`), boot with
-`-drive if=sd,...` and no `-icount`, then MENU > SET > (page 2) SD Card > (page 2) Firmware Update
+`-drive if=sd,...` and no `-icount` (not needed any more: SD cards work under `-icount`), then MENU > SET > (page 2) SD Card > (page 2) Firmware Update
 > agree YES > backup NO > pick 7300_999 > hold YES ~1.5 s. Results:
 - The file browser lists every container in `IC-7300/` by basename; the MD5 check passes for our
   repack; slot B (0x400000-) is written byte-identical to the repacked body, slot A untouched,
@@ -450,11 +436,11 @@ Full procedure: repack with `tools/icom_fw` (here: `1.42`→`9.99` at body offse
   `power_state_pwrk_wait_and_bringup`, which: clears TX[1] bit 0 (POWER LED) and TX[3] in the
   front-panel buffer and sends it (`fe 01 00 00 00 fd` on SCIF3); sets `0x203901ec = 0xff` and
   waits for `ui_graphics_lifecycle_task` to leave its render loop and tear down EGL
-  (eglTerminate path -> `FUN_2007ebd0`: STBREQ2 bit 0, wait STBACK2 bit 0, then module stop;
+  (eglTerminate path -> `openvg_clock_stop` (0x2007ebd0): STBREQ2 bit 0, wait STBACK2 bit 0, then module stop;
   also STBREQ2 bit 5 = VDC5 ch0); shuts peripherals down; writes `Fup_AutoEnd_3765`; waits a
   fixed delay; and, with the restart flag set, arms the watchdog (0x5a5f/0x5afe/0xa57f). The next
   boot's `power_state_dispatch` sees WRCSR.WOVF and clears it.
 - After the watchdog reset the boot loader picks slot B and the radio runs the modified image:
   splash `9.99`, VERSION "Main CPU: 9.99".
-So the whole acceptance path runs in the emulator; what's left for Phase 0 is doing it on the
-real radio.
+So the whole acceptance path runs in the emulator. Others have since reported it on real radios
+([sdk/roadmap.md](../sdk/roadmap.md) Phase 0).

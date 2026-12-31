@@ -36,7 +36,7 @@ Read 2026-12-31 from their source and README files; **none was run here**, so sp
 
 | | Better than ours | Missing against ours |
 |---|---|---|
-| **icom-emu** (`91a1cd2`) | 19 more QEMU patches, most for speed and `-icount` pacing: exact timing at 2.6-2.8 times real time, or held to real time with `align=on`; power off and on to standby; tuner and PA model; region diodes fitted by default; speaker sound; real receivers (KiwiSDR, SDRconnect, I/Q file); web panel; CI-V over TCP; no SD mount stall in 92 boots | broken FPGA/DSP/clock scenarios, `explore_ui.py`/`explore_features.py`, the adjustment routine by touch, recording DSP commands, the DSP simulator |
+| **icom-emu** (`91a1cd2`) | QEMU patches, most for speed and `-icount` pacing (all 19 taken over here since): exact timing at 2.6-2.8 times real time, or held to real time with `align=on`; power off and on to standby; tuner and PA model; region diodes fitted by default; speaker sound; real receivers (KiwiSDR, SDRconnect, I/Q file); web panel; CI-V over TCP; no SD mount stall in 92 boots | broken FPGA/DSP/clock scenarios, `explore_ui.py`/`explore_features.py`, the adjustment routine by touch, recording DSP commands, the DSP simulator |
 | **hypervisor** (`08e8808`) | Ready programs for Linux, Windows and macOS; takes Icom's update file as it is; 11 IC-7300 versions (1.11-1.43) listed as booting; clickable front, sound, live receivers, virtual serial port for WSJT-X etc.; about 730 unit tests over the parts the IC-7300 uses | Transmit is refused on purpose; no homebrew app tests. Its DSP interpreter runs the stock DSP program in a separate test program only, not behind the emulated radio |
 | **JJ1BBY** (`f3f7581`) | Says 5.7 times real time; starts from an empty EEPROM; snapshots of the whole machine; switching flash slots tested | No DSP, FPGA, USB or transmit; only 1.43. GPL-2.0-only: don't copy into this repo |
 
@@ -65,6 +65,8 @@ Four bugs in our SDK and loader, ✅ confirmed in our source and **fixed 2026-12
 - **Cache order** (K9KJ, Cristiano). `cache_sync` cleaned and invalidated line by line; ARM wants all cleans finished first. No failure reported, and the emulator can't show it.
 
 Apps must be **rebuilt** for the first two fixes; the other two are in the loader.
+
+Earlier, in [PR #3](https://github.com/jeskko/ic7300-homebrew/pull/3) (merged 2026-12-30), Cristiano fixed wrong QUICK menu entries on app rows: the firmware reads the row's index as one byte.
 
 Cristiano also noticed that `hb_audio_gaps()` says 0 when more than 4 blocks in a row are lost, because such a stall isn't filled. ✅ (PC model of the code) `hb_audio_resyncs()` counts those since 2026-12-31.
 

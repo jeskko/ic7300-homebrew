@@ -3558,3 +3558,71 @@ The rows as they were:
 
 The reset rule was too wide as well: "a diode change that changes the receive range" is really one that makes it smaller. Four runs of the fixed-value patch that should have reset by the old
 wording didn't.
+
+## Moved from diode-matrix.md, 2026-12-31 (outdated)
+
+**Derived region-code hypothesis — NOT verified, arithmetic only.**
+Combining this table with the confirmed 4-bit region-code weights
+(`D404`=8, `D407`=4, `D410`=2, `D413`=1) gives an apparent code per
+version: `USA`→0, `EUR`→2, `ITR`→4, `ESP`→5, `TPE`→6, `KOR`→7, `EXP`→9.
+Two of those (`USA`=0, `EXP`=9) fall **outside** the confirmed valid
+range (1–7, from `DAT_2003c7fc`'s 16-entry table) — re-confirmed not a
+parts-list misread, so either the bit-weight formula or the region-code
+mapping itself has a wrinkle not yet found. Don't treat this derived
+table as fact; still worth checking directly against a known board.
+
+Bits 19-23 (the non-existent top-row N/A
+pads) are likewise only ever touched by the `FUN_2003c70c` mechanical
+echo, never gated on.
+
+Region-code TX/RX tables decoded so far: region 0 = textbook USA plan
+(160/80/60(5.255-5.405)/40(7.0-7.3 full)/30/20/17/15/12/10/6m); region 1
+identical to region 0; region 7 differs only in 160m's lower edge
+(1.81 MHz vs 1.80 MHz) — plausibly EXP (the only version whose diode
+combination can reach region-code 7). Regions 2/3/4 not yet pulled.
+Country/market name correlation (JAP/USA/EUR/ITR/ESP/TPE/KOR/EXP) to
+region codes 1-7 is otherwise still open — see Open Questions.
+
+## Band-edge table — the general-coverage RX unlock, confirms D416
+
+`is_feature_enabled_for_region`'s 13-row×4-column table
+(`FUN_2000edb0`/`FUN_2000f330`, base `DAT_2000f0c4` = `0x20190ecc`, row
+`r` col `0` code = `0x8f + r*8`, min/max at struct offsets `+12`/`+16`):
+
+| Row | Min (MHz) | Max (MHz) |
+|---|---|---|
+| 0 | 0.030 | 1.595 |
+| 1 | 1.600 | 1.995 |
+| 2 | 2.000 | 5.995 |
+| 3 | 6.000 | 7.995 |
+| 4 | 8.000 | 10.995 |
+| 5 | 11.000 | 14.995 |
+| 6 | 15.000 | 19.995 |
+| 7 | 20.000 | 21.995 |
+| 8 | 22.000 | 25.995 |
+| 9 | 26.000 | 29.995 |
+| 10 | 30.000 | 44.995 |
+| 11 | 45.000 | 59.995 |
+| 12 | 60.000 | **74.795** |
+
+Row 0's min and row 12's max match the user's quoted D416 range
+("0.030-74.8MHz") almost exactly — this is the **entire
+general-coverage receiver spectrum split into 13 contiguous gated
+segments**, not separate ham bands (row 2 happens to contain the
+60m/5.3MHz allocation, but that's incidental). Several row-start codes
+(`0x8f`, `0x90-0x93`, `0x95-0x96`, `0xdf-0xf6`) require **both** D416
+present **and** region code exactly 5 or 6 (`FUN_2003bd04`) to return
+enabled — direct confirmation D416 gates this table (necessary but not
+sufficient — also needs region 5/6). One row-start code (`0x97`, row 1)
+appeared to hit an unconditional deny regardless of diode state; not all
+13 rows individually re-verified against the diode416+region5/6 rule.
+
+early D423
+   hypothesis). **Still open**, despite extensive searching across 4 sessions (9th-13th): no static link
+   was found from the `~0x2032f000`-`0x20360000` name-string pool to either the 216-item value table or the
+   326-item factory-reset table's item codes (the same "computed-table-access wall" this project has hit
+   elsewhere) — checked `0x22`/`0x32`/`0x71`/`0x73`/`0x79`/`0x94`/`0xe5` individually, none read
+   "Emergency"/4630/tuner (`0x73` = "Display Language" instead). The real Emergency Communication Mode
+   feature is now firmware-confirmed directly via strings and a full UI chain (see the 4630 kHz section
+   above) but was never tied to a specific item code in either table — the likeliest explanation is that
+   it isn't gated through either table at all. Full multi-session search trail in the history file.

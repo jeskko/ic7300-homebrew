@@ -27,7 +27,7 @@ See [notes/sd-card-filesystem-security-history.md](sd-card-filesystem-security-h
   condition-variable interlock (`fs_task_wait_on_object`, 13 sites) guards the naive close-while-busy
   race. The defect is real and confirmed; a concrete way to reach it is still open.
 - **Next step, if ever revisited, is live testing, not more static tracing** — breakpoint the two
-  release functions under JTAG (or in `qemu-machine/` once its forced-call path reaches real FS code)
+  release functions under JTAG, or in `qemu-machine/`, which now runs the real file system,
   during heavy concurrent SD use and watch for the `"GRP_FS: negative ..."` log lines. Note: the
   flash-once custom-code path (see [[firmware-update]]/`sdk/roadmap.md`) already gives code exec
   without this bug, so this was always the more elegant no-reflash path, not a critical one — and it's

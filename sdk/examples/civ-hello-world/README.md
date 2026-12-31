@@ -91,13 +91,10 @@ I/O and RAM-placement design):
   narrows the picture — it doesn't rule out DMA or other runtime-allocated buffers this session
   never specifically exercised (BMP capture, voice recording). Longer/heavier real-world sessions
   are the real test of that, not yet done.
-- The `-icount` hang (below) may be the same underlying issue as the RAM-placement question,
-  showing up under different boot timing — not established either way.
 
 ## Known limitations (this is a proof of concept, not a real SDK)
 
 - The app logic (the "HOMEBREW" emit) is baked directly into the hook, not loaded from an SD card
   at runtime — see `sdk/examples/sd-card-app/` for that next increment (built the same day).
-- The `-icount` hang is real and unexplained. Don't test or demo this under `-icount` timing.
 - The trigger is a hidden key combo, not a real "Homebrew Apps" menu button — see
   `sdk/examples/homebrew-apps-menu/` for that next increment (also built the same day).

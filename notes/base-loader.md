@@ -1,11 +1,11 @@
 # `base.dat` structure (the ARM boot loader region)
 
 `base.dat` = `container[0x0:0x101d0]` (66000 bytes, constant size across all
-10 releases) — see [[container-format]] for how that split was verified.
+11 releases, v1.11–v1.43) — see [[container-format]] for how that split was verified.
 Ground-truthed directly against `7300_111/base.dat` / `7300_111/base.hex`
 (read-only originals) with `xxd`.
 
-**Correction, 2026-09-08 (while planning [[emu]]): the true flash/CPU-address mapping has a constant
+**Correction, 2026-09-08 (while planning [the emulator](../qemu-machine/README.md)): the true flash/CPU-address mapping has a constant
 `0x2c`-byte shift the offsets below don't show.** The table's offsets are *raw byte offsets within the
 `base.dat` file*, historically written with a `0x18000000 +` prefix as if file offset 0 == flash address
 `0x18000000` — but the real hardware mapping is **`flash_address = 0x18000000 + (file_offset - 0x2c)`**.
@@ -27,7 +27,7 @@ file-relative, not as literal flash addresses, until each is individually correc
 | Offset | Content |
 |---|---|
 | `0x0000`–`0x000f` | 16-byte version string (Shift-JIS), e.g. `3wfU3.092.003.13` |
-| `0x0010`–`0x002b` | `size1..size7`, 7 × LE u32 — **field meanings now confirmed** (2026-08-29 session, see [[container-format]]): `size1` is the fixed boot-loader+body+chunks slot size, `size2`/`size3` are component0's compressed/decompressed lengths, `size4`/`size5` component1 (DSP Program)'s, `size6`/`size7` component2 (DSP Data)'s |
+| `0x0010`–`0x002b` | `size1..size7`, 7 × LE u32 — **field meanings now confirmed** (2026-08-29 session, see [[container-format]]): `size1` is the fixed boot-loader+body+chunks slot size, `size2`/`size3` are component0's compressed/decompressed lengths, `size4`/`size5` component1's, `size6`/`size7` component2's. Component0 = DSP Program, component1 = DSP Data, component2 = FPGA |
 | `0x002c`–`0x004b` | **ARM exception vector table**, 8 × 4-byte entries, all `LDR PC, [PC, #imm]` form (bytes `xx f0 9f e5` / `xx f1 9f e5`) — standard ARM reset vector table (Reset, Undef, SWI, PrefetchAbort, DataAbort, Reserved, IRQ, FIQ). **True flash address of this table is `0x18000000`** (file offset `0x2c`, minus the `0x2c` shift above) — this is genuinely the very first thing at the CPU's XIP boot address, not `0x1800002c`. |
 | `0x004c`–`0x006b` | Literal pool for the vector table: 8 × 4-byte absolute handler addresses, all in the `0x1800xxxx` range (e.g. `0x1800008c`, `0x18000114`, `0x1800011c`, `0x18000120`, `0x18000124`, `0x18000128`, `0x1800012c`) — confirms handlers live in the SPI multi-I/O bus area (channel 0, per [[memory-map]]), consistent with boot-mode-3 serial-flash execute-in-place. (True flash addresses are each `0x2c` lower than quoted, e.g. `0x18000060` not `0x1800008c` — the quoted values are internally self-consistent as file offsets since the vector table's own literal pool references them the same way, so the "handlers live in the SPI bus area" conclusion still holds either way.) |
 | `0x0078` onward | First real boot loader function (ARM code), per `tunk.py`'s note ("120 → 0x78, ARM instructions, function prologue") — decimal 120 == 0x78, confirmed by the hex dump: `10 40 2d e9` at `0x78` is `push {r4, lr}`, a textbook ARM prologue. |
@@ -42,7 +42,7 @@ real `base.dat` (`arm-none-eabi-objdump -D -b binary -m arm
 --adjust-vma=0x18000000 7300_142/base.dat` — note this reproduces the
 table's pre-correction, `0x2c`-too-high addressing, kept below as-is since
 it's what the raw file-offset disassembly shows; subtract `0x2c` for true
-flash addresses per the correction above) while planning [[emu]]:
+flash addresses per the correction above) while planning [the emulator](../qemu-machine/README.md):
 
 `FUN_180045c4` (**true reset-path entry — corrects the address below**;
 what the file-offset disassembly shows as `FUN_180045d0` is actually a
@@ -88,9 +88,8 @@ vector table above) runs, in order:
    very first instruction at `0x20005000` with the MMU off and both caches
    off — flat physical addressing throughout `base.dat`'s own hand-off,
    no working translation table needs to be modeled to reach that point.**
-   (Confirmed directly reachable from the reset entry above; not yet
-   confirmed whether `body.bin` re-enables the MMU itself later — out of
-   scope for this pass.)
+   (Confirmed directly reachable from the reset entry above; `body.bin` turns
+   the MMU and caches on again (`mmu_init_body`, [memory-map.md](memory-map.md)).)
 6. Cache/control cleanup, barriers, then `(*0x20005000)()` — an indirect
    call straight into the just-decompressed image (confirmed via a final
    PC-relative `ldr r0, =0x20005000` immediately followed by `bx r0`).

@@ -16,7 +16,7 @@ active resume point.
 
 ## Status
 
-`qemu-machine` boots real, unmodified IC-7300 firmware (v1.42) through the full RZ/A1H boot
+`qemu-machine` boots real, unmodified IC-7300 firmware (v1.42 and v1.43) through the full RZ/A1H boot
 sequence to a fully-drawn main screen (14.100.00 USB FIL2), reaches a stable idle steady state
 on both power-on branches (auto-boot and PWRK-hold), and stays there indefinitely. Boot to main
 screen: about 3 s, emulated and wall, after the power key (97 s wall before the 2026-09-24 tick fix, 7 s before
@@ -101,7 +101,7 @@ Measured with `tools/bench_boot.py`.
   `device[14]`). A plain PWRK-hold power-off still doesn't complete (not investigated).
 - **A modified `body.bin` repacks and boots end-to-end** in the emulator (commit 774acce) — the
   first real test that a `tools/icom_fw`-repacked custom image is accepted and runs.
-- **The emulated system tick was fixed, and boot got much faster as a result**: the 500 µs tick
+- **The emulated system tick was fixed, and boot got much faster as a result**: the 250 µs tick
   (MTU2 TGI3A) was firing 8.2× too rarely because of a compare-match re-arm modelling bug that
   also caused an icount vCPU↔main-loop handoff storm under `-icount`; fixing both dropped boot
   time from 97 s to 8 s wall (see `mtu2.c`/`ostm.c`).
@@ -110,12 +110,11 @@ Measured with `tools/bench_boot.py`.
   and the CI-V/frequency/band-switch-latch path are all working — see the peripheral table below
   for what backs each one.
 
-**Open / next**: the same SD update on real hardware (`sdk/roadmap.md` Phase 0, now fully
-rehearsed in the emulator), a custom-code hook, and PWRK power-off. DSP-side static code analysis is done (`notes/dsp-protocol.md`,
-`notes/civ-dsp-fpga-catalogue.md`); the CI-V `27 00` scope-waveform output and fixed-mode
-(VFO-offset) scope behaviour are not yet checked. TX audio playback (DR_AF) and the DX_FMT
-decoders are unexercised — there's no front-panel key-injection-driven recorder/voice-memory
-test yet.
+**Open / next**: PWRK power-off. The SD update of a modified image is reported by others on real radios
+(`sdk/roadmap.md` Phase 0), but not done with this repo's builds. DSP-side static code analysis is done
+(`notes/dsp-protocol.md`, `notes/civ-dsp-fpga-catalogue.md`). Scope data over USB works
+([civ-hidden-commands](../notes/civ-hidden-commands.md)); fixed-mode (VFO-offset) scope behaviour is not yet
+checked. The content of the TX audio playback (DR_AF) is not checked.
 
 Older status entries and the full session-by-session narrative: [README-history.md](README-history.md).
 
@@ -129,7 +128,7 @@ Older status entries and the full session-by-session narrative: [README-history.
 | GPIO/port registers | `gpio.c` | Real masked set/clear, `PNOT` toggle, live `PPR` pin levels; also hosts the 74AHC595 band-switch shift-register model (`RZA1H_DEBUG=sr595`, decoded to schematic names MSTB1/2, DSTB, PSTB). `RZA1H_DEBUG=gpio8` logs the DSP/FPGA link pins and names every frame pulse |
 | L2C (PL310 cache controller) | `l2c.c` | Real (`CACHE_ID`/`CACHE_TYPE`/`REG7` self-clear semantics) |
 | CPG | `rz_a1h.c`'s `add_plain_ram_region()` | Plain storage, no behavior — nothing traced needs more yet |
-| MTU2 | `mtu2.c` | Real: channel 3's `TGI3A` (the 500 µs system tick, GIC 154, live re-arm), channel 4's `TGI4A`/`TGI4C` (GIC 159/161), channel 1's `TGI1A` (the RTTY bit sampler, GIC 146, live TCNT_1 with TPSC prescaler), channel 0's four polled compare matches (short software pauses). Real 32 MHz clock. Every other channel/register plain storage |
+| MTU2 | `mtu2.c` | Real: channel 3's `TGI3A` (the 250 µs system tick, GIC 154, live re-arm), channel 4's `TGI4A`/`TGI4C` (GIC 159/161), channel 1's `TGI1A` (the RTTY bit sampler, GIC 146, live TCNT_1 with TPSC prescaler), channel 0's four polled compare matches (short software pauses). Real 32 MHz clock. Every other channel/register plain storage |
 | RIIC0-2 (I2C) | `riic.c` | Real CR2/SR2/DRT/DRR/STI/TI/TEI/RI/SPI protocol, real bit-rate-generator-paced timing. RIIC2 backs a real `hw/nvram/eeprom_at24c.c` EEPROM slave (16KB, addr 0x50) loaded with the firmware's own captured factory-default image (`tools/build_riic_eeprom_image.py`). RIIC1 has the RTC, with one-byte register addresses |
 | SCIF0-7 (UART) | `scif.c` | Real TX (baud-rate-accurate pacing) with per-channel level-triggered TXI; real RXI backing two virtual responders — a front-panel one on channel 3, a DSP-link one on channel 5. Per-channel bus logger: `RZA1H_DEBUG=scif<N>` |
 | IF-DSP behind SCIF5 | `fake_dsp.c` | Behavioural model built from the DSP's own code: per-opcode state, the 7 class-tagged TX slots, identity replies from the version tags, realistic 2-frame command latency, firmware-page writes with checksums. `RZA1H_DEBUG=dsp`. Fault injection: `RZA1H_FPGA_DEAD=BYTE` (FPGA not configured, RSPI2 reads BYTE, no audio clock; an FPGA update cures it at the next reset), `RZA1H_DSP_HUNG=WORD` (HSK1 low, link reads WORD); `RZA1H_DSP_REC=PATH` records every command word. The updater's DSP/FPGA phase runs, but at about 2 ms per word: 10 minutes for the FPGA image |
@@ -176,7 +175,9 @@ Older status entries and the full session-by-session narrative: [README-history.
     `--fpga-sweep-hz`, `--debug`, etc.).
   - `fp.py` — headless front-panel control client (press/dial/touch/state/keys) over the GTK
     window's control chardev.
-  - `civ.py` / `civ_dsp_sweep.py` — CI-V client tooling.
+  - `civ.py` / `civ_dsp_sweep.py` — CI-V client tooling. The sweep records the DSP words each setting sends.
+  - `qemu_launch.py` — the shared launch helper; holds the default `-icount` value.
+  - `decode_stimulus_test.py` — plays audio into the RTTY and CTCSS decoders and checks the result (see Status).
   - `explore_ui.py` — works through keys, buttons and menus by itself and logs which firmware code each action runs for the first time
     (`--profile rx|tx|sd|menu`, `--path` for a fixed way into a menu). Its `Emulator` class is handy for other scripts.
   - `explore_features.py` — the same log for directed scenarios: all CI-V commands, menu settings over CI-V, transmit with PA faults, scans, USB port and
@@ -187,8 +188,8 @@ Older status entries and the full session-by-session narrative: [README-history.
     supports GDB-based RAM pokes before capture (`--poke ADDR=VAL`).
   - `bench_boot.py` — wall-time-to-pixel-identical-screen benchmark, the tool used for every
     speed number in this file.
-  - `build_sdcard.py` — builds a real FAT16 SD card image with an update container at the
-    documented path.
+  - `build_sdcard.py` — builds an MBR+FAT32 SD card image, optionally with an update container at
+    the documented path.
   - `ram_marker_sweep.py` — which RAM does the firmware ever write? Patterns a range at reset,
     drives a feature scenario (scope, modes, menus, keyer, RTTY decode, TX, QSO recorder, SD
     save/load, and SDK apps as a positive control), and diffs after each step. Result 2026-09-25:
@@ -211,6 +212,8 @@ Older status entries and the full session-by-session narrative: [README-history.
 
 ## Running it
 
+Without `align=on`, the emulator runs as fast as the computer can.
+
 ```
 qemu-machine/setup.sh                                        # one-time (or after a source edit)
 emu/.venv/bin/python3 qemu-machine/tools/build_flash.py       # produces qemu-machine/flash.bin
@@ -218,7 +221,7 @@ emu/.venv/bin/python3 qemu-machine/tools/build_riic_eeprom_image.py  # produces 
 qemu-machine/qemu-src/build/qemu-system-arm -M rz-a1h -nographic \
     -kernel qemu-machine/flash.bin -serial none -monitor none \
     -global rza1h-riic.image=qemu-machine/riic2_eeprom.img \
-    -icount shift=1,sleep=off,align=on \   # without align=on: as fast as the computer can
+    -icount shift=1,sleep=off,align=on \
     -qmp unix:/tmp/qemu.sock,server,nowait   # or -s -S for GDB
 ```
 
@@ -252,9 +255,9 @@ system-tick fix that took boot from 97 s to 8 s wall.
 
 **Open:**
 1. **Phase 0 on real hardware** — the firmware's own SD updater installs and boots a modified
-   image in the emulator (see Status).
-2. The CI-V `27 00` scope-waveform output and fixed-mode (VFO-offset) scope behaviour are not yet
-   checked against the fake FPGA.
+   image in the emulator (see Status). Others report it on real radios; not done with this repo's builds.
+2. Fixed-mode (VFO-offset) scope behaviour is not yet checked against the fake FPGA. (The `27 00` scope data
+   over USB works.)
 3. **SD card drops out during Save + Load Setting.** The firmware shows "SD Card was removed.".
    Afterwards directory listing fails (the homebrew picker shows no apps), Voice TX REC reports
    "not formatted in FAT/FAT32", and SD Card Info won't open. Save alone was fine in an
@@ -263,5 +266,5 @@ system-tick fix that took boot from 97 s to 8 s wall.
 4. **A one-off hang after a CI-V band change** (`05` to 7.1 MHz) with `--icount off`: the
    waterfall kept scrolling, but CI-V and the UI stopped. Not reproduced in 16 further band-change
    rounds, with or without the sweep's RAM markers. Not investigated.
-5. TX audio playback (DR_AF) and the DX_FMT decoders are unexercised — needs recorder or
-   voice-memory playback driven from the front panel.
+5. The TX audio playback (DR_AF) content is not checked. `ram_marker_sweep.py` records and plays in the QSO
+   recorder, but its voice TX REC step doesn't start a recording.

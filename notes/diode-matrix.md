@@ -30,24 +30,24 @@ Bit numbering per the confirmed scan-result layout: row-bottom bit =
 | Diode | Position | Bit | Status | Function |
 |---|---|---|---|---|
 | D401 | bottom, col8 | 0 | ✅ confirmed, live | **Allows everything above 30 MHz.** Without it both range builders (`rx_band_table_build` 0x2003bd80, `tx_band_table_build` 0x2003be94) leave out every segment that starts at 30-74.8 MHz, so no receive or transmit there; the bands below 30 MHz stay as the other diodes say. **Corrected 2026-12-31**: this row said that every frequency becomes valid (see the history file). Found by the OpenHamShack fork of this project; checked here by running 0x13ee9 with and without the diode: 11 transmit bands against 9, only 50 and 70 MHz gone |
-| D402 | middle, col8 | 8 | ✅ confirmed | **Forces the region 5/6 (export/general-coverage) variant's 40m upper band edge to the full 7.300 MHz.** Their raw stored tables have a narrower 40m allocation (region 5: 7.000-7.100 MHz; region 6: 7.000-7.200 MHz) — any edge strictly between 7.000000 and 7.300000 MHz gets snapped to 7.000/7.300 MHz by `FUN_2003bd80`/`FUN_2003be94`'s shared clamp logic. D402 **absent** (its state on every currently-documented shipping variant) → clamp active → both regions get the full 7.0-7.3 MHz 40m allocation on real hardware. D402 present (never seen on real hardware) would disable the clamp, restricting 40m to the narrower stored value instead |
-| D403 | top, col8 | 16 | ✅ confirmed | Selects Type 1 (present) vs Type 2 (absent) market designation (`FUN_200134b4`/`get_type1_type2_designation` returns ASCII `'1'`/`'2'`); also gates a 51st, non-standard CTCSS tone (150.0 Hz). **Ruled out** for 60m/5MHz via the one consumer traced — that path is CTCSS, not band access. **Fully traced, 9th session**: `get_type1_type2_designation` has exactly 3 real callers (`FUN_2000b98c`, `FUN_200189e8`, `FUN_20065dec`), all 3 use its return purely as the 49-vs-50-tone CTCSS-cycle bound passed to the same generic "select item N with wraparound" helpers (`FUN_20017c50`/`FUN_20006398`) — no other distinct consumer exists anywhere |
+| D402 | middle, col8 | 8 | ✅ confirmed | **Forces the region 5/6 (export/general-coverage) variant's 40m upper band edge to the full 7.300 MHz.** Their raw stored tables have a narrower 40m allocation (region 5: 7.000-7.100 MHz; region 6: 7.000-7.200 MHz) — any edge strictly between 7.000000 and 7.300000 MHz gets snapped to 7.000/7.300 MHz by `rx_band_table_build` (0x2003bd80)/`tx_band_table_build` (0x2003be94)'s shared clamp logic. D402 **absent** (its state on every currently-documented shipping variant) → clamp active → both regions get the full 7.0-7.3 MHz 40m allocation on real hardware. D402 present (never seen on real hardware) would disable the clamp, restricting 40m to the narrower stored value instead |
+| D403 | top, col8 | 16 | ✅ confirmed | Selects Type 1 (present) vs Type 2 (absent) market designation (`FUN_200134b4`/`get_type1_type2_designation` returns ASCII `'1'`/`'2'`); also gates a 51st, non-standard CTCSS tone (150.0 Hz). **Ruled out** for 60m/5MHz via the one consumer traced — that path is CTCSS, not band access. **Fully traced, 9th session**: `get_type1_type2_designation` has exactly 3 real callers (`civ_tone_freq_bcd_to_index` (0x2000b98c), `main_dial_rotation_service` (0x200189e8), `FUN_20065dec`), all 3 use its return purely as the 49-vs-50-tone CTCSS-cycle bound passed to the same generic "select item N with wraparound" helpers (`u8_step_clamped` (0x20017c50)/`value_u8_step_wrap` (0x20006398)) — no other distinct consumer exists anywhere |
 | D404 | bottom, col7 | 1 | ✅ confirmed | Region-code bit, weight 8 (see region table below) |
-| D405 | middle, col7 | 9 | ✅ confirmed | **Gates a specific ~5.255 MHz (60m-area) frequency in `FUN_2003bd80`'s range table** — D405 present excludes it, D405 absent includes it. Resolves the D403-vs-D405 conflict from external sources in favor of D405 |
-| D406 | top, col7 | 17 | ✅ confirmed | Input to `FUN_2003c530`'s post-scan classification — present → classification byte = 1, takes priority over D409. **Consumer found, 9th session**: the classification byte (mirrored to `*DAT_2003c858+0x29` = `0x203def29`) is read by `dsp_param_table_rebuild_from_settings` (`0x200b232c`), shifted left 6 bits and packed into DSP command-table word index 3 (opcode `0x22`), pushed live to the DSP over SCIF5 every tick by `dsp_param_sync_tick()` — a real, continuously-synced DSP configuration input, not just local UI state |
+| D405 | middle, col7 | 9 | ✅ confirmed | **Gates a specific ~5.255 MHz (60m-area) frequency in `rx_band_table_build`'s range table** — D405 present excludes it, D405 absent includes it. Resolves the D403-vs-D405 conflict from external sources in favor of D405 |
+| D406 | top, col7 | 17 | ✅ confirmed | Input to `FUN_2003c530`'s post-scan classification — present → classification byte = 1, takes priority over D409. **Consumer found, 9th session**: the classification byte (mirrored to `*DAT_2003c858+0x29` = `0x203def29`) is read by `dsp_param_table_rebuild_from_settings` (`0x200b232c`), shifted left 6 bits and packed into DSP command-table word index 3 (opcode `0x22`), pushed live to the DSP over SCIF5 every tick by `dsp_param_sync_tick()` — a real, continuously-synced DSP configuration input, not just local UI state. The word is 0x22 in [dsp-protocol.md](dsp-protocol.md), which doesn't list bits 7..6 |
 | D407 | bottom, col6 | 2 | ✅ confirmed | Region-code bit, weight 4 |
-| D408 | middle, col6 | 10 | ❓ unknown | **Exhaustively searched** — no feature-gate consumer found anywhere in the full firmware. Only touched by the mechanical bit-reversal echo (`FUN_2003c70c`). Genuinely populated on every shipping version (unlike the confirmed-N/A pads), so its lack of any software consumer is a real open question, not just "not found yet" |
+| D408 | middle, col6 | 10 | ❓ unknown | **Exhaustively searched** — no feature-gate consumer found anywhere in the full firmware. Only touched by the mechanical bit-reversal echo (`diode_matrix_bits_reversed_get` (0x2003c70c)). Genuinely populated on every shipping version (unlike the confirmed-N/A pads), so its lack of any software consumer is a real open question, not just "not found yet" |
 | D409 | top, col6 | 18 | ✅ confirmed | Input to `FUN_2003c530`'s post-scan classification — present (and D406 absent) → classification byte = 2 |
 | D410 | bottom, col5 | 3 | ✅ confirmed | Region-code bit, weight 2 |
 | D411 | middle, col5 | 11 | ❓ unknown | **Exhaustively searched across all 10 known firmware versions** — no consumer found |
 | D413 | bottom, col4 | 4 | ✅ confirmed | Region-code bit, weight 1 |
 | D414 | middle, col4 | 12 | ❓ unknown | **Exhaustively searched across all 10 known firmware versions** — no consumer found |
-| D416 | bottom, col3 | 5 | ✅ confirmed | Gates the general-coverage RX unlock (0.030–74.8 MHz, 13-segment table), combined with region code 5 or 6. Also gates a separate 2-entry lookup (`DAT_2003c85c`, values 2/3 at indices 13/15) — **consumer found, 9th session, but the gate is provably dead code**: it feeds `FUN_2000a5f0(10)`, one branch of a generic ~10/11-item menu-cycle "is item N enabled" gate (called from at least 5 places, shape-consistent with a settings cycling selector); but `DAT_2003c85c` is indexed by the confirmed region_code (`DAT_2003c800+2`, written by `FUN_2003c0ec` as `diode_region_code_lookup`'s result), whose confirmed valid range is 0-7 — indices 13/15 (the table's only non-zero entries) can never be reached by any real diode combination, so this D416-gated path always evaluates to disabled in practice |
+| D416 | bottom, col3 | 5 | ✅ confirmed | Gates the general-coverage RX unlock (`rx_band_table_build`): with it, region codes 5 and 6 receive 0.030–74.8 MHz. Also gates some scope Fixed Edge settings, see below. Also gates a separate 2-entry lookup (`DAT_2003c85c`, values 2/3 at indices 13/15) — **consumer found, 9th session, but the gate is provably dead code**: it feeds `FUN_2000a5f0(10)`, one branch of a generic ~10/11-item menu-cycle "is item N enabled" gate (called from at least 5 places, 🟢 `band_stack_band_is_unavailable` in [main_142.tsv](../tools/symbols/main_142.tsv): a band-stacking register availability check); but `DAT_2003c85c` is indexed by the confirmed region_code (`DAT_2003c800+2`, written by `region_band_tables_build` (0x2003c0ec) as `diode_region_code_lookup`'s result), whose confirmed valid range is 0-7 — indices 13/15 (the table's only non-zero entries) can never be reached by any real diode combination, so this D416-gated path always evaluates to disabled in practice |
 | D417 | middle, col3 | 13 | ❓ unknown | **Exhaustively searched across all 10 known firmware versions** — no consumer found. Populated only on EUR/ITR/ESP (`[#03][#05][#06]`) per parts list — **note: this row previously misread `#06` as KOR; `#06` = ESP (Spain), confirmed against this file's own version-number table above.** EUR/ITR/ESP is exactly Icom's official "HF/50/70 MHz" (70 MHz/4m unlocked) band-access group — but **17th session: ruled out as the 70 MHz gate**, with real ROM band-table evidence. 70 MHz access is baked directly into `region_code` 2/3/4's TX/RX tables (`0x20198b88`/`0x20198bec`/`0x20198c50`) — no D417/bit-13 test exists anywhere in that selection chain. The country correlation is very likely coincidental (same 3 PCBs get both D417 and region codes 2/3/4), not causal. D417's actual function is still unknown |
-| D419 | bottom, col2 | 6 | ✅ confirmed | **Selects the TX frequency-range table in `FUN_2003bd34`/`FUN_2003be94`, together with D422.** Present (D422 absent) → continuous TX 0.1–74.8 MHz, exactly the mod-guide's "open TX" figure. Populated on all versions per parts list |
+| D419 | bottom, col2 | 6 | ✅ confirmed | **Selects the TX frequency-range table in `region_tx_coverage_override_get` (0x2003bd34)/`tx_band_table_build`, together with D422.** Present (D422 absent) → continuous TX 0.1–74.8 MHz, exactly the mod-guide's "open TX" figure. Populated on all versions per parts list |
 | D420 | middle, col2 | 14 | ✅ confirmed (16th session) | **Gates visibility of the "4630kHz" Emergency-mode checkbox itself.** Direct raw-bit test (`*DAT_2003ea4c & 0x4000`, bit 14 = D420) in `settings_item_diode_region_gate` (`0x2003e108`, ex-`FUN_2003e108`) — D420 absent (bit clear) → item excluded from the settings list entirely (never inserted, not just disabled); D420 present (bit set) → included. Confirmed Japan-only (`Only [#01]`) per parts list, so this reads as "4630kHz Emergency Communication Mode is JP-exclusive," matching the manual/domain-knowledge framing from the start. See the new 16th-session section below for the full call chain |
-| D422 | bottom, col1 | 7 | ✅ confirmed | **Selects the TX frequency-range table in `FUN_2003bd34`/`FUN_2003be94`, together with D419.** Present (D419 absent) → continuous TX 1.6–54 MHz (fills the HF/6m gap only, not the full 0.1–74.8 MHz range the user's external claim attributed to D422 alone) |
-| D423 | middle, col1 | 15 | ✅ confirmed | Real, direct input (bit 15) to `FUN_2003dcc0` (`is_feature_enabled_for_region`/`FUN_2003df34` is a separate, sibling function gating bits 0/5 only for a disjoint set of item codes — see 10th-session correction below) — gates item-code overrides including at least `0x22/0x32/0x4b/0x71/0x73/0x79` and the `0x8f-0x93/0x94/0xe5` range. **10th session**: found a second, more concrete role — `FUN_2003dcc0` is also the factory-reset defaults-table applicator (see "Factory reset / restore-defaults mechanism" below), and D423 present forces item `0x73`'s reset default to `1` there. **11th-session correction**: item `0x73`'s own name string (read directly out of the same 326-item table, offset `+0x28`) is **`"Display Language"`**, not a frequency or Emergency-Mode toggle — so this specific D423 consumer picks the factory-reset *display-language* default (almost certainly forcing Japanese on a JP-model unit), not the Emergency Mode feature itself. The "Emergency Mode" name is still real and still firmware-confirmed (see the new "4630 kHz Emergency Communication Mode" section below), but the *link* from that named feature back to a specific `is_feature_enabled_for_region`/`FUN_2003dcc0` item code remains unresolved — don't read the 10th session's "sits directly in the same gatekeeper" framing as having identified *which* item code is Emergency Mode; it hadn't |
+| D422 | bottom, col1 | 7 | ✅ confirmed | **Selects the TX frequency-range table in `region_tx_coverage_override_get`/`tx_band_table_build`, together with D419.** Present (D419 absent) → continuous TX 1.6–54 MHz (fills the HF/6m gap only, not the full 0.1–74.8 MHz range the user's external claim attributed to D422 alone) |
+| D423 | middle, col1 | 15 | ✅ confirmed | Real, direct input (bit 15) to `reset_apply_item_default` (0x2003dcc0) (`is_feature_enabled_for_region`/`FUN_2003df34` is a separate, sibling function gating bits 0/5 only for a disjoint set of item codes — see 10th-session correction below) — gates item-code overrides including at least `0x22/0x32/0x4b/0x71/0x73/0x79` and the `0x8f-0x93/0x94/0xe5` range. **10th session**: found a second, more concrete role — `reset_apply_item_default` is also the factory-reset defaults-table applicator (see "Factory reset / restore-defaults mechanism" below), and D423 present forces item `0x73`'s reset default to `1` there. **11th-session correction**: item `0x73`'s own name string (read directly out of the same 326-item table, offset `+0x28`) is **`"Display Language"`**, not a frequency or Emergency-Mode toggle — so this specific D423 consumer picks the factory-reset *display-language* default (almost certainly forcing Japanese on a JP-model unit), not the Emergency Mode feature itself. The "Emergency Mode" name is still real and still firmware-confirmed (see the new "4630 kHz Emergency Communication Mode" section below), but the *link* from that named feature back to a specific `is_feature_enabled_for_region`/`reset_apply_item_default` item code remains unresolved — don't read the 10th session's "sits directly in the same gatekeeper" framing as having identified *which* item code is Emergency Mode; it hadn't |
 
 `D412`/`D415`/`D418`/`D421`: pads exist on the physical board (confirmed
 by user) but are omitted from published diode-matrix references/photos —
@@ -75,7 +75,7 @@ second, undocumented physical connection carrying these bits somewhere
 the matrix-scan code never touches) — reinforcing that if these four
 diodes do anything, the answer is still purely in firmware, not on the
 board. Narrows the standing "vestigial vs. undiscovered code" question
-without resolving it either way.
+without resolving it either way. The netlist and board copper show nothing on the matrix pins but the diodes and R401 ([digital-interfaces.md](digital-interfaces.md)).
 
 ## Official per-version population data (service manual Parts List)
 
@@ -113,15 +113,7 @@ misread/swapped — see the history file for the full correction story.
 `D402`/`D406`/`D409`/`D412`/`D415`/`D418`/`D421` don't appear in this
 parts list at all — not populated on *any* currently-documented variant.
 
-**Derived region-code hypothesis — NOT verified, arithmetic only.**
-Combining this table with the confirmed 4-bit region-code weights
-(`D404`=8, `D407`=4, `D410`=2, `D413`=1) gives an apparent code per
-version: `USA`→0, `EUR`→2, `ITR`→4, `ESP`→5, `TPE`→6, `KOR`→7, `EXP`→9.
-Two of those (`USA`=0, `EXP`=9) fall **outside** the confirmed valid
-range (1–7, from `DAT_2003c7fc`'s 16-entry table) — re-confirmed not a
-parts-list misread, so either the bit-weight formula or the region-code
-mapping itself has a wrinkle not yet found. Don't treat this derived
-table as fact; still worth checking directly against a known board.
+**Region code per version**: through the lookup table below, `USA`/`JAP`=0, `EUR`=2, `ITR`=3, `ESP`=4, `TPE`=5, `KOR`=6, `EXP`=7 ([band-plans.md](band-plans.md)).
 
 ## The scan routine: `FUN_2003bb88` (body.bin, RAM)
 
@@ -152,8 +144,8 @@ result into a 32-bit accumulator via repeated right-shift.
 Final result packs as **bits `[0-7]` = row-bottom (`P5_8`)** results for
 columns 8,7,6,5,4,3,2,1 (bit0=col8, bit7=col1), **bits `[8-15]` =
 row-middle (`P5_9`)** same column order, **bits `[16-23]` = row-top
-(`P5_10`)** same order (only col6/7/8 meaningful — cols 1-5 are the
-schematic's N/A positions). Mapped onto the user's diode numbers:
+(`P5_10`)** same order (cols 1-5 are the schematic's N/A positions, but
+bit 23, col1, is read, see below). Mapped onto the user's diode numbers:
 
 | Bit | Diode | Row/col |
 |---|---|---|
@@ -177,17 +169,17 @@ schematic's N/A positions). Mapped onto the user's diode numbers:
   diodes 404/407/410/413) into a 4-bit index, looks up `DAT_2003c7fc`
   → `region_code`. Table contents (decoded): `[0,1,2,0,3,4,5,6,0,7,0,0,0,0,0,0]`
   — only 7 of 16 combinations map to a non-zero region code (1-7).
-- **`FUN_2003c634`/`FUN_2003c6c0`** — test bit 0 (D401, "does the region
+- **`region_has_70mhz` (0x2003c634)/`FUN_2003c6c0`** — test bit 0 (D401, "does the region
   check apply at all") and bit 5 (D416 + region 5/6 → force-disable
   override).
-- **`FUN_2003c5d4`** — tests bit 5 (D416) standalone; gates a second
+- **`region_diode_d416_table_value_get` (0x2003c5d4)** — tests bit 5 (D416) standalone; gates a second
   lookup table `DAT_2003c85c` = `[0×13, 2, 0, 3]`, indexed by the region
   code (`DAT_2003c800+2`). Its one caller, `FUN_2000a5f0(10)`, is a
-  branch of a generic ~10/11-item menu-cycle enable-gate — see Open
+  branch of a band-stacking register availability check (🟢 `band_stack_band_is_unavailable`) — see Open
   Question 3, resolved (dead in practice: the table's only non-zero
   entries, indices 13/15, are outside the confirmed 0-7 region-code
   range).
-- **`FUN_2003c5c4`** — returns bit 16 (D403) as a raw value (see
+- **`region_diode_d403_get` (0x2003c5c4)** — returns bit 16 (D403) as a raw value (see
   `FUN_200134b4`/`get_type1_type2_designation` Type1/Type2 designation
   above). Its only caller's (3) callers are now fully traced — see Open
   Question 4, resolved: all 3 just bound a CTCSS-tone-cycle.
@@ -195,11 +187,11 @@ schematic's N/A positions). Mapped onto the user's diode numbers:
   under parameter tag `0x3e44` (via the generic `FUN_2001e510`/
   `FUN_2001e484` get/set API), confirming the diode matrix and general
   EEPROM settings storage share the same parameter-ID-keyed API.
-- **`FUN_2003bd80`** (RX)/**`FUN_2003be94`** (TX) — bit 5 (D416,
+- **`rx_band_table_build`** (RX)/**`tx_band_table_build`** (TX) — bit 5 (D416,
   inverted, selects per-region table), bit 8 (D402, inverted, 7.0-7.3 MHz
   40m clamp — see table above), bit 9 (D405, inverted, excludes
   ~5.255 MHz).
-- **`FUN_2003bd34`** — bits 6/7 (D419/D422) TX-table selector, 0-3 (see
+- **`region_tx_coverage_override_get`** — bits 6/7 (D419/D422) TX-table selector, 0-3 (see
   table above).
 - **`FUN_2003c530`** — bits 17/18 (D406/D409) → post-scan classification
   byte, mirrored to `*DAT_2003c858 + 0x29` (= `0x203def29`, inside the
@@ -208,19 +200,19 @@ schematic's N/A positions). Mapped onto the user's diode numbers:
   (`0x200b232c`) reads it, packs it (shifted `<<6`) into DSP command-word
   index 3 (opcode `0x22`) alongside 3 other 2-bit fields, and
   `dsp_param_sync_tick()` pushes it live to the DSP over SCIF5.
-- **`FUN_2003df34`/`FUN_2003dcc0`** — bit 15 (D423), the master
+- **`FUN_2003df34`/`reset_apply_item_default`** — bit 15 (D423), the master
   "is_feature_enabled_for_region" gatekeeper (item codes `0x24`-`0xf6`);
   also dispatches on the region code (1-7) and D416+region-5/6 (see
   band-edge table below).
-- **`FUN_2003c70c`** — mechanically reverses all 24 scan bits into
+- **`diode_matrix_bits_reversed_get`** — mechanically reverses all 24 scan bits into
   natural column order for a likely full-settings clone/export path
-  (`FUN_2003ddd4` dumps 326 item codes via `FUN_2003dcc0`) — echoes
+  (`FUN_2003ddd4` dumps 326 item codes via `reset_apply_item_default`) — echoes
   every bit's raw state into that blob, but branches/gates on none of
   them.
 
-**No consumer found** for D408, D411, D414, D417, D420 despite this —
+**No consumer found** for D408, D411, D414, D417 despite this —
 checked identically across all 10 known firmware versions (`111`
-through `142`). **Superseded for D420, 16th session**: a real consumer exists
+through `142`). D420 was on this list too until the 16th session: a real consumer exists
 (`settings_item_diode_region_gate`, `0x2003e108`, tests `*DAT_2003ea4c & 0x4000`) that every
 one of these `references_to`-based alias sweeps should have caught (`DAT_2003ea4c` is
 explicitly one of the 5 swept addresses) and didn't — **directly verified this session**:
@@ -243,12 +235,11 @@ these 5 addresses returns the identical closed set; (3) a whole-image
 function forms the pointer without a literal-pool load) — zero hits
 anywhere. Also spot-checked this session's newly-found UI-thread leads
 specifically: the touchscreen widget's per-item availability callback
-(`FUN_2004f250`) only tests the widget's own table byte, no diode
+(`quick_menu_slot_item_is_submenu` (0x2004f250)) only tests the widget's own table byte, no diode
 reference; none of `g_system_command_table`'s 279 handler-function
 addresses fall inside the diode-matrix code cluster
-(`0x2003b000`-`0x2003f000`). Bits 19-23 (the non-existent top-row N/A
-pads) are likewise only ever touched by the `FUN_2003c70c` mechanical
-echo, never gated on.
+(`0x2003b000`-`0x2003f000`). ✅ Bit 23 (top row, `P5_7`) does have a reader: 0x200519f0 tests it in the diode word 0x20390214 and selects the other RTC type (flag register
+0x61, see [firmware-versions.md](firmware-versions.md)). Bits 19-22 are only echoed by `diode_matrix_bits_reversed_get`.
 
 ## Living reference: region code from diodes 404/407/410/413
 
@@ -270,13 +261,7 @@ combinations produce a non-zero code:
 | ✓ | — | — | ✓ | 9 | 7 | |
 | ✓ | * | * | * | 10-15 | 0 | All remaining combinations with D404 present (except idx 9) |
 
-Region-code TX/RX tables decoded so far: region 0 = textbook USA plan
-(160/80/60(5.255-5.405)/40(7.0-7.3 full)/30/20/17/15/12/10/6m); region 1
-identical to region 0; region 7 differs only in 160m's lower edge
-(1.81 MHz vs 1.80 MHz) — plausibly EXP (the only version whose diode
-combination can reach region-code 7). Regions 2/3/4 not yet pulled.
-Country/market name correlation (JAP/USA/EUR/ITR/ESP/TPE/KOR/EXP) to
-region codes 1-7 is otherwise still open — see Open Questions.
+All eight region codes' band tables are decoded in [band-plans.md](band-plans.md), with the version-to-code mapping.
 
 `get_type1_type2_designation` (`FUN_200134b4`, diode 403) returns ASCII
 `'1'`/`'2'` — Icom's real "Type 1"/"Type 2" market designation, the same
@@ -292,47 +277,24 @@ region_code_hi]`. `region_code` is passed to `is_feature_enabled_for_region`.
 `format_type_byte` is a **value-formatting type code**, not a "gate
 category" as first read: `0`=byte, `1`=word, `4`/`5`=BCD-like time/
 frequency scaling, `8`=raw blob copy, `0xa`=min/max pair (52 items,
-indices 111-215 — this is the band-edge table below), `0xb`=8 items
+indices 111-215 — the scope Fixed Edge pairs, see below), `0xb`=8 items
 (indices 103-171). The correlation with region-gating is real but
 indirect — band-edge settings need both a min/max format *and* region
 gating, one doesn't imply the other. This table builds a byte-packed
 **value representation** (CI-V get/set or EEPROM serialization), not a
-display string — menu item *names* are a separate, still-unlocated
-table (see [[firmware-update]] for the "Set Mode" string table lead).
+display string. Item names are in the 64-byte settings records at
+`0x20190ecc` (see the defaults table below).
 
-## Band-edge table — the general-coverage RX unlock, confirms D416
+## Scope Fixed Edge ranges, partly gated by D416
 
-`is_feature_enabled_for_region`'s 13-row×4-column table
-(`FUN_2000edb0`/`FUN_2000f330`, base `DAT_2000f0c4` = `0x20190ecc`, row
-`r` col `0` code = `0x8f + r*8`, min/max at struct offsets `+12`/`+16`):
+✅ Settings items `0x8f`–`0xf6` are the scope Fixed Edges (CI-V `27 1E`): 13 ranges × 4 edges × low/high = 104 words from `0x203de560`. The record of
+item n is at `0x20190ecc + 64*n`. Until 2026-12-31 this table was taken for the general-coverage RX unlock. The 13 ranges, in MHz:
 
-| Row | Min (MHz) | Max (MHz) |
-|---|---|---|
-| 0 | 0.030 | 1.595 |
-| 1 | 1.600 | 1.995 |
-| 2 | 2.000 | 5.995 |
-| 3 | 6.000 | 7.995 |
-| 4 | 8.000 | 10.995 |
-| 5 | 11.000 | 14.995 |
-| 6 | 15.000 | 19.995 |
-| 7 | 20.000 | 21.995 |
-| 8 | 22.000 | 25.995 |
-| 9 | 26.000 | 29.995 |
-| 10 | 30.000 | 44.995 |
-| 11 | 45.000 | 59.995 |
-| 12 | 60.000 | **74.795** |
+0.030–1.595, 1.600–1.995, 2.000–5.995, 6.000–7.995, 8.000–10.995, 11.000–14.995, 15.000–19.995, 20.000–21.995, 22.000–25.995, 26.000–29.995,
+30.000–44.995, 45.000–59.995, 60.000–74.795.
 
-Row 0's min and row 12's max match the user's quoted D416 range
-("0.030-74.8MHz") almost exactly — this is the **entire
-general-coverage receiver spectrum split into 13 contiguous gated
-segments**, not separate ham bands (row 2 happens to contain the
-60m/5.3MHz allocation, but that's incidental). Several row-start codes
-(`0x8f`, `0x90-0x93`, `0x95-0x96`, `0xdf-0xf6`) require **both** D416
-present **and** region code exactly 5 or 6 (`FUN_2003bd04`) to return
-enabled — direct confirmation D416 gates this table (necessary but not
-sufficient — also needs region 5/6). One row-start code (`0x97`, row 1)
-appeared to hit an unconditional deny regardless of diode state; not all
-13 rows individually re-verified against the diode416+region5/6 rule.
+🟢 Some of these items (`0x8f`, `0x90-0x93`, `0x95-0x96`, `0xdf-0xf6`) are enabled only with D416 **and** region code 5 or 6 (`FUN_2003bd04`). One
+(`0x97`) appeared to be denied regardless of the diodes; not all rows were checked.
 
 Real-world confirmation: the service manual's official
 `MODEL/VERSION/VERSION NUMBER/OPERATABLE BANDS` table (matching a
@@ -350,7 +312,7 @@ RX as 0.030000-74.800000 MHz matching D416).
   `ubfx` at every plausible width/offset, register-mediated masks,
   EEPROM-persisted path) — no consumer found; only the mechanical
   bit-reversal echo touches it.
-- **D411/D414/D417/D420** (8th session): same exhaustive sweep repeated
+- **D411/D414/D417/D420** (8th session; D420's consumer was found later): same exhaustive sweep repeated
   across all 10 known firmware versions (`111`-`142`) — identical zero
   result on every version; not a gap introduced/fixed at some point in
   the update history.
@@ -361,10 +323,8 @@ RX as 0.030000-74.800000 MHz matching D416).
 - **D419** (3rd session, before its 5th-session resolution): not found
   in `FUN_2003c530`'s full call chain, nor via the EEPROM-persisted
   `0x3e44` path.
-- **Bits 19-23** (non-existent top-row N/A pads, diodes 412/415/418/421's
-  positions): checked across the entire firmware — genuinely unused,
-  only mechanically echoed by `FUN_2003c70c`, never gated on by any real
-  feature check.
+- **Bits 19-22** (top-row N/A positions): no reader but the mechanical echo
+  in `diode_matrix_bits_reversed_get`. Bit 23 is read, see the consumers above.
 - **P5 direction/mode registers**: checked all references to `PM5`/`PMC5`
   (`0xFCFE3300`/`0xFCFE3400` bases) and `PIBC5`/`PBDC5` (`0xFCFE7000`
   base) — none show a clean, simple `+0x14` (P5) offset. Very likely
@@ -412,11 +372,10 @@ is in its record (0x2018B8F0, 16 bytes each, at +6) and is not the dialog number
 **A fixed value instead of the diodes**: `sdk/loader/build.py --diodes`, see [sdk/loader/README.md](../sdk/loader/README.md). In the emulator, `-global rza1h-gpio.diodes=0x13ee9` fits the diodes of a European radio.
 
 **The defaults table**: `factory_reset_apply_defaults` calls `FUN_2003ddd4(reset_type)`, which loops all 326 item codes
-(`0`–`0x145`) calling `FUN_2003dcc0(item_code, reset_type)`. `FUN_2003dcc0` indexes a **64-byte-stride,
-326-entry table at `0x20190ecc`** (the same base address this file's own confirmed 13-row band-edge min/max
-table already uses, there as `DAT_2000f0c4` — one canonical per-item-code record table serving both roles) —
+(`0`–`0x145`) calling `reset_apply_item_default(item_code, reset_type)`. `reset_apply_item_default` indexes a **64-byte-stride,
+326-entry table at `0x20190ecc`** (the settings records, also used by the scope Fixed Edge handlers as `DAT_2000f0c4`) —
 each record holds a live-value pointer, a type byte, and a literal default value, normally just copied
-straight into the live setting. `FUN_2003dcc0` also calls `memo_pad_reset` (`0x20045800`), which clears the 11 memo pad entries, for
+straight into the live setting. `reset_apply_item_default` also calls `memo_pad_reset` (`0x20045800`), which clears the 11 memo pad entries, for
 **both** Partial and All reset. (Until 2026-12-31 those entries were taken for the User Band Edge list.)
 
 **Six item codes get a special-cased default instead of the table value** — this is where diodes/region_code
@@ -432,12 +391,11 @@ come back in:
 
 None of the six checked item codes' gating tests bits 10/11/12/13/14 (D408/D411/D414/D417/D420) — see those
 diodes' rows above; this is a genuinely new code path and it reconfirms, rather than merely repeats, the
-existing negative result for all five.
+existing negative result for D408/D411/D414/D417 (D420 has a consumer, see its row).
 
 **What a Partial Reset leaves alone** (`reset_type` 1): item `0x71` (MY CALL) and items `0x8f`–`0xf6` keep their values, and the memory channels, preset memories,
 CW keyer memories and the User Band Edges aren't touched. An All Reset sets all of them back. The manual (p. 14-4) lists the same as kept: memory channels, MY Call,
-Memory Keyer, RTTY memory, User Band Edge, REF Adjust (item `0x4b`), Fixed Edges and PRESET memory. So `0x8f`–`0xf6` should be the RTTY memories and Fixed Edges 🟡 (not gone
-through one by one). The contradiction noted here earlier came from the swapped labels.
+Memory Keyer, RTTY memory, User Band Edge, REF Adjust (item `0x4b`), Fixed Edges and PRESET memory. `0x8f`–`0xf6` are the scope Fixed Edges ✅; where the RTTY memories are is not checked. The contradiction noted here earlier came from the swapped labels.
 
 **"Reset All Edges" (User Band Edge screen)** — the callback `user_band_edges_reset_callback` (`0x2003fc30`)
 loads the default list with `tx_band_table_working_load` (`0x2003c20c`) into the 30 low/high pairs at `0x203de24c`.
@@ -467,12 +425,12 @@ bilingual strings at `~0x2032a000`/`~0x2035axxx`), not a coincidental string mat
 - The function at `0x2000de64`, described here before as the commit behind that row, is the CI-V command `1A D1`: it writes the 4630 kHz choice and requests mode 4.
 - `system_mode_request_dispatch`'s mode-4 branch (already documented, `notes/kernel-rtos-history.md`'s
   30th session) commits the pending value into persistent status bits at `0x203de175` (bit 3 = 4630kHz,
-  bit 2 = Tuner — the byte that also drives `FUN_2009060c`'s status-bar "4630kHz / TUNER" indicator, whose
+  bit 2 = Tuner — the byte that also drives `ui_opening_screen_draw` (0x2009060c)'s status-bar "4630kHz / TUNER" indicator, whose
   case 4/5/6 dispatch and bilingual field sourcing (`EMERGENCY MODE`/非常通信モード + a suffix) is fully
   traced) and runs a full task-restart sequence.
 - **The "restart" is a genuine software-only soft restart, not a hardware reset — confirmed structurally,
   not by absence.** `cold_boot_hw_init` has exactly one caller in the whole image, unreachable from this
-  chain; neither of this firmware's two watchdog-reset primitives (`FUN_20029ca4`/`FUN_20052bd0`) is ever
+  chain; neither of this firmware's two watchdog-reset primitives (`power_off_shutdown_and_wait_pwrk` (0x20029ca4)/`FUN_20052bd0`) is ever
   invoked either. It's pure task teardown/reinit within the same continuously-running process — RAM,
   including the persistent status bits, is never cleared or reloaded. (This also closes an earlier "no
   EEPROM write found" question as moot: there was never anything to persist across.)
@@ -513,17 +471,17 @@ site itself (`references_to` on it misses the real consumer). Worth remembering 
 "exhaustive sweep, zero hits" negative in this file.
 
 **What's still open**: D423's own role (if any) in this specific chain remains unconfirmed — the broader
-Emergency-Mode indicator/status-bit toggle machinery (`FUN_2009060c`, `FUN_20037c10`,
+Emergency-Mode indicator/status-bit toggle machinery (`ui_opening_screen_draw`, `FUN_20037c10`,
 `system_mode_request_dispatch`'s mode-4 branch, `factory_reset_apply_defaults`) was checked end to end and
 is region-independent code, consistent with (not proof of) Tuner-mode being all-regions; who writes
-`DAT_2002b46c`/`DAT_2002b470` (read-only everywhere traced) is the same unreached-mechanism dead end
-`notes/kernel-rtos-history.md`'s 30th session already hit for the mode-request byte itself. The
-CW-mode-force/SWR≥3 threshold mechanics were not conclusively located (one partial lead,
-`FUN_200132c4`, consumes 4630kHz's status bit but its exact semantics weren't confirmed). The separate,
+`DAT_2002b46c`/`DAT_2002b470` (read-only everywhere traced) is unknown.
+🟢 `freq_is_not_emergency_4630` (`0x200132c4`) returns 0 only with the 4630 kHz mode on and the frequency 4630000; it is the exception in
+`freq_is_out_of_band`. `emergency_4630khz_mode_set` (`0x2002a5f8`) loads both VFOs with 4630 kHz. The CW-mode force and the SWR≥3 threshold were
+not located. The separate,
 all-regions `SET > Others > Emergency` *menu-category* item (distinct from this 非常通信 feature — see the
 user's correction — sharing only the English word "Emergency") is structurally placed (a 24-byte-stride
-table near `0x20190200`, generic page renderer) but its own gating was not traced. No raw Hz-integer
-literal `4630000` (or kHz/float variants) exists anywhere in the image, and no "CW mode only" text was
+table near `0x20190200`, generic page renderer) but its own gating was not traced. The Hz literal
+`4630000` is at `0x200134f4` (also `0x2018d7cc`, `0x2018d7d4`). No "CW mode only" text was
 found near the 4630 kHz strings — the CW-only restriction, if real, isn't spelled out in UI text.
 
 ## 17th-22nd sessions — 70 MHz/4m band and Japan's band plan: both purely `region_code`-driven, not gated by D417/D420/D423
@@ -574,10 +532,10 @@ reference) and its own history file — summarized here for the diode-matrix-spe
    exists (Icom's numbering has gaps at `#04`/`#09`/`#10`/`#11`) or region_code 1 is defined but unused.
 3. ~~What `DAT_2003c85c` (diode 416's second lookup, indexed by `DAT_2003c800+2`) actually drives~~ —
    **resolved, 9th session.** `DAT_2003c800+2` is the region_code byte. `DAT_2003c85c`'s lookup feeds
-   `FUN_2000a5f0(10)`, one branch of a generic ~10/11-item menu-cycle "is item N enabled" gate — but since
+   `FUN_2000a5f0(10)`, a band-stacking register availability check (🟢 `band_stack_band_is_unavailable`) — but since
    the table's only non-zero entries are at indices 13/15 and region_code never exceeds 7, **this
    D416-gated path can never fire on any real diode combination** — a real consumer, but dead in practice.
-4. ~~Where diode 403's raw bit value (`FUN_2003c5c4`'s return) actually gets used~~ — **resolved, 9th
+4. ~~Where diode 403's raw bit value (`region_diode_d403_get`'s return) actually gets used~~ — **resolved, 9th
    session.** Its only caller, `get_type1_type2_designation`, has exactly 3 callers, all using the
    `'1'`/`'2'` return purely as a 49-vs-50-tone CTCSS-cycle bound. No other consumer exists — D403 doesn't
    reach band/TX logic through this path.
@@ -587,17 +545,11 @@ reference) and its own history file — summarized here for the diode-matrix-spe
    configuration input, not local UI/CPU-side state.
 6. Which of the ~40+ numeric item codes (`0x24`-`0xf6`) in `FUN_2003df34`'s gatekeeper corresponds to which
    named feature/menu item — specifically, whether any of them is Japan's "Emergency Mode" (an early D423
-   hypothesis). **Still open**, despite extensive searching across 4 sessions (9th-13th): no static link
-   was found from the `~0x2032f000`-`0x20360000` name-string pool to either the 216-item value table or the
-   326-item factory-reset table's item codes (the same "computed-table-access wall" this project has hit
-   elsewhere) — checked `0x22`/`0x32`/`0x71`/`0x73`/`0x79`/`0x94`/`0xe5` individually, none read
-   "Emergency"/4630/tuner (`0x73` = "Display Language" instead). The real Emergency Communication Mode
-   feature is now firmware-confirmed directly via strings and a full UI chain (see the 4630 kHz section
-   above) but was never tied to a specific item code in either table — the likeliest explanation is that
-   it isn't gated through either table at all. Full multi-session search trail in the history file.
-7. `chunk5_tail.bin` (~1.6-1.7 MB, LZSS-compressed, likely a second processor's firmware image) and
-   `base.dat`/font-resource blocks remain completely unchecked for diode consumers — low-probability
-   locations, but not literally verified for D408/D411/D414/D417/D420.
+   hypothesis). Item names are in the settings records (`0x20190ecc + 64*n`): `0x22` is "Band Edge Beep", `0x73` "Display Language", `0x8f`-`0xf6`
+   the scope Fixed Edges. None of the special-cased items is an Emergency mode, so the 4630 kHz feature (see above) probably isn't gated through
+   this table 🟡.
+7. `base.dat` and the font blocks were not checked for diode consumers — low-probability locations for D408/D411/D414/D417. (The tail of the
+   update file holds the DSP and FPGA parts, which can't read the CPU's pins.)
 8. ~~Why P5's direction/mode registers weren't found being set~~ — partially resolved, see "Exhausted
    searches" above; final answer needs JTAG (see [[hardware-debug-access]]).
 9. ~~Partial reset seems to wipe the User Band Edges, against the manual~~ — **RESOLVED 2026-12-31**: the 11

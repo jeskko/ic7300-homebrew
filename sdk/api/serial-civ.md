@@ -47,7 +47,7 @@ UART bridge (`IC641`) — CI-V is available over either physical interface, same
 - **`civ_tx_pump`** (renamed 2026-09-25 from `FUN_20011384`, `0x20011384`) reads the reply Icom's own
   handlers stage at `rxbuf+0x66` (`0xFD`-terminated) gated on the `0xca` ready flag, copies it into the
   real TX buffer with the two `0xFE` preamble bytes prepended, and hands off to the echo-driven,
-  collision-handling byte-send loop (`0x200110a8`/`FUN_20011598`/`FUN_200108b0`). Full detail and a
+  collision-handling byte-send loop (`0x200110a8`/`civ_tx_byte_send` (0x20011598)/`civ_tx_echo_check` (0x200108b0)). Full detail and a
   verified cookbook for staging a reply exactly like a real handler: `notes/kernel-rtos.md`'s "CI-V reply
   staging" section (2026-09-25).
 
@@ -57,16 +57,12 @@ confirmed. This is the standout first-app candidate.
 
 ## 🔎 Open: a standalone UART primitive, independent of CI-V's own framing
 
-**`FUN_20011598`** (`0x20011598`, verified to exist, not yet renamed/analyzed) is seen called from multiple
-SCIF0-adjacent sites — plausibly a generic "queue this byte for TX on whichever channel" helper. Its
-exact register-level behavior (SCFTDR polling shape, whether it correctly serializes against concurrent
-CI-V traffic) has **not been individually traced** — this function is located but not yet documented as
-its own primitive. Needed before a new task could emit raw UART bytes without going through the CI-V
-frame-state machine's own semantics.
+**`civ_tx_byte_send`** (`0x20011598`) writes one byte to SCIF0 and remembers it for the CI-V echo check. It is
+part of the CI-V transmitter, not a generic helper. A UART primitive independent of CI-V isn't known.
 
 ## ✅ Resolved: coexistence with real CI-V traffic (2026-09-25)
 
-Answered by the cookbook above rather than `FUN_20011598` (a raw single-byte UART primitive that turns
+Answered by the cookbook above rather than `civ_tx_byte_send` (a raw single-byte UART primitive that turns
 out to bypass real CI-V bus-collision handling — not the right layer to hook at all). Staging through
 `rxbuf`/`drv` exactly like a real handler means a custom emitter politely defers to any real in-flight
 traffic (its own pre-check refuses to stage a reply if the bus/reply-buffer is busy) rather than garbling
@@ -76,9 +72,10 @@ plan (running the app in that same context to avoid it entirely, rather than onl
 
 ## Also present, less explored for SDK purposes
 
-- **SCIF1** — service/calibration link, a near-line-for-line structural duplicate of the SCIF0 driver
-  (own `0xFE`/`0xFD` framing), reachable over the same USB `CP2102` bridge on a second channel. See
-  `notes/kernel-rtos.md`.
+- **SCIF1** — the USB port (through the `CP2102`) and the service/calibration link, a near duplicate of the
+  SCIF0 driver (own `0xFE`/`0xFD` framing). It carries CI-V and the scope data: see
+  [civ-hidden-commands](../../notes/civ-hidden-commands.md), "The USB port and its scope data", and
+  [kernel-rtos](../../notes/kernel-rtos.md).
 - **SCIF3** — front-panel packet protocol (33-byte frames). See [`input.md`](input.md).
 - **SCIF5** — DSP command/data link (also `0xFE`/`0xFD`-framed UART, not McASP as an early pin-mapping
   guess suggested). See `notes/multi-cpu-images.md`.

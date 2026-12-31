@@ -11,14 +11,15 @@ Last updated: 2026-12-31.
 The container/compression/update-mechanism/boot-sequence groundwork is done, most of the firmware's
 static structure is mapped, and a custom QEMU machine boots real, unmodified firmware to a fully-drawn,
 interactively-drivable main screen. On top of that, a homebrew SDK runs custom C apps from the SD card,
-live-tested in the emulator.
+live-tested in the emulator; other projects report firmware built on it running on real radios. The stock DSP
+firmware runs in its own simulator, and every signal between CPU, DSP and FPGA is traced.
 
 ## Firmware format and boot — fully understood
 
 - Container format accounts for **100%** of every firmware file's bytes across all 11 releases (1.43 compared with 1.42:
   [firmware-versions.md](firmware-versions.md)); LZSS
   compression fully documented with a working compressor and a checksum-correct container packer,
-  round-trip-verified against all 10 real releases ([container-format.md](container-format.md),
+  round-trip-verified against all 11 releases ([container-format.md](container-format.md),
   [decompression-lzss.md](decompression-lzss.md), `tools/icom_fw/`).
 - Boot ROM/vector table and the full boot sequence traced through to `body.bin`'s entry point
   (`0x20005000` in RAM, correctly based in Ghidra); firmware update mechanism traced end-to-end
@@ -37,24 +38,24 @@ live-tested in the emulator.
 - UI icon/bitmap resource format fully solved (708 icons extracted/rendered, 150 individually
   identified, [bitmaps.md](bitmaps.md)); UI menu/touchscreen list-widget and physical-button dispatch
   chain traced end-to-end ([ui-menu.md](ui-menu.md)).
-- Diode-matrix regional gating: 12 of 19 positions confirmed in code plus official per-diode
+- Diode-matrix regional gating: 15 of 19 positions confirmed in code plus official per-diode
   version-population data; `region_code`→country mapping resolved ([diode-matrix.md](diode-matrix.md),
-  [band-plans.md](band-plans.md)). 6 positions remain unresolved.
+  [band-plans.md](band-plans.md)). D408, D411, D414 and D417 have no known use.
 - Full hardware BOM for the IC-7300 (all 5 boards) and, as a side investigation, the IC-9700
   ([ic7300-hardware.md](ic7300-hardware.md), [ic9700-hardware.md](ic9700-hardware.md)); hardware JTAG
-  debug access identified and a connector confirmed populated
+  debug access identified and a connector confirmed populated, but not used yet
   ([hardware-debug-access.md](hardware-debug-access.md)).
 - RZ/A1H peripheral SVD imported into Ghidra (70 peripherals, real register names/structs).
-- Coverage measured 2026-12-31: a quarter of Icom's own code is named or noted; the 1,000 functions missing in Ghidra were added, and about 100 of Icom's
-  functions have no caller. Of the 3,771 that ran in the emulator, all but 33 are named now (745 names in the list are only likely), with 544 variables, in
+- Coverage, 2026-12-31: Icom's own code is 4,763 functions, and about 100 of them have no caller. The 1,000 functions missing in Ghidra were added.
+  Of the 3,771 that ran in the emulator, all but 33 are named now; the other 992 never ran, and most of those have no name (745 names in the list are only likely), with 544 variables, in
   [main_142.tsv](../tools/symbols/main_142.tsv) ([code-coverage.md](code-coverage.md))
 - 79 % of Icom's functions have run in the emulator (3,771 of 4,763; 39 % before). Partial and All Reset were swapped in the notes until 2026-12-31, corrected and tried live ([diode-matrix.md](diode-matrix.md)). Hidden CI-V commands, among them reading and writing the
   calibration over USB, hidden power-on keys and the limit of the USB scope data: [civ-hidden-commands.md](civ-hidden-commands.md)
 
 ## Multi-CPU images
 
-- SCIF5 identified as the real DSP command/data link; DSP/Front-CPU/FPGA image identities fully
-  resolved ([multi-cpu-images.md](multi-cpu-images.md)).
+- SCIF5 is the DSP command/data link. The container's three extra parts are the DSP Program, the DSP Data (voice
+  announcements) and the FPGA image ([multi-cpu-images.md](multi-cpu-images.md)).
 - DSP disassembly working: the DSP is a TMS320C6745 (TI C674x VLIW); three independent disassemblers
   (mainline binutils `tic6x`, Capstone, TI's own `dis6x`) agree byte for byte.
 - The stock DSP firmware **runs in our own C674x simulator** (`tools/dsp/c6xsim`, 2026-12-30): boots, demodulates USB/CW/AM/FM and
@@ -78,7 +79,7 @@ live-tested in the emulator.
   divider on the tuner unit and more, from board copper only ([unpopulated-parts.md](unpopulated-parts.md))
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
-  ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.
+  ([front-panel-firmware.md](front-panel-firmware.md)). It isn't in the update file as far as known.
 - IC-9700 (different radio, side investigation): the container is solved ([ic9700-container-format.md](ic9700-container-format.md), tool `tools/icom_fw/ic9700.py`). 1.60 is signed (ECDSA P-384), but only
   the updater inside 1.60 checks it, not the boot loader and not 1.50. J and E differ in identity text and band plans only ([ic9700-firmware.md](ic9700-firmware.md)).
   Netlist from its service manual, boot and debug connectors, FPGA loading: [ic9700-hardware.md](ic9700-hardware.md)
@@ -94,7 +95,8 @@ See [../qemu-machine/README.md](../qemu-machine/README.md) and [../emu/README.md
   to a fully-drawn main screen (14.100.00 USB) and a stable idle steady state. The front panel is
   drivable from a desktop window (mouse/keyboard/wheel, `tools/fp.py`), the band scope draws (a fake
   FPGA model), the CPU↔DSP link (command + audio) is behaviourally modelled, and the emulated SD card
-  mounts a FAT image, creates folders, and saves settings files.
+  mounts a FAT image, creates folders, and saves settings files. Since 2026-12-31, with icom-emu's QEMU patches, it
+  boots in 3 s, runs at 1.8 times real time with exact timing, and SD cards mount in 4-6 s. It can also play a dead FPGA.
 - The firmware's own SD updater installs and boots a modified image in the emulator: MD5 ok, slot B
   written, marker committed, watchdog restart, boots the new slot — Phase 0 fully rehearsed in
   emulation ([firmware-update.md](firmware-update.md)).
@@ -108,6 +110,10 @@ See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/lo
   via a coroutine runtime. Any number of apps sit in `\homebrew\` on the card and are listed in a
   firmware list screen (up to 14). Apps can take over the whole screen (a full-screen canvas on the
   top VDC5 plane with touch input), get a 448 KB heap, and (ABI v4) tap RX audio.
+- Bugs that only showed on real radios (touch and key lockouts, TRANSMIT hidden by an app, lost audio not noticed) were reported by
+  other projects and fixed 2026-12-31 ([related-projects.md](related-projects.md)). Apps built before that must be rebuilt.
+- Several projects have extended the loader's interface in ways that clash. Version 7, with extensions by name, is proposed and agreed by two of
+  them, not built ([icap-comparison.md](../sdk/icap-comparison.md)).
 - Example apps, all live-tested in the emulator: `hello-gui` (firmware dialog), `about-box`, `cube`
   (spinning 3D cube), `minesweeper` (App 3, playable 10×10), `sstv-rx` (App 4, Scottie/Martin SSTV
   receiver decoding to an image).
@@ -117,12 +123,13 @@ See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/lo
 - **Phase 0 on real hardware** — reported done by Cristiano (IZ0IEN), 2026-12-12: a repacked 1.42 built on
   our loader, installed with the stock SD updater, runs on an EU radio
   ([IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port), `sdk/roadmap.md` Phase 0). Owner-reported,
-  not reproduced here; this repo's own builds are still emulator-tested only. Going back
+  not reproduced here. By 2026-12-31 K9KJ, LA5VNA (1.42) and walker6253 (1.43) report real radios too ([list](../README.md#built-with-this-project)).
+  This repo's own builds are still emulator-tested only. Going back
   to stock with the same updater is also reported to work ([PR #3](https://github.com/jeskko/ic7300-homebrew/pull/3), 2026-12-30). Still open
   anywhere: recovery of a radio that no longer boots.
-- The CI-V `27 00` scope-waveform output and fixed-mode (VFO-offset) scope behaviour are not yet checked
-  against the fake FPGA.
-- 6 diode-matrix positions remain unresolved; where real
-  front-panel firmware would live (if it exists at all) is unresolved.
+- Waiting for a radio: the 4.5 kHz SSB filter, a comparison of the calibration data, the DSP safe startup, and the voltages and clocks
+  listed in [digital-interfaces.md](digital-interfaces.md). Save the calibration first ([civ-hidden-commands.md](civ-hidden-commands.md)).
+- Fixed-mode (VFO-offset) scope behaviour is not yet checked against the fake FPGA.
+- Unknown: what D408, D411, D414 and D417 do, and where the front panel's own firmware is updated from.
 - A handful of emulator-only glitches noted in [../qemu-machine/README.md](../qemu-machine/README.md)
   (SD drop-out during Save + Load Setting; a one-off hang after a CI-V band change).

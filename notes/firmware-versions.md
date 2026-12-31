@@ -52,11 +52,9 @@ emulator-tested). All 1.42 code addresses in `sdk/` have a 1.43 counterpart: bel
   directly as offset/length arithmetic for 3 LZSS-compressed
   "components" beyond the main body) gives, for v1.42, component sizes of
   compressed/decompressed `97862`/`163592` (component0), `721836`/`720648`
-  (component1, `dsp_program.bin`), and `698201`/`859412` (component2,
-  `dsp_data.bin`) — an exact match to this table's `size2`/`size3`,
+  (component1), and `698201`/`859412` (component2) — an exact match to this table's `size2`/`size3`,
   `size4`/`size5`, and `size6`/`size7` respectively. So `size3` = component0's
-  decompressed size and `size4`/`size5` = component1 (DSP program)'s
-  compressed/decompressed sizes — genuinely fixed because that component
+  decompressed size and `size4`/`size5` = component1 (DSP Data)'s compressed/decompressed sizes — genuinely fixed because that component
   never changed size after v1.14 (see below), not because they're slot
   capacities. `size1` still isn't tied to a specific sub-blob's size
   directly, but is now known to be used as the base offset
@@ -64,7 +62,7 @@ emulator-tested). All 1.42 code addresses in `sdk/` have a 1.43 counterpart: bel
   located — see [[multi-cpu-images]].
 - `size2`, `size6`, `size7`, and the **version string itself** all changed
   release-to-release only through **v1.11 → v1.14**, then **froze solid**
-  for every release from v1.14 through v1.42 (the last official release).
+  for every release from v1.14 through v1.43.
   `length` (main body decompressed size), by contrast, keeps changing on
   nearly every release (+12, +48, +4 bytes across 1.14/1.20/1.30/1.40/1.42).
   This is the strongest evidence so far for [[multi-cpu-images]]: it looks
@@ -86,10 +84,8 @@ emulator-tested). All 1.42 code addresses in `sdk/` have a 1.43 counterpart: bel
   - `size4`/`size5` (component1) = **`DSP Data`** — **never changes at all**
     across this project's entire local dataset (`v1.11`–`v1.42`, pinned at
     Icom's own `1.00` the whole time) — not "froze after v1.14," it was
-    already frozen at the very first locally-held release. This component
-    is also confirmed genuine executable TMS320C674x object code, despite
-    the "Data" label — see [[multi-cpu-images]] for that open naming
-    puzzle.
+    already frozen at the very first locally-held release. It is data (a
+    directory and compressed blobs), not code, see [[multi-cpu-images]].
   - `size6`/`size7` (component2) = **`FPGA`** — changes `1.11→1.12→1.13→1.14`
     (`1.10→1.11→1.12→1.13`), **frozen from v1.14 onward** — this is the one
     component that actually matches the "froze at v1.14" framing above.
@@ -109,6 +105,7 @@ size-prefix fields (`container[0x21002c]`, `container[0x24002c]`,
 |---|---|---|---|
 | 1.11–1.14 | 174528 | 25636 | 11244 |
 | 1.20–1.30 | 175656 | 25636 | 11244 |
+| 1.40–1.43 | 176700 | 25636 | 11244 |
 
 ## Cross-check against Icom's official published release list (2026-08-30)
 
@@ -130,7 +127,6 @@ firmware-history page for the IC-7300. Two things worth recording:
   after the IC-7300 rows — this is a page-layout quirk on Icom's side (both
   products' histories share one page/table), not an IC-7300 data issue. No
   IC-PW2 entries belong in this file.
-| 1.40–1.42 | 176700 | 25636 | 11244 |
 
 None of these match `size1..size7` either. But the **offsets themselves are
 fixed, oversized slots**, confirmed by construction:

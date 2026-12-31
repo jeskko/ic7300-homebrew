@@ -30,9 +30,10 @@ spectrum/band-scope display state**:
 | `+0xe18` | `0x20404584` | `g_scope_freq_low` | Computed low frequency bound = `center - halfspan` |
 | `+0xe1c` | `0x20404588` | `g_scope_freq_high` | Computed high frequency bound = `center + halfspan` |
 
-**`scope_state_recompute`** (renamed from `FUN_20038f94`, real function start `0x20038e0c`):
-reads live radio state from a separate, not-yet-identified source struct (`DAT_20038304`,
-resolves to `0x203fa170` — not yet examined) and derives the scope display state from it:
+**`scope_ui_model_fill`** (`0x20038e0c`; called `scope_state_recompute` in older text, a name now on
+the one-branch thunk at `0x20039038`):
+reads live radio state from a separate source struct (`DAT_20038304`,
+`0x203fa170`: the scope's live centre, span and edges, see [fpga-link](fpga-link.md) §4) and derives the scope display state from it:
 - `g_scope_state_mode` = 0/1/2/3/4, chosen via a small decision tree checking three flag bytes
   from the source struct (`+0xc`/`+0xd`/`+0xe` relative to it).
 - `g_scope_freq_low`/`g_scope_freq_high` = `center ∓ halfspan`, where `center` comes from source
@@ -48,42 +49,31 @@ resolves to `0x203fa170` — not yet examined) and derives the scope display sta
 a candidate frequency against `g_scope_freq_low`/`g_scope_freq_high` (returning `-1`/`-2` if out
 of range), with a special-case ±1 nudge when `g_scope_state_mode` is `3` or `4` (the two "wide
 span" states `scope_state_recompute` selects via the `50000` threshold) and the candidate lands
-exactly on a boundary. On success, calls `FUN_20056e98` — a binary-search-shaped lookup (uses a
+exactly on a boundary. On success, calls `scope_freq_to_pixel` (0x20056e98) — a binary-search-shaped lookup (uses a
 midpoint computation, returns `0xfffe`/`0xffff` sentinels on failure) — and returns its result.
-**Working read: this looks like the frequency→screen-position mapping function for the band-scope
-display**, not yet cross-checked against the actual on-screen scope-drawing code.
+That function is `scope_freq_to_pixel`: frequency, centre and half span to x = 0–474, or out of range 🟢.
 
 **Many other functions reference this same region**, mostly the same kind of generic per-screen
 UI "candidate vs. current settings" comparator this project has already identified twice before
-(`FUN_2008cff8` in [[multi-cpu-images]], and a very similarly-shaped one at `FUN_2008f75c` found
+(`ui_menu_screen_draw` (0x2008cff8) in [[multi-cpu-images]], and a very similarly-shaped one at `ui_keyboard_screen_draw` (0x2008f75c) found
 this session, both dispatching on a screen-type index) — consistent with the band-scope
 configuration screen(s) being implemented on the same generic settings-comparison framework as
 everything else in this firmware's UI, not a bespoke one-off.
 
 ## What's genuinely open
 
-- **`DAT_20038304`'s target struct (`0x203fa170`)** — the actual live-radio-state source
-  (VFO frequency, span setting, etc.) that `scope_state_recompute` reads from. Not examined at
-  all yet; a natural next step, and probably where the *user-facing* span setting (steps like
-  ±5/10/20/50/100 kHz) actually lives before being turned into the derived state documented here.
 - **The rest of `g_radio_ui_state_base`'s ~3.7 KB span** (only `+0xe04`-`+0xe45` examined so far)
   — very likely holds equivalent live-state structures for other display features (main VFO
   readout, sub-receiver, memory channels, etc.), following the same pattern. Worth a systematic
   sweep if this thread continues, rather than assuming the scope is the only thing here.
-- **`FUN_20056e98`** (the binary-search-shaped position lookup `scope_freq_to_position` calls) —
-  not decompiled yet; would confirm or refute the "frequency→pixel" reading directly.
 - Exact meaning of `g_scope_state_mode`'s 5 values (0-4) and the span-class byte at `+0x22` —
   plausible guesses (span-width categories) given the `50000`-threshold check, not confirmed
   against the real on-screen span options.
 
-**Related finding, different thread (2026-08-30)**: [[kernel-rtos]]'s `spectrum_scope_fft_task`
-(renamed from `status_poll_task_200095d8`) is a real, confirmed 512-point FFT computing dB-scaled
-per-bin magnitude bytes — very likely the scope's actual "bar height" data, complementing this
-file's frequency-axis/"bar position" state. Its own per-mode threshold table lives at a different
-base (`0x203de174`) than `g_radio_ui_state_base` (`0x2040376c`) — confirmed not the same struct —
-so the two subsystems' exact relationship (shared producer/trigger?) is still open. See
-`notes/kernel-rtos-history.md`'s "the band-scope's real-time FFT engine" section for the full
-derivation.
+**Correction (2026-12-31)**: `spectrum_scope_fft_task` ([kernel-rtos](kernel-rtos.md)) is the **audio**
+scope's FFT, not the source of the band scope's bar heights. The band scope's sweep data comes from
+the FPGA over RSPI2 ([fpga-link](fpga-link.md)).
+
 ## Current map of confirmed RAM pockets
 
 `g_radio_ui_state_base` is a big, sparse struct — most of it holds no static cross-references
@@ -98,8 +88,8 @@ characterized) are, most to least referenced:
 | `0x203fc57a`-`0x203fc692` | 87 (raw scan) | Likely several unrelated small buffers packed in a pointer table, not one struct — not characterized |
 | `0x203fa170` (`DAT_20038304`) | 6-16 | Characterized — the scope's own "live radio state" source struct that `scope_state_recompute` reads |
 | `0x203fca1e`-`0x203fcb6a` / `0x203fccbc`-`0x203fcd8e` | 13, 9 | **Resolved** — `sdcard_date_key_lookup` + 3 helpers: builds today's `"\20YYMMDD"` date-coded SD filename from the clock copy in the QSO recorder state (`g_recorder_state`, `0x2039027c`, +0x3F) and binary-searches a table of such date-codes. Open: who calls it (which SD feature) |
-| `0x203fabec`-`0x203fac9c` / `0x203fab00`-`0x203fab88` | 19, 14 | Working hypothesis — `FUN_20058c8c`, a 5-field text-entry validator (memory-channel naming / callsign guess, unconfirmed) |
-| `0x203fc000` | 6 | Located — `FUN_2005fac4` clears 2 flag bytes (`+0x240`/`+0x241`) of a struct at `0x203fbdc0` (`DAT_20060700`); not deeply characterized |
+| `0x203fabec`-`0x203fac9c` / `0x203fab00`-`0x203fab88` | 19, 14 | `sd_ui_last_file_name_store` (`0x20058c8c`): copies an SD file name, up to the extension, into a slot per file kind 🟢 |
+| `0x203fc000` | 6 | The SSIF receive audio ring at `0x203fbdc0` ([dsp-protocol](dsp-protocol.md)); `ssif_rx0L_ring_reset` (`0x2005fac4`) zeroes its indices |
 | `0x20403fec` | 3 | **Resolved as a non-issue** — just another field of the settings-menu-item struct (`DAT_2003a538` = `0x20403f66`, 6 bytes from the menu flags) |
 | `0x2040466c` | 3 | Unresolved — most likely a data-dependent computed table-index inside `FUN_200a94c8`, not a fixed struct; low priority |
 

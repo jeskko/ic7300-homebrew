@@ -1,7 +1,8 @@
 # CPU ↔ DSP link protocol, from the DSP side (TMS320C6745, v1.42 "DSP Program" 3.11)
 
-Started 2026-09-24. Source: `scratch/unpacked/142/front_cpu.bin` (file name is historical: it is
-the **DSP Program**, see [[multi-cpu-images]]). Everything below is read from the DSP's own code
+Started 2026-09-24. Source: `scratch/dsp/stock/dsp_program.bin`, the **DSP Program**, unpacked by
+`tools/dsp/images.py` (see [[multi-cpu-images]]). Until 2026-12-31 the names were `front_cpu.bin` /
+`dsp_program.bin` / `dsp_data.bin` for what is now `dsp_program` / `dsp_data` / `fpga`. Everything below is read from the DSP's own code
 unless marked otherwise. CPU-side counterparts: `qemu-machine/src/scif.c`, [[multi-cpu-images-history]]
 ("SCIF5 command API").
 
@@ -9,6 +10,7 @@ unless marked otherwise. CPU-side counterparts: `qemu-machine/src/scif.c`, [[mul
 
 | Tool | What it does |
 |---|---|
+| `images.py` | unpacks `dsp_program.bin`, `dsp_data.bin` and `fpga.bin` from your firmware file into `scratch/dsp/stock/` |
 | `ais2elf.py` | parses the AIS boot script, writes an ELF with one section per Section Load at its real address + a `.c6xabi.attributes` (Tag_ISA=C674x) so `dis6x` decodes FP and compact opcodes |
 | `c6x_consts.py` | recovers 32-bit constants from MVK/MVKL+MVKH pairs in `dis6x` output |
 | `c6x_xref.py` | call graph / function owner / DP-relative (`*+B14[n]`, scaled by access size) xrefs; extra function starts from `<dis>.starts` |
@@ -17,7 +19,8 @@ unless marked otherwise. CPU-side counterparts: `qemu-machine/src/scif.c`, [[mul
 
 Recipe:
 ```
-python3 tools/dsp/ais2elf.py scratch/unpacked/142/front_cpu.bin scratch/dsp/dspprog.elf
+python3 tools/dsp/images.py
+python3 tools/dsp/ais2elf.py scratch/dsp/stock/dsp_program.bin scratch/dsp/dspprog.elf
 ~/.local/ti-cgt-c6000/ti-cgt-c6000_8.3.1/bin/dis6x scratch/dsp/dspprog.elf scratch/dsp/dspprog.dis
 ```
 **Why the old "~30 % undefined words" figure was wrong:** earlier disassembly ran on the raw file.
@@ -31,7 +34,8 @@ fetch packet. Ignoring it makes loads look like they return stale values (the si
 
 **How far to trust the simulator:** all 25,838 instructions decode; the 225 `.cinit` records land exactly as in the image; no register
 write conflicts in 15 M instructions; identity replies and the frequency decode match known values. Known gap: the FPGA and DSP Data
-version tags read back as zero, so identity queries 2–5 answer 0xF0000000. Not explained yet.
+version tags read back as zero, so identity queries 2–5 answer 0xF0000000. For the FPGA's tag the likely reason is that the running FPGA
+fills it in over the audio input, and the simulator has no FPGA 🟢. The DSP Data tag isn't explained.
 
 ## Image layout (AIS)
 
@@ -48,12 +52,12 @@ in L2 RAM, then `Jump&Close 0x118177a0`.
 
 `_c_int00` = 0x118177a0: SP = 0x1181f2f4, **DP (B14) = 0x11831b18**, then calls 0x11816f60, the
 auto-init at 0x118179a0 (cinit table 0x1181f2f8), and 0x11817120 (main). `.bss`/`.far` live at
-0x11817b20–0x1181ee30 and 0x11831b18+. DSP Data (`dsp_program.bin`) isn't in the AIS script; the
+0x11817b20–0x1181ee30 and 0x11831b18+. DSP Data (`dsp_data.bin`) isn't in the AIS script; the
 DSP reads it from its flash at runtime (its version tag lands in RAM at 0x1181ec58).
 
 Peripheral base pointers are globals initialised by `.cinit`, not inline constants. That's why a
 constant scan of the code finds none. DP-relative ones: DP+0x5e0 EDMA3CC 0x01C00000, DP+0x5e4
-McASP0 0x01D00000, **DP+0x5e8 McASP1 0x01D04000**, DP+0x5ec McASP2, DP+0x5f0 SPI0 0x01C41000 (its boot flash), DP+0x5f4 SPI1 0x01E12000 (probably the FPGA),
+McASP0 0x01D00000, **DP+0x5e8 McASP1 0x01D04000**, DP+0x5ec McASP2, DP+0x5f0 SPI0 0x01C41000 (its boot flash), DP+0x5f4 SPI1 0x01E12000 (no pins in use; the FPGA is loaded over SPI0's lines, [digital-interfaces](digital-interfaces.md)),
 DP+0x604/0x608 McASP0 DATA 0x01D02000, DP+0x60c/0x610 McASP1 DATA 0x01D06000.
 
 ## Physical link
@@ -107,7 +111,7 @@ whose class nibble it is waiting for.
 **Level scale** (0x1180d114): logarithmic, **10.15 counts per dB**, clamped to 0..1023, measured *after* the
 filter and including the 0x27 receive gain. With gain 0xff: −90 dBFS = 51, −50 = 457, −10 = 864.
 
-**S-meter path on the CPU** ✅ live: `FUN_200b4f4c` copies the field to 0x203df100+0xcc; 0x20044230 maps it through a
+**S-meter path on the CPU** ✅ live: `dsp_reply_to_status_copy` (0x200b4f4c) copies the field to 0x203df100+0xcc; 0x20044230 maps it through a
 3-point table of **per-unit calibration values at 0x203dee04** (S0, S9, S9+60 dB) → 0..16383, and CI-V `15 02` / the bar show it. The factory adjustment
 steps at 0x20008180 store the current level there. With the table at zero (our test EEPROM until 2026-12-31) the meter is pinned at S9 (`15 02` = 0120)
 whatever the DSP says. With the default calibration, level 220 reads 0120 and 786 reads 0241 ✅. With the table set to 100/300/900 in RAM, planted levels
@@ -151,7 +155,7 @@ The earlier table (subagent readings, several wrong) is in [[dsp-protocol-histor
 | **0x42** speaker | b54 | byte 0 = AF gain ✅; bytes 2 and 1 = items 0021 and 0158 levels, limited by AF gain 🟢 |
 | **0x43** | b58 | tone generator: byte 1 on, byte 2 = frequency/10 🟡 |
 | **0x44** | b5c | the two 0x42 levels, unscaled 🟢 |
-| **0x48** | b60 | IMA-ADPCM bytes for the speech synthesizer |
+| **0x48** | b60 | play a voice announcement from DSP Data (ADPCM, directory at flash 0x50000) |
 | **0x49** VOX | b64 | byte 2 VOX gain, byte 1 anti-VOX, both inverted (ff = 0); bits 1..0 = item 0192 🟢 |
 | **0x4a** TX audio | b68 | byte 0 = **mic gain** (0x00 in RX) ✅; byte 2 = 0x64 in voice TX 🟢; byte 1 = **ACC/USB AF output level** (item 0060): scales AXR0 L and nothing else ✅ |
 | **0x4b** | b6c | byte 1 = level of the CPU's playback into the transmitter (DR_AF R) |
@@ -261,9 +265,10 @@ constant recovery). They are: read 0x03 (0x11815540), page program 0x02 (0x11815
 Corrected 2026-12-30; the earlier readings (settings store, DSP Data never read) are in
 [dsp-protocol-history.md](dsp-protocol-history.md). The code, recovery and custom images: [dsp-firmware.md](dsp-firmware.md).
 
-**FPGA image (`dsp_data.bin`):** its first 8 bytes are the tag **"31601130"**, the 8 bytes the DSP reads from
+**FPGA image (`fpga.bin`):** its first 8 bytes are the tag **"31601130"**, the 8 bytes the DSP reads from
 flash 0x100000. The version is "3.16"/"1130", so identity cmd3 is *probably* 0xF0313133 ("113"+'0').
-That assumes the BCD digits at 0x1181ec68 match the tag, which isn't verified; the special case
+That assumes the BCD digits at 0x1181ec68 match the tag, which isn't verified; they come from the running
+FPGA (low byte of the receive audio) 🟢. The special case
 compares against "31501120", i.e. FPGA 3.15. The bitstream starts at +0x28 and ends at 0xd1cc9
 (about 859 KB). An uncompressed EP4CE55 bitstream is roughly 1.8 MB (from memory, check the
 Cyclone IV handbook), and the entropy is about 6.6 bits/byte in the dense middle, so the image is
@@ -285,7 +290,7 @@ the three version tags.
   or one with a 1-frame lag, answers inside the discarded reads and brings up "DSP is not
   working correctly".
 - `scif5_classify_reply` stores **every** received word in a 16-entry per-class table at
-  **0x20414C48**. `FUN_200b4f4c` unpacks it into the state struct at **0x203DF100**:
+  **0x20414C48**. `dsp_reply_to_status_copy` unpacks it into the state struct at **0x203DF100**:
   - class 1: bits 25..16 → +0xcc, bit 31 → +0xce, low 16 bits → +0xd0 (gated)
   - class 7: bit 15 → +0xf5, signed low 10 bits → +0xf6
   - class 0: bits 15, 8, 5 and 4 → flags at −0x1a5/+0x105/−0x1ac/−0x1ab
@@ -329,19 +334,19 @@ DX_REC/DX_FMT on its SSIF receive side (the spectrum-scope ring) and feeds DR_AF
 
 Pins (user's schematic reading): **DFX_DET = DSP pin 113, DFX_AGC = DSP pin 111** (→ FPGA → FPX_DET /
 FPX_AGC → IC991 / IC971). The spacing from the known pins (116/117/118/120 = AXR0[4]/[5]/[6]/[7])
-suggests 113 = AXR0[2] and 111 = AXR0[0]. That's inferred, not checked against the datasheet. Both
-are DSP TX serializers either way.
+suggests 113 = AXR0[2] and 111 = AXR0[0]. ✅ since checked against TI's pin tables
+([digital-interfaces](digital-interfaces.md)). Both are DSP TX serializers.
 
 CPU side (body.bin), one driver cluster at 0x2005f880–0x200607xx:
-- `FUN_200605fc` (bring-up): SSIFCR_0 = 0xCC (TX and RX interrupts), SSIFCR_1 = 0xC4 (RX only), DMAC
+- `ssif_audio_start` (0x200605fc) (bring-up): SSIFCR_0 = 0xCC (TX and RX interrupts), SSIFCR_1 = 0xC4 (RX only), DMAC
   channels 3/4/5. The literal pool holds SSIFRDR_0 0xE820B01C, SSIFRDR_1 0xE820B81C, SSIFTDR_0
   0xE820B018, and buffers 0x203faf40/b180/b3c0/b840/ba80/bcc0.
 - It exposes a ring at 0x203fbdc0: 8 × 72-byte blocks (36 int16), write index +0x240, read index +0x241.
   The reader is `FUN_2005fb64`, whose only caller is `FUN_20067254`, which is called from `FUN_2006759c`.
-- `FUN_20067254`: per block, `FUN_20066fc4` reduces 36 → 6 samples. Those go to
+- `FUN_20067254`: per block, `audio_block_decimate_copy` (0x20066fc4) reduces 36 → 6 samples. Those go to
   (1) `FUN_20008868` → the FFT task named `spectrum_scope_fft_task`, which is therefore an **audio**
-  FFT; and (2) `FUN_20066ed0`, which packs them into 216-byte blocks (mode 3 = zeros, i.e. mute; one
-  mode scales by 0xB5/256 = −3 dB). `FUN_20066f18` then stores each block as a 0xDC-byte record in a
+  FFT; and (2) `audio_block_copy_or_silence` (0x20066ed0), which packs them into 216-byte blocks (mode 3 = zeros, i.e. mute; one
+  mode scales by 0xB5/256 = −3 dB). `qso_recorder_ring_block_commit` (0x20066f18) then stores each block as a 0xDC-byte record in a
   **circular buffer of 0x77A records**: 1914 × 108 samples, about 26 s at an assumed 8 kHz. This
   looks like the QSO recorder's pre-record capture and is very likely the missing audio source of
   `voice_recording_file_task` ([[kernel-rtos]]). That last link isn't proven.
@@ -392,7 +397,7 @@ only make sense at 96/48 kHz. The effective sample rates are:
 | DR_RSV (SSIF1 TX → AXR0[7]) | CPU→DSP | L/R | **unused** ✅ | no SSIFTDR_1 reference; SSIFCR_1 is RX-only | deinterleaved, never read |
 
 Which slot carries the playback: `voice_play_to_dsp_tick` (0x20067458) pops 36-sample records
-(0x4c bytes, 2000-record ring) and pushes them to txL, or to txR when `FUN_2004b5d0` (byte
+(0x4c bytes, 2000-record ring) and pushes them to txL, or to txR when `voice_tx_is_active` (0x2004b5d0) (byte
 DAT_2004bc58+2) is set, i.e. transmitting. The CPU sends 8 kHz as a 96 kHz stream: each sample
 is written to 2 frames, then 10 zero frames follow. The DSP reads only the even frames, so it
 sees 48 kHz zero-stuffed ×6 and interpolates with its 3.6 kHz LPF (its ×0.138 gain is close to
@@ -403,7 +408,7 @@ sees 48 kHz zero-stuffed ×6 and interpolates with its 3.6 kHz LPF (its ×0.138 
   table at 0x1181ec68. It carries the FPGA version the 0xE0 identity reply reports, and idx 15
   bit 0 becomes C1 bit 31.
 - The speaker path (AXR0[2] R) mixes RX audio, DR_AF L and an **IMA-ADPCM decoder**
-  (0x11810d88) fed by opcode 0x48 bytes, most likely the voice synthesizer.
+  (0x11810d88) that plays the voice announcements from DSP Data (the flash table above), chosen by opcode 0x48.
 - AXR0[0] R is a ramped AGC control word (DFX_AGC 🟢).
 
 **Emulator before the model (see below) ✅ (QMP):** DMAC ch3/4/5 are programmed exactly as above, but SSIF0/1 are
@@ -438,19 +443,18 @@ with stimulus files (`qemu-machine/tools/decode_stimulus_test.py`, all 13 checks
 | Reader | Runs when | What it does | Live result |
 |---|---|---|---|
 | `rtty_scope_dx_fmt_reader` 0x20020e18 → `rtty_scope_decimate8` 0x20020d80 → `rtty_scope_fft_1024` 0x20020a50, driven by `rtty_decode_scope_tick` 0x200211c4 | mode class 2 (RTTY/RTTY-R, table 0x2018b548) **and** screen state 0x203de180 = 10/12 (MENU > DECODE); enable flag 0x203a2de5 | ÷8 to 6 kHz, 1024-point FFT once per fill, bins 0x145–0x1ad (1.90–2.52 kHz) → 105 dB bytes at 0x203a2bdd → averaged (1–4) spectrum + 78-line waterfall on the decode screen | the user's RTTY sample shifted to 2125/2295: peaks at 2127–2133 / 2297 Hz; the scope and waterfall draw |
-| `ctcss_dx_fmt_reader` 0x200635ec → `ctcss_resonator_sample` 0x20063e5c, in `ctcss_detector_tick` 0x200636b0 | FM with TSQL on: `FUN_200527b8` calls `ctcss_detector_start` 0x20063548(tone index) → `ctcss_detector_config` 0x200639d0(tone×10, 1); state byte 0x203fc6e7 = 1 (7 = another user, likely tone scan) | fractional resampler (step 0x203903d8) → tuned IIR resonator at the tone from the 50-entry CTCSS table 0x2018b558 (670…2541 = 67.0…254.1 Hz) → ±60 limiter ring → "tone present" 0x203fc6f3 | TSQL 88.5: 88.5 Hz detected at 0.1 and 0.01 FS; 85.4, 91.5, 100 Hz and silence rejected |
+| `ctcss_dx_fmt_reader` 0x200635ec → `ctcss_resonator_sample` 0x20063e5c, in `ctcss_detector_tick` 0x200636b0 | FM with TSQL on: `dsp_params_vfo_build` (0x200527b8) calls `ctcss_detector_start` 0x20063548(tone index) → `ctcss_detector_config` 0x200639d0(tone×10, 1); state byte 0x203fc6e7 = 1 (7 = another user, likely tone scan) | fractional resampler (step 0x203903d8) → tuned IIR resonator at the tone from the 50-entry CTCSS table 0x2018b558 (670…2541 = 67.0…254.1 Hz) → ±60 limiter ring → "tone present" 0x203fc6f3 | TSQL 88.5: 88.5 Hz detected at 0.1 and 0.01 FS; 85.4, 91.5, 100 Hz and silence rejected |
 
-**RTTY text is decoded on the CPU, but not from DX_FMT** ✅ (static; the live half is blocked,
-see below). The DSP demodulates FSK and drives the mark/space bit onto a GPIO wire. The CPU
+**RTTY text is decoded on the CPU, but not from DX_FMT** ✅ (static and live in the emulator, see
+below). The DSP demodulates FSK and drives the mark/space bit onto a GPIO wire. The CPU
 does the rest:
 
 1. **DSP**: mark/shift config at 0x11801250 picks mark from the float table 0x11825048 (1275,
    1615, **2125**, 1700, …) and shift from 0x11825250 (**170**, 200, 425, 850), and computes space
    = mark + shift. Mode 4/5 of the 0x22 jump table install DP+51 = 0x1180282c (every other mode
-   installs 0x1180a12c). That callback is an envelope/level detector writing C1 byte 1. The code
-   that drives the RTD output wasn't located (candidate: the shared per-block function
-   0x1180a140). DSP side from a Sonnet subagent; the two float tables are verified in
-   `front_cpu.bin`, the rest isn't.
+   installs 0x1180a12c). That callback, `rx_rtty`, compares the mark and space envelopes, drives RTD
+   (GP7[7]) and puts the tuning indicator in C1 ([symbols](../tools/dsp/symbols.tsv)) 🟢. The two float
+   tables are verified in `dsp_program.bin`.
 2. **Wire**: `RTD` = P8_7 (DSP `GP7[7]`/`EMB_A[5]`), read as PPR8 bit 7 (0xFCFE3220).
 3. **Sampler**: `rtty_rx_timer_start` 0x200b0850 sets TGRA_1 = TCNT_1 + 8000 and registers
    event 0x92 = GIC 146 = **MTU2 ch1 TGI1A** (TCR_1 0xFCFF0380, TIER_1 0x384, TSR_1 0x385, TCNT_1
@@ -493,6 +497,9 @@ To make CI-V work, `scif.c` gained RXI for chardev bytes and the **single-wire b
 firmware's CI-V transmitter waits for each byte to come back before sending the next. The synthetic
 EEPROM leaves the CI-V address at **0x00** (real default 0x94). Replies were correct: 03 →
 14.100.000, 04 → USB FIL2, 19 00 → 0x94, 27 10 → scope OFF (the default).
+
+Frame format superseded: the first byte is the register number, and `90` is the separate sweep read
+([fpga-link](fpga-link.md)).
 
 **Scope settings never reach the DSP.** They go to the **FPGA over RSPI2** (the SCP* pins) as
 short frames `[type][payload][seq<<4][0x90]`, where the sequence nibble increments per frame:

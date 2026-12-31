@@ -6,7 +6,7 @@ matters only if you want to reproduce or extend the static analysis.
 
 ## Firmware and reference material
 
-The notes are written against the 10 official IC-7300 firmware releases (v1.11–v1.42) plus Icom's
+The notes are written against the 11 official IC-7300 firmware releases (v1.11–v1.43) plus Icom's
 service and schematic manuals and the Renesas RZ/A1H SoC manual. None of that is redistributed here —
 supply your own copies. The build/verify tooling looks for the firmware `.dat` files in the directory
 given by `$ICOM_FW_DIR` (default `firmware/` at the repo root); see the README's "Firmware you supply".

@@ -3,7 +3,7 @@
 Derived by tracing `tunk3.py` (the user's existing extractor script,
 read-only original at `firmware/tunk3.py`) — the starting
 hypothesis for the rewritten `tools/` unpacker. **Now independently
-verified against all 10 releases** ([[firmware-versions]]'s full
+verified against all 11 releases** ([[firmware-versions]]'s full
 cross-version survey), and the region beyond chunk3 that `tunk3.py` never
 read correctly (its "chunk4"/tail model) has since been fully decoded —
 see the sections below. Only a couple of small open questions remain, see
@@ -13,7 +13,7 @@ the end of this file.
 from-scratch LZSS encoder in `lzss.py`'s `compress()`) rebuilds a checksum-correct container from a
 modified decompressed body — everything outside the body's fixed slot is copied verbatim, and the
 checksum region documented below (`size1`'s role) is recomputed correctly. Round-trip-verified against
-all 10 releases (`tools/verify_pack.py`). See `tools/README.md` and `sdk/roadmap.md`'s Phase 0.
+all 11 releases (`tools/verify_pack.py`). See `tools/README.md` and `sdk/roadmap.md`'s Phase 0.
 
 ## Layout as currently understood
 
@@ -26,7 +26,7 @@ all 10 releases (`tools/verify_pack.py`). See `tools/README.md` and `sdk/roadmap
 | `0x21002c` | 4 B + N | chunk1 | LE u32 size prefix, then N raw (uncompressed) bytes → `chunk1.ttf`, a TrueType font. |
 | `0x24002c` | 4 B + N | chunk2 | Same shape → `chunk2.ttf`, another TrueType font. |
 | `0x25002c` | 4 B + N | chunk3 | Same shape → `chunk3.dat`, raw, **purpose unidentified**. |
-| (continues immediately after chunk3) | — | **"chunk4"/"chunk5-tail"** — legacy `tunk3.py`-era names, **superseded** | This region is **not** a fixed-0x10000-block-then-decode-to-EOF pair as `tunk3.py` guessed (and as this table used to claim) — that split doesn't correspond to any boundary the real firmware recognizes. It's really **3 separately-bounded, MD5-verified LZSS components**, whose exact file offsets are computed from `size1`..`size7` (see the section right after this table). Confirmed byte-exact (LZSS consumption + MD5 match) against a real v1.42 container. Extracted via `tools/icom_fw/dsp_chunks.py`, not `tunk3.py`. Current best identity per [[multi-cpu-images]]: component1/2 are the DSP's program/data images (TMS320C674x, `IC901`); component0 (the old "chunk4", historically guessed to be Front CPU firmware) is confirmed genuine DSP-class object code too, not front-panel firmware — its exact relationship to component1 is still open. |
+| (continues immediately after chunk3) | — | **"chunk4"/"chunk5-tail"** — legacy `tunk3.py`-era names, **superseded** | This region is **not** a fixed-0x10000-block-then-decode-to-EOF pair as `tunk3.py` guessed (and as this table used to claim) — that split doesn't correspond to any boundary the real firmware recognizes. It's really **3 separately-bounded, MD5-verified LZSS components**, whose exact file offsets are computed from `size1`..`size7` (see the section right after this table). Confirmed byte-exact (LZSS consumption + MD5 match) against a real v1.42 container. Extracted via `tools/icom_fw/dsp_chunks.py`, not `tunk3.py`. Current best identity per [[multi-cpu-images]]: component0 is DSP Program (TMS320C674x code for `IC901`; the old "chunk4", once guessed to be Front CPU firmware), component1 is DSP Data, component2 is the FPGA image. |
 
 ## `size1`..`size7` field meanings — CONFIRMED (2026-08-29)
 
@@ -37,11 +37,11 @@ real offset arithmetic (see [[firmware-update]]):
 | Field | Role | Cross-version behavior |
 |---|---|---|
 | `size1` | Total byte length of the **boot-loader + main body + chunk1 + chunk2 + chunk3** region as a fixed, over-provisioned slot (`component0_offset = size1 + 0x3c`; the update flasher also writes exactly `[0x2c, size1+0x2c)` as one checksummed blob). **Not** the actual compressed-body size — it's a fixed slot budget, which is why it never changes. | Byte-for-byte constant (`2,436,080`) across all 10 releases. |
-| `size2` | Component0's compressed length | Varies release-to-release only through v1.11→v1.14, then frozen through v1.42 |
+| `size2` | Component0 (DSP Program)'s compressed length | Varies release-to-release only through v1.11→v1.14, then frozen through v1.42 |
 | `size3` | Component0's decompressed length | Constant across all releases (`163,592`) |
-| `size4` | Component1's (DSP Program) compressed length | Constant across all releases (`721,836`) |
+| `size4` | Component1's (DSP Data) compressed length | Constant across all releases (`721,836`) |
 | `size5` | Component1's decompressed length | Constant across all releases (`720,648`) |
-| `size6` | Component2's (DSP Data) compressed length | Varies through v1.14, then frozen |
+| `size6` | Component2's (FPGA) compressed length | Varies through v1.14, then frozen |
 | `size7` | Component2's decompressed length | Varies through v1.14, then frozen |
 
 `component0_offset = size1 + 0x3c`, `component1_offset = component0_offset
@@ -49,7 +49,7 @@ real offset arithmetic (see [[firmware-update]]):
 see [[multi-cpu-images]] for the full derivation and what each component
 actually is. The `size2`/`size6`/`size7`-froze-after-v1.14 pattern (while
 the main body's decompressed `length` keeps changing every release) is the
-strongest evidence that Icom stopped updating whatever component0/2 are
+strongest evidence that Icom stopped updating DSP Program and FPGA
 after v1.14 while continuing to update the main RZ/A1H application —
 see [[firmware-versions]].
 
@@ -120,7 +120,3 @@ unidentified third piece) live in the region documented above (the old
 1. `chunk3`'s actual purpose is still unidentified — zero code references
    found anywhere in the traced firmware for the version checked (see
    [[multi-cpu-images]]'s open questions).
-2. Component0's exact identity/relationship to component1 (DSP Program) is
-   still open — confirmed genuine TMS320C674x object code, not front-panel
-   firmware, but what it specifically is remains unresolved. See
-   [[multi-cpu-images]].

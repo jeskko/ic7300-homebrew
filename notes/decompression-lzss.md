@@ -45,8 +45,8 @@ algorithm documented below.
       (auto-incrementing) write cursor as it goes — this is what makes
       overlapping/self-referential runs (RLE-like repeats) work correctly.
 - **Termination**: driven by an explicit output-byte counter (`iVar6`,
-  set from the container's `length` field for the main body, or a fixed
-  `0x10000` for the trailing chunk) — decoding stops once that many bytes
+  set from the container's `length` field for the main body, or from the
+  header's size fields for the three DSP/FPGA parts) — decoding stops once that many bytes
   have been written, not by an in-stream end marker. (There's also a
   fallback `IndexError`/`except` path if the input is exhausted first,
   which the original scripts treat as "ran out of data" rather than a hard
@@ -87,7 +87,7 @@ This is the basis for the rewritten unpacker in `tools/` (see
 exact format — not an attempt to reproduce Icom's own compressor's byte-for-byte output (their match-
 selection heuristic is unknown and irrelevant to correctness), just a valid encoder whose output this
 same decompressor reproduces the original data from exactly. Verified against every real firmware body
-in this project (all 10 releases) via `tools/verify_pack.py`; as a side note, it also happens to compress
+in this project (all 11 releases) via `tools/verify_pack.py`; as a side note, it also happens to compress
 noticeably *better* than Icom's own encoder on real bodies (e.g. v1.42's 3,738,392-byte body: 1,464,385
 bytes here vs. Icom's 1,676,645 — roughly 13% smaller), though ratio was never a design goal, just a
 side effect of using a wider match-search chain than a simple/fast embedded encoder likely does.

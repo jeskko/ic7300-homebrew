@@ -16,6 +16,9 @@ settings" surface if an app ever wants persistent state or radio configuration, 
 parameter IDs beyond the diode-matrix one remain unidentified — check `notes/eeprom-catalogue.md` before
 assuming a specific ID's meaning.
 
+The calibration block at `0x3ec0` is fully named ([calibration](../../notes/calibration.md)), and can be read
+and written over USB ([civ-hidden-commands](../../notes/civ-hidden-commands.md)).
+
 Chip: `IC351` (`GT24C128B`), I2C via `ECK`/`EDT` → `P1_4`/`P1_5` (RIIC2).
 
 ## ✅ RTC
@@ -28,13 +31,13 @@ pass.
 
 ## 🔎 Frequency/mode read helpers
 
-**`FUN_200623bc`** (`0x200623bc`, verified to exist, not yet renamed) is used by the undocumented CI-V
+**`vfo_operating_freq_get`** (`0x200623bc`, verified) is used by the undocumented CI-V
 `0x2A` handler to read the current operating frequency for a ceiling check (confirmed as a genuine
 "read current VFO/operating frequency" helper in `notes/kernel-rtos.md`'s CI-V section, cross-checked
 against the documented `1C 01` tuner command's own precheck path). Worth pulling together as its own small
 API area — several apps would plausibly want "what frequency/mode is the radio on" without going through
-full CI-V request/response framing — but only this one helper is confirmed so far; a mode-read equivalent
-hasn't been specifically located.
+full CI-V request/response framing. For the mode there is no known helper, but the high nibble of the byte at
+`0x203deebe` is 0 in LSB and 1 in USB (`sdk/loader/loader.c`, used by `build.py --wide-ssb`).
 
 ## Not yet connected to any SDK use, listed for completeness
 

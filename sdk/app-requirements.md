@@ -27,6 +27,10 @@ addresses; this file stays the per-app view, `api/` is the per-subsystem view of
 
 ## App 1 — Hello world to a serial port
 
+✅ **Done:** [`examples/civ-hello-world/`](examples/civ-hello-world/) sends a CI-V frame. The bullets below
+are the 2026-08-30 survey. Since then: the launching mechanism exists, and `civ_tx_byte_send` (0x20011598) only writes a byte
+to SCIF0 (CI-V), so it is not a generic channel helper.
+
 **Closest to already-buildable of the four.** Two ways to get text out:
 
 - ✅ **Reuse the CI-V transport as-is.** The full RX *and* TX path is understood:
@@ -40,7 +44,7 @@ addresses; this file stays the per-app view, `api/` is the per-subsystem view of
   first.
 - 🔎 **A truly independent UART "hello world"** (not piggybacking on CI-V's own framing/semantics) needs
   one thing confirmed: the exact low-level SCFTDR/SCFSR polling or the shared TX-queue mechanism
-  (`FUN_20011598`, seen called from multiple SCIF0-adjacent sites — plausibly a generic "queue this byte
+  (`civ_tx_byte_send`, seen called from multiple SCIF0-adjacent sites — plausibly a generic "queue this byte
   for TX on whichever channel" helper, exact register-level behavior not individually re-derived) needs a
   clean, standalone trace so a new task could call it directly without going through the CI-V frame-state
   machine. Low effort — this function is already located, just not documented as its own primitive yet.
@@ -50,6 +54,11 @@ addresses; this file stays the per-app view, `api/` is the per-subsystem view of
   session in progress — worth deciding by which failure mode is acceptable for a first test.
 
 ## App 2 — Hello world on the display
+
+✅ **Done:** [`examples/hello-gui/`](examples/hello-gui/) (firmware dialog) and the GR3 canvas
+([`examples/cube/`](examples/cube/), [`api/display.md`](api/display.md)). The bullets below are the
+2026-08-30 survey. VDC5 is now documented ([display-vdc5](../notes/display-vdc5.md)), and apps don't need
+the icon blit.
 
 Builds on genuine confirmed infrastructure, but at a level of sophistication ("real EGL/OpenVG") that's
 more than a minimal hello-world needs — the research question is really "how much of that can we skip."
@@ -126,14 +135,16 @@ before that is kept in [`api/audio-history.md`](api/audio-history.md).
 - ✅ **Real-time budget**: the discriminator costs about 1.2 MFLOP/s at 12 kHz, under 1% of the
   CPU (estimate, not measured on hardware).
 - ✅ **Display**: GR3 overlay, as in Apps 2/3.
-- 🔎 Open: the DX_REC L low-pass and IF filter vs the 1100–2300 Hz SSTV band; the idle-loop gap
-  under load; unload safety of an ISR-context hook.
+- ✅ Built: [`examples/sstv-rx/`](examples/sstv-rx/) (emulator).
+- ✅ Audio filters (DSP simulator, not on a radio): DX_REC has a 3.6 kHz low-pass and follows narrower
+  filter settings. ✅ The audio hook is cleared when the app ends.
+- 🔎 Open: the idle-loop gap under load.
 
 ## Summary table
 
 | App | Display needed | Input needed | New HW/RTOS research required |
 |---|---|---|---|
-| 1. Serial hello world | no | no | Low — CI-V path is fully ready; standalone-UART variant needs one primitive documented |
-| 2. Display hello world | yes (minimal) | no | Medium — confirm icon-blit's target buffer; VDC5 itself not required if that pans out |
+| 1. Serial hello world | no | no | ✅ Done (`examples/civ-hello-world/`) |
+| 2. Display hello world | yes (minimal) | no | ✅ Done (`examples/hello-gui/`, `examples/cube/`) |
 | 3. Tetris → Minesweeper | yes | yes (real-time) | ✅ Done (`examples/minesweeper/`): touch + EXIT key on the GR3 canvas; the input research gap closed via `notes/front-panel-report.md` |
-| 4. SSTV receiver | yes (reuse #2) | no | Researched (`sstv-app-design.md`): audio tap = loader hook on the RX-audio ring push (ABI v4); decoder = slowrx-cli tables + a quadrature discriminator |
+| 4. SSTV receiver | yes (reuse #2) | no | ✅ Built (`examples/sstv-rx/`): loader audio hook (ABI v4), slowrx-cli tables + a quadrature discriminator |

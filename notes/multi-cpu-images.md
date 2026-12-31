@@ -24,23 +24,21 @@ Verified byte-for-byte (exact LZSS-stream consumption + exact MD5 match) against
 This supersedes `tools/icom_fw/container.py`'s old `chunk4`/`chunk5-tail` model for this region — a
 reasonable early guess from raw byte-accounting, but the real firmware recognizes no chunk4/chunk5
 boundary; these 3 components just happen to span across where that boundary falls. New tool:
-`tools/icom_fw/dsp_chunks.py`. Extracted files live in `scratch/unpacked/142/`: `front_cpu.bin`,
-`dsp_program.bin`, `dsp_data.bin` (component ordering is a working hypothesis from label-order, never
-independently confirmed component-by-component).
+`tools/icom_fw/dsp_chunks.py`. `python3 tools/dsp/images.py` unpacks them to `scratch/dsp/stock/` as
+`dsp_program.bin`, `dsp_data.bin` and `fpga.bin` (until 2026-12-31 the names were `front_cpu.bin` /
+`dsp_program.bin` / `dsp_data.bin`). The order was confirmed 2026-08-30, see below.
 
 | Component | File offset (v1.42) | Compressed | Decompressed | Best-current identity |
 |---|---|---|---|---|
-| 0 (`front_cpu.bin`, internal name — **confirmed wrong**, see below) | `0x252c2c` | 97,862 B | 163,592 B | **`DSP Program`** — confirmed genuine TMS320C674x object code; identity confirmed 2026-08-30 by correlating its own decompressed-content-change points against Icom's officially-published per-release `DSP Program` version field (see below) — every single transition matches |
-| 1 (`dsp_program.bin`, internal name — **confirmed wrong**, see below) | `0x26aa82` | 721,836 B | 720,648 B | **`DSP Data`** — **data, not code**: a 776-entry (offset, length) directory and compressed blobs (corrected 2026-09-24, see [[dsp-protocol]]). The earlier "genuine C674x code" reading came from misaligned raw disassembly. Nothing seen reading it except its version tag |
-| 2 (`dsp_data.bin`, internal name — **confirmed wrong**, see below) | `0x31ae3e` | 698,201 B | 859,412 B | **`FPGA`** — not code (no coherent instruction chains found); already the best-supported guess from whole-file-histogram/size/preamble evidence (compressed Altera bitstream for `IC1351`), now **strongly confirmed** by version-field correlation (see below) on top of the earlier circumstantial evidence |
+| 0 (`dsp_program.bin`) | `0x252c2c` | 97,862 B | 163,592 B | **`DSP Program`** — confirmed genuine TMS320C674x object code; identity confirmed 2026-08-30 by correlating its own decompressed-content-change points against Icom's officially-published per-release `DSP Program` version field (see below) — every single transition matches |
+| 1 (`dsp_data.bin`) | `0x26aa82` | 721,836 B | 720,648 B | **`DSP Data`** — **data, not code**: the voice announcements, a (offset, length) directory with 776 entries and ADPCM, played by the `48` command ([[dsp-firmware]]). The earlier "genuine C674x code" reading came from misaligned raw disassembly |
+| 2 (`fpga.bin`) | `0x31ae3e` | 698,201 B | 859,412 B | **`FPGA`** — not code (no coherent instruction chains found); already the best-supported guess from whole-file-histogram/size/preamble evidence (compressed Altera bitstream for `IC1351`), now **strongly confirmed** by version-field correlation (see below) on top of the earlier circumstantial evidence |
 
-**2026-09-24 — `front_cpu.bin` (really DSP Program) is a TI AIS boot script**: it starts with the
-AIS magic `0x41504954` ("TIPA") followed by `0x585359xx` AIS commands, i.e. exactly what the C6745
-boot ROM loads from its SPI flash (IC902). Parsing it gives section load addresses and the entry
-point (not done yet). It ends with the ASCII tag `31101070`, consistent with the version "3.11"
-the main CPU's `dsp_fpga_identity_version_check` expects from the DSP. `dsp_program.bin`
-(really DSP Data) has no AIS header at offset 0. Next steps: `notes/archive/HANDOFF-dsp-analysis.md`
-(done 2026-09-24, see `notes/dsp-protocol.md`).
+**`dsp_program.bin` is a TI AIS boot script** (2026-09-24): it starts with the AIS magic `0x41504954`
+("TIPA") followed by `0x585359xx` AIS commands, which the C6745 boot ROM loads from its SPI flash
+(IC902). Sections and entry point: [dsp-protocol](dsp-protocol.md), "Image layout". It ends with the
+ASCII tag `31101070`, matching the version "3.11" that the main CPU's
+`dsp_fpga_identity_version_check` expects. `dsp_data.bin` has no AIS header.
 
 **Component identity fully resolved, 2026-08-30, by correlating against Icom's own published sub-component
 version history** (the same official EN+JP scrape done for the IC-9700 thread, see
@@ -62,19 +60,15 @@ change-points against Icom's own version numbers for each release:
 A perfect, zero-discrepancy match on all 5 checked transitions for all 3 components simultaneously —
 component0's content-change points line up exactly with `DSP Program`'s, component1 is byte-identical
 across the *entire* known dataset (matching `DSP Data`'s permanently-pinned `1.00`), and component2's
-matches `FPGA`'s precisely (already the working hypothesis, now this solidly confirms it). This is the
-opposite pairing from `dsp_chunks.py`'s internal working names (`front_cpu`→really `dsp_program`;
-`dsp_program`→really `dsp_data`) — **those internal filenames/variable names are now known to be swapped
-and wrong**, not yet renamed in the tool itself (a real but low-priority cleanup — the extraction offsets
-themselves are correct and unaffected, only the labels are wrong).
+matches `FPGA`'s precisely (already the working hypothesis, now this solidly confirms it).
 
-Component1 is data, as its label says; the earlier "executable code" claim was wrong (see the table above).
+Component1 is data; the earlier "executable code" claim was wrong (see the table above).
 
 **"Component0 = Front CPU firmware" is retracted.** The original hypothesis (from `FUN_200a94c8`'s 5-field
 version-compare struct order — see below — assumed to map 1:1 onto the 3 update chunks) is contradicted two
 independent ways: (1) tracing `chunk_transport_send_data`'s full call chain shows **all 3** chunk indices
 are transported identically over `SCIF5` — there is no separate path to the front panel's own known link
-(SCIF3); (2) `front_cpu.bin` disassembles as genuine TMS320C674x code (real `spdp`/`absdp`/`cmpltdp`
+(SCIF3); (2) `dsp_program.bin` disassembles as genuine TMS320C674x code (real `spdp`/`absdp`/`cmpltdp`
 floating-point chains, real branch/call idioms) — not RL78 code, a completely different and much
 smaller-flash architecture. So `component0` is genuinely DSP-side, not front-panel-side. **Resolved,
 2026-08-30**: it's `DSP Program` specifically, confirmed via version-field correlation against Icom's own
@@ -148,17 +142,9 @@ and silicon-version are set up correctly, and all three agree byte-for-byte on d
 
 ## Open questions / next steps
 
-- What reads `DSP Data`, if anything ([[dsp-protocol]]).
 - Where the front panel's (`IC501`, RL78) own firmware actually lives/updates from, if not these 3 chunks
   — a separate, freshly-opened thread, see [[front-panel-firmware]].
-- `DRESD` release mechanism — check the `base.dat` boot-ROM stage (see [[base-loader]]), or live JTAG once
-  available.
 - Altera's proprietary bitstream compression scheme for component2/`FPGA` — not identified/decoded.
-  ~~Component ordering never independently confirmed field-by-field~~ — **resolved, 2026-08-30**: real
-  identity of all 3 components confirmed via version-field correlation (component0=`DSP Program`,
-  component1=`DSP Data`, component2=`FPGA`) — see above. `tools/icom_fw/dsp_chunks.py`'s internal
-  names were consequently wrong (shifted by one); **corrected 2026-09-23** to
-  `dsp_program`/`dsp_data`/`fpga`.
 - ~~DSP live-sync parameters not named~~ — named 2026-12-30, see the opcode table in [[dsp-protocol]].
 - `dsp_boot_handshake`'s 2 boot-time command words, and `SCIF5` events `0x9f`/underrun handling, not fully
   decoded.
@@ -167,4 +153,4 @@ and silicon-version are set up correctly, and all three agree byte-for-byte on d
 - `snip` (a 1.5 MB unexplained file with no notes on its origin) — never actually asked about directly;
   worth asking the user rather than continuing to guess.
 - Live JTAG access (once available) would likely resolve most of the above quickly — watching `SCIF5`
-  traffic and `P2`/`PPR2` bit 6 during boot, or the DSP's own reply classes, live.
+  traffic and `P2`/`PPR2` bit 6 during boot.

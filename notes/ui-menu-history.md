@@ -253,3 +253,47 @@ record*, not what a consumer would do with the bytes there. Superseded text from
 > confirmed to land on a genuinely blank catalog record in the 1.42 image (no collision with any other
 > slot's own low byte in the `0x81`-`0x92` neighborhood) — harmless there, but version-dependent, and worth
 > checking again before reusing an index above `0xff` against a different firmware release.
+
+## Moved from ui-menu.md, 2026-12-31 (outdated)
+
+Traced the complete chain from a physical button press through to a queued screen-open request, for two
+concrete buttons (`MENU` and `QUICK`, both confirmed against the FRONT CHECK MODE numbering above):
+
+```
+physical button press (MENU=9, QUICK=12 per FRONT CHECK MODE)
+  -> ui_input_poll_tick (0x2002fca8) -- called from the main idle loop, confirmed via its own two
+     callers sitting right next to the already-known idle-loop-variant functions (FUN_20053154 etc.,
+     notes/kernel-rtos-history.md's system_mode_request_dispatch section)
+  -> key_event_resolve_and_route (0x2002ef98, renamed from FUN_2002ef98) -- a genuinely massive
+     (2500+ byte) raw-input processor: reads a raw key/touch code byte, runs extensive radio-state
+     guards (TX state, band, split, tuner...), and resolves the raw code to a numeric "command ID"
+  -> for raw codes 1-0x1e, resolution goes through g_key_code_to_command_id (0x2018d9a8, a plain
+     ushort[] indexed by code-1) -- read directly: index 8 (key 9, MENU) -> command ID 0x11; index 11
+     (key 12, QUICK) -> command ID 0x13
+  -> system_command_dispatch (0x2002ed9c, renamed from FUN_2002ed9c) -- a genuine, previously-
+     undocumented **279-entry system-wide command table** (g_system_command_table, 0x2018d9e0; each
+     entry is 8 bytes: u32 command_id + u32 handler function pointer; ids run sequentially 0-0x116;
+     linear-scans for a matching id, falls back to a default label if none matches, then calls the
+     resolved handler). This table is a major structural find in its own right -- worth checking
+     later whether it's also what CI-V or other subsystems dispatch through, or is UI-input-specific.
+  -> per-command handler: menu_key_command_handler (0x200327dc, command 0x11) for MENU;
+     quick_key_command_handler (0x20032900, command 0x13) for QUICK. Both decompiled in full:
+     MENU's handler runs three pre-checks (FUN_20061f88/ffc/2006210c) and, if they pass, queues a
+     screen-open request. QUICK's handler is a real **toggle** -- if a state bit is already set it
+     closes (calls FUN_20062790(0)) instead of opening, confirming QUICK MENU really does open/close
+     on repeated presses rather than only opening.
+  -> ui_queue_screen_open_request (0x2002fd44, renamed from FUN_2002fd44) -- both handlers converge on
+     the exact same call shape, `(descriptor_ptr, list_ptr, 0x54, 0)`: fills in a small request struct
+     (screen size/type, the two pointers, a "new request" flag) and sets a "request pending" bit
+     (`*DAT_2002f758 |= 0x80`) for something else to notice.
+```
+
+**The final hand-off is genuinely unresolved, not just unattempted.** The obvious next consumer
+(`FUN_2002fd94`, found via `references_to` on the "request pending" flag `DAT_2002f758`) was checked
+and ruled out: the two values `ui_queue_screen_open_request` stores are callback function pointers
+(called directly), not the list-widget's table pointers, and for both `MENU`/`QUICK`'s actual call
+shape (4th argument `0`) `FUN_2002fd94` takes the branch that just clears the pending flag and posts an
+audio-tone acknowledgment — neither callback fires. So this consumer is real but isn't what switches the
+visible screen. The rest of the chain above (button → poll → resolver → command table → per-button
+handler → queued request) stays solid; only this last step remains open (see the Living-reference table
+above).

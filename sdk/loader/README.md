@@ -6,8 +6,8 @@ it once with SET > SD Card > Firmware Update. From then on, an app is just a `.B
 `\homebrew\` on the SD card, built from C with `sdk/tools/build_app.py`. MENU > SET > SD Card >
 **Homebrew Apps** opens a list of them; tap one to run it.
 
-> **This exact build is untested on real hardware.** A derived one is reported to work on one radio
-> ([IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port)). Before flashing this to a radio, read the warning in the top-level [README](../../README.md#scope): prepare and verify a way to re-flash a radio that no longer boots first.
+> **This exact build is untested on real hardware.** Derived builds are reported to work on several radios
+> ([list](../../README.md#built-with-this-project)). Before flashing this to a radio, read the warning in the top-level [README](../../README.md#scope): prepare and verify a way to re-flash a radio that no longer boots first.
 
 ![The app picker](screenshots/picker.png)
 
@@ -15,7 +15,7 @@ This replaces the proof-of-concept chain in `sdk/examples/{civ-hello-world,sd-ca
 homebrew-apps-menu}`. The menu row, file I/O and fail-closed read checks are the same, and it
 adds what a real app needs:
 
-| | proof-of-concept examples | this loader (ABI v1) |
+| | proof-of-concept examples | this loader |
 |---|---|---|
 | App language | hand-written ARM assembly | C, with `sdk/include/hb/` + `sdk/runtime/` |
 | APP.BIN check | none, any bytes were executed | 16-byte header: magic `HB01`, ABI version, entry and RAM end, all bounds-checked |
@@ -157,7 +157,7 @@ A row tap calls `hb_app_row_action`. It reads the tapped row from the list curso
 
   | Address | Size | Use |
   |---|---|---|
-  | `0x20600000` | 64 KB | the loader (2.7 KB today) |
+  | `0x20600000` | 64 KB | the loader (about 3 KB) |
   | `0x20610000` | 1 MB | `HB_APP_REGION`: the app's code, data, bss and 16 KB stack |
   | `0x20710000`, `0x20750000` | 2 × 255 KB | `HB_FB0/1`, the graphics framebuffers |
   | `0x20790000`–`0x207fffff` | 448 KB | `HB_HEAP`, for `hb_malloc()` (`hb/heap.h`) |
@@ -179,8 +179,10 @@ A row tap calls `hb_app_row_action`. It reads the tapped row from the list curso
   (same day) added `audio_hook` (the RX-audio tap, patch 4); the loader clears it along
   with `input_grab` once the app is gone. The loader
   accepts only its own version, and an app's runtime refuses an older loader, so apps need a
-  rebuild each time. Since December 2026 a derived loader is in use on a real radio
-  ([IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port)), so further ABI changes can cost others work.
+  rebuild each time. Since December 2026 derived loaders
+  are in use on real radios, so further ABI changes can cost others work. They already use versions 5 and 6 with
+  different meanings; the next version here will be 7 (proposed, not built). See
+  [CONTRIBUTING](../../CONTRIBUTING.md) and [icap-comparison](../icap-comparison.md).
 
 ## The app runtime (`sdk/runtime/`)
 

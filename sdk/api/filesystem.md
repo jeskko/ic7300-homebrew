@@ -64,7 +64,7 @@ cold:
 | — | `0x200bc30c` | `7` | `(dir_handle)` | close directory |
 
 **Directory listing** (added 2026-09-25 for `sdk/loader/`'s app picker, live-tested). The pattern
-comes from the stock lookup `FUN_200221cc`. Open `"C:\homebrew"` (no trailing backslash), then
+comes from the stock lookup `sd_path_folder_entry_find` (0x200221cc). Open `"C:\homebrew"` (no trailing backslash), then
 repeatedly read into a 0x34-byte `dirent`:
 
 - Set `+0x08` to a name buffer and `+0x0c` (u16) to its size (stock uses 0x14).

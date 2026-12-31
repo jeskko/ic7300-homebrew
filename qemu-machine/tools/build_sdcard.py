@@ -18,7 +18,7 @@ Usage:
     tools/build_sdcard.py firmware.dat -o sdcard.img --size-mb 256
 
     # Use with the emulator:
-    tools/run_gui.py --sd qemu-machine/sdcard.img --icount off
+    tools/run_gui.py --sd qemu-machine/sdcard.img
 """
 
 from __future__ import annotations

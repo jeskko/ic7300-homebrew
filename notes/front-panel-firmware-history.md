@@ -741,3 +741,12 @@ checked at the specific place it would need to live.
   `0x2002ef98`) reading a raw key-code byte from a small fixed struct, apparently disconnected from the
   confirmed `SCIF3` status buffer — raised the question of whether button-press data reaches the main CPU
   via `SCIF3` at all. See the resolved entry above for the answer.
+
+## Moved from front-panel-firmware.md, 2026-12-31 (outdated)
+
+**Picking this thread back up? Read
+[notes/front-panel-protocol-handout.md](front-panel-protocol-handout.md) first** — a dedicated onboarding
+doc (2026-09-07) covering where to start and what to watch for that would point at a real (still unfound)
+front-panel firmware image. **Its top-priority question (do physical buttons reach the main CPU over
+`SCIF3`?) is now resolved — yes — see the Open questions section below**; the handout also contains a
+now-corrected address typo (`0x200301f2` should read `0x203901f2`) flagged there too.

@@ -6,8 +6,9 @@ OCR'd/read directly via PDF page extraction from
 Spanish for "service", not a translated-content indicator; body text is
 English). Complements [[ic7300-hardware]] (which chip is which) with
 what each one actually *does* in the signal path — useful context for
-interpreting DSP/FPGA-adjacent code and control registers if that work
-ever resumes.
+interpreting DSP/FPGA-adjacent code and control registers. The DSP code
+is analysed since: [dsp-firmware](dsp-firmware.md), [dsp-protocol](dsp-protocol.md),
+[digital-interfaces](digital-interfaces.md).
 
 See [notes/ic7300-signal-chain-history.md](ic7300-signal-chain-history.md) for the full session-by-session narrative and evidence trail.
 
@@ -50,9 +51,8 @@ unexpectedly inert; the real AGC loop is elsewhere.
 AGC, demod, noise reduction (NB/NR/notch), and squelch are stated as
 literally the same as the IC-7100's. If IC-7100 DSP firmware or format
 documentation ever surfaces publicly, it may be directly informative for
-understanding IC-7300 DSP firmware structure — worth a search if the DSP
-image location/format ever becomes the active thread again (see
-[[multi-cpu-images]]).
+understanding IC-7300 DSP firmware structure. (The image is found: the DSP
+boots it from its own flash IC902, [dsp-firmware](dsp-firmware.md).)
 
 ## Transmit chain
 
@@ -98,9 +98,9 @@ this project).
 User read the schematics directly and produced a CPU-pin → DSP-pin → FPGA-pin table for every
 DSP/FPGA-adjacent signal (20 signals total, all on CPU Ports 2/3/8). Cross-referenced every CPU pin
 against the RZ/A1H manual's multi-function pin table to identify the actual on-chip peripheral involved,
-then checked `body.bin` for real register references — this directly bears on [[multi-cpu-images]]'s open
-"where does the DSP get its program, and what does the `FUN_20025044`/ring-buffer mechanism actually
-drive" question.
+then checked `body.bin` for real register references. This bore on two questions of
+[[multi-cpu-images]]: where the DSP gets its program (answered: from IC902) and what the
+`FUN_20025044`/ring-buffer mechanism drives.
 
 | Signal(s) | CPU pin(s) | Manual alt-function | Peripheral | DSP pin (`IC901`, TMS320C6745) | FPGA pin (`IC1351`) | Confirmed referenced in `body.bin`? |
 |---|---|---|---|---|---|---|
@@ -168,8 +168,8 @@ boot/mode configuration in general, but **RSPI2 itself is no longer just a gener
 "RSPI2 confirmed as a real, actively-used SPI link to the FPGA" below (22nd session).**
 
 **Concrete next steps, in priority order**:
-1. Decompile the function containing the `0x20060700` SSIF/DMAC table fully, to confirm the DMA-driven
-   audio-streaming read and nail down exactly which RAM buffers it moves data to/from.
+1. ~~Decompile the function containing the `0x20060700` SSIF/DMAC table~~ — done, see
+   [dsp-protocol](dsp-protocol.md), "The CPU ↔ DSP audio link".
 2. ~~Decompile whichever function contains the `~0x200b7310` RSPI2 entries~~ — **done, see "RSPI2 confirmed
    as a real, actively-used SPI link to the FPGA" below (22nd session).**
 3. ~~`DRESD` (P2_6)~~ — **done, see "DRESD (P2_6) resolved" below (13th session).**
@@ -187,15 +187,14 @@ long-standing "real traffic vs. init-only" question with a clear yes. It shares 
 with the front-panel UART and SSIF/audio-DMA paths (a real, useful map of this firmware's async-job
 architecture), but is confirmed *not* the transport for the `chunk4`/`chunk5` mystery specifically.
 
-## `DRESD` (P2_6) resolved — boot-time-only, held at a fixed level (13th session)
+## `DRESD` (P2_6) resolved — DSP reset, released at boot
 
-**Conclusion**: the main CPU sets `DRESD` (`P2_6`) as a plain GPIO output, drives it LOW once at boot/wake,
-and **never touches it again** — there is no reset-pulse or write-protect-toggle sequence anywhere in the
-traced firmware. **Polarity resolved (14th session)**: user re-checked the schematic and confirmed
-`DRESD` lands on DSP (`IC901`, TMS320C6745) pin 146, labeled `\RESET` — the backslash is the schematic's
-own active-low notation, so this is unambiguously the DSP's reset input (not, as first transcribed,
-pin 145 — corrected here). **LOW means the DSP is held in reset**, and the same net's other leg
-write-protects the neighbor `EN25QH32A` flash — both asserted together, permanently, by this firmware.
+**Conclusion**: the main CPU sets `DRESD` (`P2_6`) as a plain GPIO output, drives it low early in boot,
+then drives it high (PSR2 write from 0x2002b078), which releases the DSP
+([multi-cpu-images](multi-cpu-images.md)). The earlier reading "never touched again" was wrong.
+**Polarity (14th session)**: the schematic shows `DRESD` on DSP (`IC901`) pin 146, `\RESET`, active
+low (not pin 145, as first transcribed). Low holds the DSP in reset, and the same net's other leg
+write-protects the `EN25QH32A` flash.
 
 ## Front panel connection — confirmed, active UART driver found (12th session, continued)
 
@@ -243,16 +242,11 @@ Ghidra:
   interlock, then debounces by polling `PPR1` bit `0x80` again with a timeout, updating the same
   `DAT_2002a0dc+6` status byte.
 
-**Important scoping caveat**: this whole mechanism sits on `power_state_pwrk_wait_and_bringup`, one of
-two branches `power_state_dispatch`'s (renamed from `FUN_2002b29c`) power-state dispatcher chooses
-between — the other is `cold_boot_mode_dispatch` → `cold_boot_hw_init`, the RIIC2/EEPROM path where
-`qemu-machine`'s emulation currently traps (see `qemu-machine/README.md`). A genuine cold power-on takes
-the `cold_boot_hw_init` branch and never reaches this PWRK-wait loop at all — it's specifically the
-warm/standby-wake path, taken when the CPU is already running and software must poll for the button
-press rather than have hardware bring-up proceed unconditionally. So the emulator isn't "close" to this
-point in the sense of sequential progress along one boot path; it's on the *other* branch entirely, and
-getting the emulator here would need forcing the dispatcher's `bVar8`/`*DAT_2002b4d4` condition down the
-warm-wake side rather than just running further.
+**Scope**: this whole mechanism sits on `power_state_pwrk_wait_and_bringup`, one of two branches
+`power_state_dispatch` (renamed from `FUN_2002b29c`) chooses between. The other is
+`cold_boot_mode_dispatch` → `cold_boot_hw_init`. A genuine cold power-on takes the `cold_boot_hw_init`
+branch and never reaches this PWRK-wait loop: it is the warm/standby-wake path, where software polls
+for the button. The emulator runs both branches (`qemu-machine/README.md`).
 
 **The cold-boot-vs-wait-for-PWRK choice is EEPROM-backed, confirmed 2026-09-20 — matches the user's own
 real-hardware observation exactly** (the radio remembers whether it was powered on when it lost power,
@@ -261,7 +255,7 @@ and auto-powers-on in that case; otherwise it waits for the power key). Traced t
 - **EEPROM offset `0x3e00`, 1 byte, bit 7 = "was the radio on".**
 - **Read** at every boot by `pwrk_power_state_read_from_eeprom` (renamed from `FUN_2002b274`,
   `0x2002b274`) — called from `power_state_dispatch` immediately after `riic2_driver_init()` — via the
-  already-known RIIC2 EEPROM read wrappers (`FUN_2001e510`/`FUN_2001dd58`), into `DAT_2002b504`. Bit 7
+  already-known RIIC2 EEPROM read wrappers (`FUN_2001e510`/`riic2_eeprom_page_read` (0x2001dd58)), into `DAT_2002b504`. Bit 7
   of that byte (`*DAT_2002b504 >> 7`) directly becomes `power_state_dispatch`'s own decision variable
   (`bVar8`) in the two branches that aren't already-gated by the "already brought up once" RAM flag —
   `bVar8 == 1` sends the dispatcher into `cold_boot_mode_dispatch` (auto power-on); `bVar8 == 0` sends it
@@ -269,7 +263,7 @@ and auto-powers-on in that case; otherwise it waits for the power key). Traced t
 - **Written** via `pwrk_power_state_write_to_eeprom_if_changed` (renamed from `FUN_20029c60`,
   `0x20029c60`) — compares the live flag byte (RAM address `0x20390303`, reached via the
   `DAT_2002a114` literal-pool pointer) against a shadow copy and only actually calls the EEPROM write
-  wrapper (`FUN_2001e484`/`FUN_2001dcc4`, same offset `0x3e00`) if it changed — a write-through cache
+  wrapper (`FUN_2001e484`/`riic2_eeprom_page_write` (0x2001dcc4), same offset `0x3e00`) if it changed — a write-through cache
   that avoids wearing the EEPROM on every check.
 - The live flag itself is set to `1` (`*DAT_2002a114 |= 0x80`) by `cold_boot_hw_init` right after
   entering the auto-power-on path, and cleared to `0` (`*DAT_2002a114 &= 0x7f`) by
@@ -429,9 +423,9 @@ diagram just independently re-confirms it, not a new find):
 | `P5_8`-`P5_10` | `IMR0`/`IMR1`/`IMR2` | The diode-matrix scan's row-read pins — [[diode-matrix]] already fully mapped these three as the scan's row-bottom/middle/top inputs; this session adds their real schematic net names (`IMR0`/`1`/`2`, almost certainly "Input Matrix Row") and confirms they go to a 47 kΩ resistor network (a pull network for the scan), nothing about the row/column mapping itself changes. |
 | `P6_0`/`P6_1` | `LRXD`/`LTXD` | Front-panel UART, confirmed prior sessions (SCIF3) |
 | `P6_2`/`P6_3` | `EKEY`/`ESTA` | Tuner jack signals, confirmed on the PA/Tuner block diagram (`[TUNER]` connector `J20012`, pins `EKEY`/`ESTA`/`14V`). **`EKEY` (`P6_2`) confirmed at the code level, 2026-08-30**: `tuner_jack_poll_and_autotrigger` (`0x2006672c`, called every idle-loop tick) and `tuner_jack_signal_precheck` (`0x20066154`) both read this pin via the raw port-pin-read register (`PPR6`, bit 2) — `tuner_jack_poll_and_autotrigger` uses it as a gate before triggering the same internal tuner-engage primitive (`tuner_engage_gpio_toggle`) that the documented CI-V `1C 01` and undocumented `0x2A` commands also reach, making this the third independent trigger path into that primitive and the first hardware-pin-level tie of that code cluster to a real, schematic-named signal. `ESTA` (`P6_3`) is driven by the firmware: high at `0x200662e0` (`ext_tuner_start_line_release`) and low at `0x20066514`, in the start sequence of an external tuner (code only, 2026-12-31). See `notes/kernel-rtos.md`'s CI-V/tuner section for the full chain. |
-| `P6_4`-`P6_6`, `P6_8`, `P6_11`-`P6_13`, `P6_15` | `USSENI`/`USKI`/`SDPWS`/`VBUS`/`UCLKS`/`UDTXD`/`UDRXD`(`/UDBSY`)/`UPWS` | **The USB subsystem** — the block diagram shows a `USB HUB` + `USB BRIDGE` + `USB CODEC` cluster fed by exactly this group of `U`-prefixed signals (plus `VBUS`, literally USB bus power sense). Reads as: USB audio (via the CODEC) and a USB-to-serial bridge (very plausibly CI-V-over-USB) combined behind one hub, presented as the single external USB-B port. **Correction, next session**: `P6_12`/`P6_13` specifically are confirmed by code (and now by the user's own PCB layout check) as **`SCIF1`** (the service/calibration link, see [[kernel-rtos]]), not this USB group's own signal — `P6_13` (`UDRXD`/`UDBSY`) is tied on the PCB to `P7_12` (same net) and both go to `IC641` `CP2102` pin 26 (`TXD`, bridge→CPU = `SCIF1` RX); `P6_12` (`UDTXD`) goes to `CP2102` pin 25 (`RXD`, CPU→bridge = `SCIF1` TX, enabled only at runtime — see [[kernel-rtos]]'s "SCIF1 TX/RX pin turnaround" section). This also independently confirms `SCIF1`'s calibration link is reachable over USB via this second `CP2102` channel, not just the REMOTE jack. The rest of this group (`P6_4-6/8/11/15`) is unaffected. |
+| `P6_4`-`P6_6`, `P6_8`, `P6_11`-`P6_13`, `P6_15` | `USSENI`/`USKI`/`SDPWS`/`VBUS`/`UCLKS`/`UDTXD`/`UDRXD`(`/UDBSY`)/`UPWS` | **The USB subsystem** — the block diagram shows a `USB HUB` + `USB BRIDGE` + `USB CODEC` cluster fed by exactly this group of `U`-prefixed signals (plus `VBUS`, literally USB bus power sense). Reads as: USB audio (via the CODEC) and a USB-to-serial bridge (very plausibly CI-V-over-USB) combined behind one hub, presented as the single external USB-B port. **Correction, next session**: `P6_12`/`P6_13` specifically are confirmed by code (and by the user's PCB layout check) as **`SCIF1`**, which is the USB port's CI-V and calibration link ([civ-hidden-commands](civ-hidden-commands.md)) — `P6_13` (`UDRXD`/`UDBSY`) is tied on the PCB to `P7_12` (same net) and both go to `IC641` `CP2102` pin 26 (`TXD`, bridge→CPU = `SCIF1` RX); `P6_12` (`UDTXD`) goes to `CP2102` pin 25 (`RXD`, CPU→bridge = `SCIF1` TX, enabled only at runtime — see [[kernel-rtos]]'s "SCIF1 TX/RX pin turnaround" section). This also independently confirms `SCIF1`'s calibration link is reachable over USB via this second `CP2102` channel, not just the REMOTE jack. The rest of this group (`P6_4-6/8/11/15`) is unaffected. |
 | `P6_7` | `LCD_ON` | LCD panel power/enable |
-| `P6_9`/`P6_10`, `P7_11` | `CTXD`/`CRXD`(`/CBSY`) | **Confirmed at both the hardware and code level.** Hardware: `CTXD`/`CRXD`/`CBSY` (main CPU) → `IC701` → `Q711`(`L2SC4081`)/`Q712`(`L2SA1576`) → fans out to **both** the `[REMOTE]` jack directly **and** a USB-side path through `Q691`(`L2SC4081`)/`Q602`(`L2SA1576`) → `IC701`(`TC74VHC04FT`, hex inverter) → `IC691`(`TC7W66FU`, analog switch) → **`IC641` (`CP2102GMR`, a genuine USB-to-UART bridge IC)** — CI-V really is available both over the physical `[REMOTE]` jack and over USB. Code (2026-08-29, 29th session): `P6_9`/`P6_10` are SCIF0's `TxD0`/`RxD0` alt-functions (RZ/A1H manual, base `0xE8007000`); `scif0_civ_rx_isr`→`civ_frame_rx_statemachine` (`0x20010b6c`/`0x2001099c`) is a genuine CI-V `FE`/`FD` byte-framing receiver with real destination-address filtering — proves this is CI-V, not just a hypothesis from pins. **Correction**: `civ_command_dispatch_task` (`0x200b9c00`) turned out NOT to be this protocol's consumer — retracted and renamed `sdcard_file_rpc_dispatch_task` (a generic internal file-access RPC service, confirmed unrelated to CI-V). The real consumer of parsed CI-V frames (the documented frequency/mode/etc. command processor) is still unfound — see [[kernel-rtos]]'s "civ_command_dispatch_task retraction" section for the full trace and open items. |
+| `P6_9`/`P6_10`, `P7_11` | `CTXD`/`CRXD`(`/CBSY`) | **Confirmed at both the hardware and code level.** Hardware: `CTXD`/`CRXD`/`CBSY` (main CPU) → `IC701` → `Q711`(`L2SC4081`)/`Q712`(`L2SA1576`) → fans out to **both** the `[REMOTE]` jack directly **and** a USB-side path through `Q691`(`L2SC4081`)/`Q602`(`L2SA1576`) → `IC701`(`TC74VHC04FT`, hex inverter) → `IC691`(`TC7W66FU`, analog switch) → **`IC641` (`CP2102GMR`, a genuine USB-to-UART bridge IC)** — CI-V really is available both over the physical `[REMOTE]` jack and over USB. Code (2026-08-29, 29th session): `P6_9`/`P6_10` are SCIF0's `TxD0`/`RxD0` alt-functions (RZ/A1H manual, base `0xE8007000`); `scif0_civ_rx_isr`→`civ_frame_rx_statemachine` (`0x20010b6c`/`0x2001099c`) is a genuine CI-V `FE`/`FD` byte-framing receiver with real destination-address filtering — proves this is CI-V, not just a hypothesis from pins. **Correction**: `civ_command_dispatch_task` (`0x200b9c00`) turned out NOT to be this protocol's consumer — retracted and renamed `sdcard_file_rpc_dispatch_task` (a generic internal file-access RPC service, confirmed unrelated to CI-V). The CI-V command dispatcher is `civ_rx_frame_stage_and_dispatch` (`0x2000b258`), see [[kernel-rtos]], "CI-V command dispatcher". |
 | `P6_14` | `PWRS` | Enables the regulator `IC216` and goes to the PA unit (J1 pin 26) ✅ netlist |
 | `P7_1`-`P7_6`, `P7_8`/`P7_9` | `TSTB1`-`TSTB4`/`TCLK`/`TDAT`/`PHASEI`/`IMPI` | **Tuner interface** — matches the PA/Tuner block diagram's own `TDAT`/`TCLK`/`TCON`/`TSTB1`-`4`/`IMPI`/`PHASEI` cluster feeding the antenna tuner control logic, alongside `P0_4`'s `TCON` and `P6_2`/`P6_3`'s `EKEY`/`ESTA` |
 | `P7_10` | (none, "NC") | J1 pin 24 to the PA unit. Never used by any firmware version; abandoned T/R relay line, see "T/R relay" |

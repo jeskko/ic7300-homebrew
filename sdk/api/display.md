@@ -71,8 +71,9 @@ but see the two open questions below before planning to use it directly.
 
 Whether a new task can call real Khronos-shaped API calls (`eglCreateWindowSurface`, `vgDrawPath`, etc.)
 into the already-running context, or whether it's effectively owned/private to `ui_graphics_lifecycle_task`
-and not safely shareable, has not been examined. The library's own exported function table/addresses
-haven't been catalogued either — this whole path needs real investigation before it's usable by an app,
+and not safely shareable, has not been examined. The library is Renesas R-GPVG 2.6.2
+([code-coverage](../../notes/code-coverage.md)); only some of its functions are named
+([main_142.tsv](../../tools/symbols/main_142.tsv)) — this whole path needs real investigation before it's usable by an app,
 unlike the icon-blit path above.
 
 ## ✅ The VDC5 display controller (2026-09-25)

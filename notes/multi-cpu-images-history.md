@@ -1631,3 +1631,29 @@ resolved further; a real follow-up question, not a loose end from bad evidence.
 
 - The ~22 individual DSP live-sync parameters not yet individually named — trace each `dsp_cmd_table_init`
   slot's real data source.
+
+## Moved from multi-cpu-images.md, 2026-12-31 (outdated)
+
+`tools/icom_fw/dsp_chunks.py`. Extracted files live in `scratch/unpacked/142/`: `front_cpu.bin`,
+`dsp_program.bin`, `dsp_data.bin` (component ordering is a working hypothesis from label-order, never
+independently confirmed component-by-component).
+
+**2026-09-24 — `front_cpu.bin` (really DSP Program) is a TI AIS boot script**: it starts with the
+AIS magic `0x41504954` ("TIPA") followed by `0x585359xx` AIS commands, i.e. exactly what the C6745
+boot ROM loads from its SPI flash (IC902). Parsing it gives section load addresses and the entry
+point (not done yet). It ends with the ASCII tag `31101070`, consistent with the version "3.11"
+the main CPU's `dsp_fpga_identity_version_check` expects from the DSP. `dsp_program.bin`
+(really DSP Data) has no AIS header at offset 0. Next steps: `notes/archive/HANDOFF-dsp-analysis.md`
+(done 2026-09-24, see `notes/dsp-protocol.md`).
+
+matches `FPGA`'s precisely (already the working hypothesis, now this solidly confirms it). This is the
+opposite pairing from `dsp_chunks.py`'s internal working names (`front_cpu`→really `dsp_program`;
+`dsp_program`→really `dsp_data`) — **those internal filenames/variable names are now known to be swapped
+and wrong**, not yet renamed in the tool itself (a real but low-priority cleanup — the extraction offsets
+themselves are correct and unaffected, only the labels are wrong).
+
+  ~~Component ordering never independently confirmed field-by-field~~ — **resolved, 2026-08-30**: real
+  identity of all 3 components confirmed via version-field correlation (component0=`DSP Program`,
+  component1=`DSP Data`, component2=`FPGA`) — see above. `tools/icom_fw/dsp_chunks.py`'s internal
+  names were consequently wrong (shifted by one); **corrected 2026-09-23** to
+  `dsp_program`/`dsp_data`/`fpga`.

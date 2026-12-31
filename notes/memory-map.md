@@ -1,5 +1,7 @@
 # IC-7300 main CPU memory map (Renesas RZ/A1H)
 
+Older text that was replaced: [memory-map-history.md](memory-map-history.md).
+
 Source: hand-derived by the user in `memmap.txt` (read-only
 original), cross-referenced against the Renesas RZ/A1H/RZ/A1M Hardware
 User's Manual shipped alongside the service manuals in
@@ -116,20 +118,17 @@ unmapped memory.
 
 ## External flash / peripherals (from `tunk.py` notes)
 
-- **IC391**: 64 MB SPI flash — pins `SFLCK`/`SFLSS`/`SFLD0-3` on
+- **IC391**: 8 MB (64 Mbit) SPI flash — pins `SFLCK`/`SFLSS`/`SFLD0-3` on
   `P9_2`–`P9_7` (`SPBCLK_0`/`SPBSSL_0`/`SPBIO{0,1,2,3}0_0`).
-- **IC902**: 32 MB flash, physically next to the DSP.
+- **IC902**: 4 MB (32 Mbit) flash, the DSP's boot flash.
 - **IC351**/**IC381**: two separate chips on separate I2C pairs, not one combined RTC+EEPROM part
   as originally guessed here — **corrected, see [[ic7300-hardware]]**: `IC381` (`RX-8803LC`) is the
   RTC, `RTC_IRQ`/`RTC_SCL`/`RTC_SDA` on `P1_1`–`P1_3` (RIIC0/1, narrowed to **specifically RIIC1** by
   the SVD xref sweep below — no RIIC0 driver was found); `IC351` (`GT24C128B`) is the EEPROM,
   `ECK`/`EDT` on `P1_4`–`P1_5` (RIIC2, confirmed — see below).
-- A UART link between the main board and a secondary board: main unit
-  `LRXD`(pin 37)/`LTXD`(pin 36) ↔ secondary board `TOOLTxD`/`TOOLRxD`
-  (pins 34/33) — likely the debug/programming path to the companion chip
-  (see [[multi-cpu-images]]).
-- FPGA-adjacent signals noted but not mapped: `spdo stat done spck cfg`,
-  and an I/O block `0xE8008800`–`0xE8008828`.
+- `LRXD`/`LTXD` (`P6_0`/`P6_1`) is the `SCIF3` link (registers from `0xE8008800`) to the front-panel CPU, see
+  [front-panel-report.md](front-panel-report.md).
+- FPGA pins and signals: [fpga-pins.md](fpga-pins.md), [digital-interfaces.md](digital-interfaces.md).
 
 ## Peripheral SVD import + xref sweep (2026-08-29)
 
@@ -165,20 +164,20 @@ trustworthy: hits on `DMAC`/`INTC`/`WDT` all checked out exactly against a direc
   IDs each: 197–202 for RIIC1, 205–210 for RIIC2). Matches and narrows the `IC351`/`IC381` I2C
   assignment above. No RIIC0 driver found in this pass — open question, not confirmed absent.
 - **`gic_distributor_disable`** (`0x200b8210`) / its enable counterpart (inlined prologue at
-  `0x200b81fc` inside `FUN_200b848c`) — clear/set bit 0 (`EnableGrp0`) of the GIC Distributor
+  `0x200b81fc` inside `gic_distributor_init` (0x200b848c)) — clear/set bit 0 (`EnableGrp0`) of the GIC Distributor
   Control Register, `0xE8201000`, confirmed exactly against `INTC`'s SVD base. Refines, doesn't
-  discover: `FUN_200b848c`/`FUN_200b8630` were already identified as "GIC initialization" in an
+  discover: `gic_distributor_init`/`gic_cpu_interface_init` (0x200b8630) were already identified as "GIC initialization" in an
   earlier session's boot-chain audit (see [[multi-cpu-images-history]]'s "checked for a bulk
   BSS-clear/init loop" section) — this just pins the specific register/bit within that already-known
   GIC-init code.
 - **`DMAC`/`SSIF0`/`SSIF1` hits both re-surfaced already-known ground** — `0x200b5e08` and the
-  `SSIF0`/`SSIF1` register-config hits both fall inside `FUN_200b5cdc`/`FUN_200b5dc0`, already named
-  and described in detail in [[ic7300-signal-chain]] as "the SSIF/DMAC cache-flush-and-transfer
-  function." No new information here — flagged so a future sweep doesn't re-spend effort re-deriving
+  `SSIF0`/`SSIF1` register-config hits both fall inside `rf_shift_registers_build` (0x200b5cdc)/`rf_shift_registers_send` (0x200b5dc0), which build
+  and send the RF shift register bit stream (`MSTB1`, `MSTB2`, `PSTB`, `DSTB`; pins `MDAT`/`MCLK`) by DMA, not audio, see
+  [[ic7300-signal-chain]]. No new information here — flagged so a future sweep doesn't re-spend effort re-deriving
   it a third time.
 - **Corroboration, not a new finding, for [[firmware-update]]'s already-fully-traced
   `"Fup_AutoEnd_3765"`/watchdog-reset mechanism**: this sweep independently re-found the same
-  `FUN_20029ca4` watchdog-register writes documented there in detail already (register names,
+  `power_off_shutdown_and_wait_pwrk` (0x20029ca4) watchdog-register writes documented there in detail already (register names,
   values, the `fup_autoend_marker_write()` call, all matching exactly). The only actual new
   information is that the SVD's own register names (`WRCSR`/`WTCNT`/`WTCSR`) match the names
   [[firmware-update]] already derived from the hardware manual — an independent cross-check of
@@ -214,7 +213,8 @@ scenario step and diffs it against the previous dump. Any write, zeroing include
   - Voice TX memory recording: the scenario's taps didn't start it.
   - Both were traced statically instead: every buffer is below `0x205dcf60` (next section).
   - Firmware update.
-  - Real audio in TX: the emulator doesn't show TX on screen, and TX is only partly modelled.
+  - Real audio in TX (the sweep ran before the emulated radio could transmit on screen, see
+    [calibration.md](calibration.md)).
   - Long sessions.
   - Real hardware.
 - **Above the range** the firmware does use RAM: non-zero pages start at `0x2080b000`, and GR2's
@@ -233,14 +233,14 @@ static address or a bounded arena, and all of them sit below the firmware's stac
 | `0x2042de40`–`0x20478e3f` | 300 KB | libpng/zlib **bump arena** for capture encode and Screen Capture View decode. The PNG writer sets it up via `png_create_write_struct_2(…, malloc_fn=0x200f238c, free_fn=0x200f23cc)`. The malloc is hand-decoded ARM: align 4, fail if `ptr+size > 0x20478e40`. The free is a bare `bx lr` | limit literal `0x200f2570` |
 | `0x2047943c`–`0x2049e5ff` | 148 KB | voice frame ring, 2000 × `0x4c` (TX voice-memory playback toward the DSP) | `DAT_2004b0c8`, `FUN_2004a5cc` |
 | `0x2049e600`–`0x204a05ff` | 8 KB | voice-memory file-read buffer (≤ `0x2000` per request) | `DAT_2004b0d0` |
-| `0x204a0600`–`0x205072d7` | 411 KB | **recorder frame ring**, 1914 (`0x77a`) × `0xdc`, index at `0x205072d8` | `DAT_2004a208`, `FUN_200493f0` |
-| `0x205072e0`–`0x205082df` | 4 KB | **recorder write staging**: ≤ `0x1000`/`0xfd4` bytes of frames per block, passed to `FUN_2006a354(buf,len)`, which feeds the audio-stream writer `FUN_2006b6d8` (the control struct `0x20390444` `+0x50/+0x54`) | `DAT_2004a20c` |
+| `0x204a0600`–`0x205072d7` | 411 KB | **recorder frame ring**, 1914 (`0x77a`) × `0xdc`, index at `0x205072d8` | `DAT_2004a208`, `qso_file_write_blocks` (0x200493f0) |
+| `0x205072e0`–`0x205082df` | 4 KB | **recorder write staging**: ≤ `0x1000`/`0xfd4` bytes of frames per block, passed to `FUN_2006a354(buf,len)`, which feeds the audio-stream writer `voice_file_record_write_job` (0x2006b6d8) (the control struct `0x20390444` `+0x50/+0x54`) | `DAT_2004a20c` |
 | `0x205082e0`–`0x20587b5f` | 511 KB | **capture buffer**, also a 480×272 RGB565 drawing canvas. `vgReadPixels`-shaped `FUN_200fffea(0x20508360, 0x780, …, 480, 272)` grabs 480×272×4 into it, which is then converted in place to BMP24 (header `0x20508320`, pixels `+0x36`). The PNG is encoded back into it through a bounds-checked write callback (`0x200f23d0`, capacity `0x7f836`) | getters `0x200a9bb4`–`0x200a9bdc`, `FUN_20080274` |
 | `0x20587b64`–`0x205dcb5f` | 340 KB | **C `malloc` heap** (`0x20186230`): fixed arena, first-fit free list (`0x20186bc8`), returns NULL when full, never grows. This is libpng's default allocator when no callback is set | literals `0x20186274`/`0x2018627c` |
 | `0x205dcb60`–`0x205dcf5f` | 1 KB | CPU mode stacks (reset handler) | `0x20005064` |
 
 How the paths were reached:
-- **Voice TX recording** uses the same recorder pipeline as the QSO recorder. `FUN_200473ec`
+- **Voice TX recording** uses the same recorder pipeline as the QSO recorder. `qso_record_file_desc_build` (0x200473ec)
   builds the job with destination byte `0` = `Voice\` or `1` = `VoiceTx\voicetxN.wav`, and the
   header, stream and finalise writers branch on the control struct's `+0xc` mode. The finaliser
   patches the RIFF sizes through `_DAT_2006b398` (`0x203fcd8e`). All six callers of the file-RPC

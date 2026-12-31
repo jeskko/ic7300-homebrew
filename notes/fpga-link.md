@@ -4,11 +4,14 @@ Static analysis of `body.bin` v1.42 (Ghidra, base 0x20005000), 2026-09-24, with 
 emulator. Picks up from [HANDOFF-fake-fpga.md](archive/HANDOFF-fake-fpga.md). Confidence: ✅ confirmed
 (decompile, disassembly and a live check agree), 🟢 static only but unambiguous, 🟡 inferred.
 
-**Summary.** Everything goes over **RSPI2**. Neither SCIF5/FPDX nor FPSX/FPSR is involved: the
+**Summary.** The scope link is all on **RSPI2**. Neither SCIF5/FPDX nor FPSX/FPSR is involved: the
 whole driver (0x200b6444–0x200b7910) has one literal pool, and it holds no PORT8 or SCIF5
 address. The CPU writes a 7-byte register image to the FPGA, then pulls one sweep: it sends
 `90`, reads a **1-byte header**, and reads **475 amplitude bytes** by DMA. The CPU polls as fast
 as its main loop runs. The FPGA paces the sweeps with a 4-bit counter in the header.
+
+Separately, the FPGA listens to the CPU→DSP command link (`FPSR` pulses with every command word) and takes
+the frequency and more from there ([digital-interfaces](digital-interfaces.md)).
 
 ## 1. Hardware bindings ✅
 
@@ -94,8 +97,9 @@ change: each is issued after an abort resets the state.
    re-arms (busy=req=1).
 3. **UI:** `scope_waveform_copy_to_ui` (0x20055acc) is called from FUN_20056ab0 in
    main_idle_loop. It copies 475 bytes through an identity transform to 0x203fa1a0 and adds the
-   metadata: centre 0x203fa170+0x1c, span, lower and upper edge. Not yet traced: the drawing
-   itself, the waterfall, and the CI-V 27 00 builder.
+   metadata: centre 0x203fa170+0x1c, span, lower and upper edge. Averaging, peak hold and
+   waterfall: `scope_sweep_data_process` 0x2005625c 🟢. CI-V 27 00: `scif1_svc_scope_frame_build`
+   0x20012340 🟢 ([civ-hidden-commands](civ-hidden-commands.md)).
 
 ## 5. Timing ✅
 

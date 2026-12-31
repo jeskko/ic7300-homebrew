@@ -23,7 +23,7 @@ audio codec parts are literally identical components).
 | IC371 | NJU7704F3 | A second, separate voltage detector: drives `RESET`, the CPU's reset pin and J491 pin 2. (Called IC373 here until 2026-12-31; the schematic has no IC373) |
 | IC391 | EN25Q64-104HIP | SPI NOR flash, 64Mbit — main CPU's boot flash (holds the XIP firmware image everything in this repo has been reverse-engineered from). **New find**: distinct chip from IC902 below — confirms two genuinely separate SPI flashes on this board, one per major CPU, not a shared/single flash |
 | IC901 | TMS320C6745DPTPA3 | TI TMS320C674x DSP ("IF-DSP") — floating-point capable, more powerful core than the IC-9700's fixed-point TMS320C5517. Already identified via schematic in [[hardware-debug-access]]/[[multi-cpu-images]], now have the exact full part number |
-| IC902 | EN25QH32A-104HIP | SPI NOR flash, 32Mbit, physically adjacent to IC901. **Corrected again, now settled at the pin level (2026-08-29, [[multi-cpu-images]]/[[ic7300-signal-chain]]): this is `IC901`'s (the DSP's) own dedicated SPI0 boot flash after all.** Its `CS`/`DO`/`DI`/`CLK` pins trace directly to DSP pins 9/17/18/11, which double as `BOOT[4:0]` mode-select straps — a direct point-to-point connection, stronger evidence than the net-label routing the "FPGA's own config flash" guess (previously written here) was based on. That FPGA-config reading wasn't wrong, just one hop removed: the FPGA is most likely configured *by* the DSP once it self-boots from IC902, not directly by the flash chip. The DSP self-boots autonomously from IC902 and reprograms it itself during a firmware update, driven by commands over `SCIF5` — the main CPU has no other bus access to this flash |
+| IC902 | EN25QH32A-104HIP | SPI NOR flash, 32Mbit, physically adjacent to IC901. **Corrected again, now settled at the pin level (2026-08-29, [[multi-cpu-images]]/[[ic7300-signal-chain]]): this is `IC901`'s (the DSP's) own dedicated SPI0 boot flash after all.** Its `CS`/`DO`/`DI`/`CLK` pins trace directly to DSP pins 9/17/18/11, which double as `BOOT[4:0]` mode-select straps — a direct point-to-point connection, stronger evidence than the net-label routing the "FPGA's own config flash" guess (previously written here) was based on. That FPGA-config reading wasn't wrong, just one hop removed: the DSP configures the FPGA from this flash after it has booted ([dsp-firmware](dsp-firmware.md)). The DSP self-boots autonomously from IC902 and reprograms it itself during a firmware update, driven by commands over `SCIF5` — the main CPU has no other bus access to this flash |
 | IC1351 | EP4CE55F23I7N | Altera/Intel **Cyclone IV FPGA** — already identified in [[hardware-debug-access]]; IC-9700's equivalent is a newer Cyclone V (IC7601, see [[ic9700-hardware]]) |
 | IC1401 | 23LC1024T-I/SN | SPI serial SRAM (1Mbit), sits next to the FPGA — already noted by the user early in this project as "next to the FPGA"; almost certainly a scratch buffer for the FPGA, not itself holding firmware (see [[multi-cpu-images]]) |
 
@@ -58,7 +58,7 @@ Source: service manual "[DISPLAY UNIT]" IC list screenshot (2026-08-27).
 | Ref | Part | Role |
 |---|---|---|
 | IC101 | TPS61161ADRVR | LED backlight boost driver |
-| IC152 | UC6528XBNQ4GRC | Likely display/touch controller — function not confirmed. **2026-09-09**: checked for a public datasheet, none found via easy sources — this part's protocol will need reverse engineering from scratch (firmware disassembly and/or live hardware tracing) if/when it becomes an actual blocker, not something to look up |
+| IC152 | UC6528XBNQ4GRC | Resistive touch controller with a `TW*` serial link to IC501 (service manual block diagram, [front-panel-report](front-panel-report.md)). No public datasheet found (checked 2026-09-09) |
 | IC501 | R5F104LCAFB, marked **`SX-3765C-1`** | **Display unit's own MCU** (Renesas RL78 family) — this **confirms** the long-running "SX3765" identity question from [[multi-cpu-images]]: every `"SX3765 Vx.xx-yyy"` string found in the main firmware is a compatibility/version check against *this* chip's part number, not an embedded second-processor firmware image. Matches the partially-legible schematic label `(UX-3765C)` guessed at in [[hardware-debug-access]] — that was a misread of `S` as `U` |
 
 ## RF unit (separate board)
@@ -140,7 +140,5 @@ control feature the way the IC-9700 does.
 
 Per [[hardware-debug-access]], IC301 is confirmed to have its
 TCK/TMS/TDI/TRST/TDO cluster routed to a physically-populated connector
-(`J491`, JST `10FLT-SM2-TB`). Once JTAG works on the 7300, the plan is
-to check whether the IC-9700's IC101 has an equivalent
-exposed debug connector — not yet checked, no schematic access to the
-9700 board confirmed either way.
+(`J491`, JST `10FLT-SM2-TB`). The IC-9700 has the same connector and pinout
+([hardware-debug-access](hardware-debug-access.md)).

@@ -4,12 +4,9 @@ See [notes/front-panel-firmware-history.md](front-panel-firmware-history.md) for
 including a full RL78-disassembly investigation into a file that turned out to be the wrong one — the
 tooling built along the way remains valid and reusable, just not yet pointed at a confirmed target.
 
-**Picking this thread back up? Read
-[notes/front-panel-protocol-handout.md](front-panel-protocol-handout.md) first** — a dedicated onboarding
-doc (2026-09-07) covering where to start and what to watch for that would point at a real (still unfound)
-front-panel firmware image. **Its top-priority question (do physical buttons reach the main CPU over
-`SCIF3`?) is now resolved — yes — see the Open questions section below**; the handout also contains a
-now-corrected address typo (`0x200301f2` should read `0x203901f2`) flagged there too.
+**Start with [front-panel-report.md](front-panel-report.md)** (protocol, fields and key table). `IC501`'s debug
+connector is `J301` (reset and `TOOL0`), see [hardware-debug-access.md](hardware-debug-access.md). The older
+[handout](front-panel-protocol-handout.md) is superseded.
 
 ## Current state
 
@@ -22,8 +19,8 @@ now-corrected address typo (`0x200301f2` should read `0x203901f2`) flagged there
   `scif3_frame_dispatch_by_type` parse frames into a shared front-panel status buffer;
   `boot_check_mode1_combo`/`boot_check_mode5_combo` (in `cold_boot_hw_init`) read buffer offset `0xd` bits
   3/4 to detect the MENU+FUNCTION service-mode combo (mode 1), and offset `0xd` bit 3 with `0xe` bit 4 for MENU+EXIT, the touch
-  calibration (mode 5). See `notes/kernel-rtos.md`'s "Factory/service mode"
-  section.
+  calibration (mode 5). See [calibration.md](calibration.md) and
+  [civ-hidden-commands.md](civ-hidden-commands.md).
 - **Confirmed, 2026-09-07: physical button presses do reach the main CPU over this `SCIF3` link.**
   `scif3_key_bitfield_scan_and_resolve` (`0x2002fbc8`, called every tick from `ui_input_poll_tick`) diffs
   live bytes at the `SCIF3` buffer's offset `0xd`-`0x11` against a shadow copy, resolves the changed bit
@@ -66,8 +63,8 @@ now-corrected address typo (`0x200301f2` should read `0x203901f2`) flagged there
   *interpretation* (which offset means which component) is solid, independently verified via the label
   strings drawn alongside each value. `notes/multi-cpu-images-history.md`/`notes/band-scope-state.md`
   independently reached the same "generic multiplexed buffer" conclusion earlier, with a sharper framing
-  worth trying: populated via `FUN_2008cff8`'s own generic dispatch logic, not a dedicated writer — which
-  internal case of `FUN_2008cff8` handles this screen is the concrete next step, not yet tried. DSP
+  worth trying: populated via `ui_menu_screen_draw` (0x2008cff8)'s own generic dispatch logic, not a dedicated writer — which
+  internal case of `ui_menu_screen_draw` handles this screen is the concrete next step, not yet tried. DSP
   Program/Data/FPGA fields on the same screen, by contrast, **are** confirmed live-queried at boot
   (`ui_version_screen_populate_fields`'s DSP-field source and `dsp_identity_query_record0`'s destination
   are the same address, `0x203def00`). All 3 ARM address-formation idioms (literal-pool, `MOVW`/`MOVT`,
@@ -76,9 +73,9 @@ now-corrected address typo (`0x200301f2` should read `0x203901f2`) flagged there
 - **Checked, 2026-09-07 — does a detected mismatch actually trigger a firmware push? No, from 3 angles.**
   The mismatch branch's own calls are 100% UI-drawing, nothing touches flash/transport code. The real
   updater (`firmware_update_main`) shares zero code or data with the comparison structs — reached only via
-  a manual SD-card-menu confirmation. Even `firmware_update_main`'s own per-chunk trigger
-  (`chunk_needs_update`/`DAT_2002217c`) has no writer found anywhere (checked exhaustively, a real open
-  mystery of its own). And the transport those 3 chunks would use (`chunk_transport_send_data`) is
+  a manual SD-card-menu confirmation. `firmware_update_main`'s per-chunk flags
+  (`chunk_needs_update`, at `0x2039013a`) are set by the version comparison in `factory_file_load`, see
+  [firmware-update.md](firmware-update.md). And the transport those 3 chunks would use (`chunk_transport_send_data`) is
   reconfirmed non-`SCIF3` regardless.
 - **Checked, 2026-09-07 — no firmware-image-write mechanism found for the front panel (not exhaustive).**
   `scif3_send_frame` (the only outbound-frame-construction primitive found) is called exclusively from
@@ -107,7 +104,4 @@ only the two example bit→key identifications were wrong. Full `SCIF3` field la
   comparison is real and meaningful — but this doesn't itself locate an image; still open.
 - Whether `IC501` is field-updated at all, or factory-programmed once and never touched by this mechanism —
   leaning further towards "never updated over `SCIF3`" after the negative result above, but not settled.
-- **The exact `SCIF3` type→offset→field mapping (which bit is which physical key) is still not fully
-  decoded** beyond the corrected `MENU`/`QUICK` entries above — buffer offset `0xd`-`0x11` (bits 0-39) is
-  a physical-key bitfield, and the rest of `g_scif3_bit_to_keycode_table` (`0x2018d980`, 40 bytes) is
-  straightforward to read off for the remaining bits.
+- The offset and bit mapping of the keys is decoded: [front-panel-report.md](front-panel-report.md), section 4.

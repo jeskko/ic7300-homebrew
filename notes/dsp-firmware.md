@@ -134,7 +134,7 @@ latch with a running clock is from TI's manual, not measured.
 **Safer order of work, if someone does this on a radio**
 
 1. Have a tested way to write IC902 first, and a dump of it.
-2. Flash **once**: stock plus safe startup and loader (`front_cpu_hb.bin`). Everything after that goes into RAM, and a power cycle brings stock back.
+2. Flash **once**: stock plus safe startup and loader (`dsp_program_hb.bin`). Everything after that goes into RAM, and a power cycle brings stock back.
 3. FPGA work only with the safe startup in place, and after an update with a blank FPGA tag has worked on that radio. Keep the stock bitstream
    at 0x100000 and put test bitstreams in the upper 2 MB.
 4. Receive only, until the transmit path is understood. A wrong TX IF or key signal can damage the finals or put out-of-band signals on the air.

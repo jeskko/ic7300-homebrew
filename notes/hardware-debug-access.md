@@ -2,8 +2,8 @@
 
 Investigated whether a serial/debug interface already exists (before
 considering any software custom-code loading route for live RAM access — see
-[[firmware-update]]'s security section for that alternative, now
-deprioritized by this finding). Checked the two USB CDC serial ports
+[[firmware-update]]'s security section). Custom code has since been
+loaded that way ([sdk/loader](../sdk/loader/README.md)). Checked the two USB CDC serial ports
 first as the user's own lead, then the schematics
 (`docs/IC-7300_Schematic_Diagram_2.pdf`, extracted
 via `pdftotext`, cross-checked visually by rendering the actual pages —
@@ -64,8 +64,8 @@ pins remain a real, separate debug path from the main CPU's JTAG, not yet pursue
 **Bonus, unrelated to debug access but found along the way** (block
 diagram, schematic page 4, "MAIN UNIT" overview): the actual DSP is a
 **Texas Instruments TMS320C6745** (`IC901`, labeled "IF-DSP"), and there's
-an Altera/Intel Cyclone IV **FPGA** (`IC1351`, `EP4CE55F23I7N`) handling
-display/signal routing (LCD timing, `FPDX/FPSR/FPSX`, `SCPCK/SCPRK/SCPSS`).
+an Altera/Intel Cyclone IV **FPGA** (`IC1351`, `EP4CE55F23I7N`) that
+does the RF signal processing and feeds the band scope, not the LCD ([digital-interfaces](digital-interfaces.md)).
 Neither of these was previously identified. Worth reconsidering
 [[multi-cpu-images]]'s framing in light of this — there may be a real
 second/third processor's firmware to find after all, just not
@@ -74,21 +74,21 @@ necessarily inside the update container (the TI DSP likely loads its own
 firmware through a completely different mechanism, worth checking).
 
 **Followed up, since resolved: yes, this thread paid off.** [[multi-cpu-images]] later confirmed the
-update container's 3 extra components do include real DSP (`IC901`) program/data images (component1/2),
+update container's 3 extra components do include real DSP (`IC901`) program/data images (component0 = DSP Program, component1 = DSP Data,
+component2 = the FPGA image),
 and separately traced the DSP's own boot flash (`IC902`) at the pin level — see [[ic7300-hardware]]'s
 `IC902` entry. So the "real second/third processor's firmware to find" speculation above was correct; the
 container does carry more than main-CPU code.
 
-## Assessment: this should take priority over any software custom-code loading route
+## What JTAG gives that software can't
 
 A working JTAG/SWD connection to the main CPU gives halt/step, arbitrary
 live memory read/write (including the runtime-populated globals that are
 blank in our static Ghidra image — e.g. the TCB pointer investigated in
-[[kernel-rtos]]), hardware breakpoints, and full register access — with
-no risk of bricking anything (doesn't touch flash unless directed to).
-That's strictly more capable than the "trick a subroutine into running
-SD-card code" idea from [[firmware-update]], and far lower risk. **This
-should be tried before any code-defect-hunting route.**
+[[kernel-rtos]]), hardware breakpoints, and full register access. It doesn't
+touch flash unless told to, and it can recover a radio whose firmware doesn't
+start (not tried). Custom code itself now loads through the SD updater
+([sdk/loader](../sdk/loader/README.md)); JTAG is still the debugging and recovery tool.
 
 ## Confirmed physically populated (user-provided photos)
 
@@ -215,8 +215,8 @@ low at all times**, full stop, no jumper/strap/connector pin involved at all. Co
 side result above (`PINSETEN` reset value already routes `DBGEN`/`NIDEN` from this pin, and nothing in
 either boot stage ever changes that), this closes the loop completely: **`BSCANP`=0 permanently** →
 Normal operation (CoreSight debug mode) is the board's only possible state, hardware-fixed, with real
-invasive debug enabled by the same hardwiring. Connector pin 4's own identity remains open (see next
-steps below) but no longer matters for this question.
+invasive debug enabled by the same hardwiring. Connector pin 4 is unused (a 10 kΩ pulldown, see the last
+item below).
 
 **Bottom line for the user's question**: no extra hurdles, confirmed both ways. Every register this
 firmware *could* have used to disable or reconfigure JTAG (`JPMC0`, the ICE debug-enable block) is left at

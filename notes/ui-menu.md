@@ -6,10 +6,10 @@ See [notes/ui-menu-history.md](ui-menu-history.md) for the full session-by-sessi
 
 | Finding | Address(es) | Status |
 |---|---|---|
-| **Factory "FRONT CHECK MODE" screen** — a numbered list of 13 real physical front-panel buttons | title at `0x20197153`, list at `0x20196f00`+; selector `FUN_2003a540` (7 states, `0x2c`-`0x32`, from `FUN_20013070()`) | ✅ button names confirmed, screen-select mechanism traced; the actual GPIO/key-matrix scan code itself not yet chased |
+| **Factory "FRONT CHECK MODE" screen** — a numbered list of 13 real physical front-panel buttons | title at `0x20197153`, list at `0x20196f00`+; selector `FUN_2003a540` (7 states, `0x2c`-`0x32`, from `FUN_20013070()`) | ✅ button names confirmed, screen-select mechanism traced; the keys are scanned by the front-panel CPU ([front-panel-report.md](front-panel-report.md)) |
 | **Generic touchscreen "list menu" widget** — one reusable set of functions drives QUICK MENU, MEMORY MENU, REC/SET, Meter Type, SELECT, and presumably every other list-style menu screen, operating on a global "current list" pointer pair | widget code at `0x2004f0e4`-`0x2004f9xx`; bound, in this static snapshot, to the table at `0x2018f0ec` (72-byte/`0x48` records) | ✅ full selection/navigation/commit flow traced end-to-end through real, named, decompiled code, including three distinct "on commit" action patterns (direct config-byte write, delegated setter call, confirm-dialog-then-cycle-state) — see below |
-| **Physical-button-press chain** — traced from a real key press through to a queued screen-open request, for `MENU` and `QUICK` specifically | `ui_input_poll_tick` (`0x2002fca8`) → `key_event_resolve_and_route` (`0x2002ef98`) → `system_command_dispatch` (`0x2002ed9c`) + its 279-entry `g_system_command_table` (`0x2018d9e0`) → `menu_key_command_handler`/`quick_key_command_handler` → `ui_queue_screen_open_request` (`0x2002fd44`) | ✅ chain up to the queued request traced and named through real decompiled code; ❌ the actual final hand-off that switches the visible screen is **not** what was first guessed — checked the real consumer (`FUN_2002fd94`) and it turns out not to be it either (see below) — genuinely unresolved |
-| **"Opening Message" (SET → DISPLAY) gates the whole boot splash** — factory-reset item `0x70`, live byte `0x203de53b` (right before MY CALL), `0`=OFF/`1`=ON, factory default ON | record `0x20192acc` (default at `+0x08`); gate in `system_mode_request_dispatch` at `0x2002abe0` → `FUN_2002a2a4` fade driver → `opening_screen_build_frame`; EEPROM `0x1a8f` (region 2 base `0x1a20` + `0x6f`) | ✅ confirmed live 2026-09-23 (emulator: OFF → no splash at all; ON → full fade-in/hold/fade-out renders). See `qemu-machine/README.md` 2026-09-23 Status |
+| **Physical-button-press chain** — traced from a real key press to its command handler, for `A/B` and `SPLIT` | `ui_input_poll_tick` (`0x2002fca8`) → `key_event_resolve_and_route` (`0x2002ef98`) → `system_command_dispatch` (`0x2002ed9c`) + its 279-entry `g_system_command_table` (`0x2018d9e0`) → the A/B and SPLIT command handlers (wrong Ghidra names `menu_key_command_handler`/`quick_key_command_handler`) → `ui_queue_screen_open_request` (`0x2002fd44`, arms a long press) | ✅ chain up to the queued request traced and named through real decompiled code; ✅ the queued request is a long-press arm, not a screen-open request, so there is no missing hand-off. The two commands are really the A/B and SPLIT keys (see below) |
+| **"Opening Message" (SET → DISPLAY) gates the whole boot splash** — factory-reset item `0x70`, live byte `0x203de53b` (right before MY CALL), `0`=OFF/`1`=ON, factory default ON | record `0x20192acc` (default at `+0x08`); gate in `system_mode_request_dispatch` at `0x2002abe0` → `opening_screen_animation_run` (0x2002a2a4) fade driver → `opening_screen_build_frame`; EEPROM `0x1a8f` (region 2 base `0x1a20` + `0x6f`) | ✅ confirmed live 2026-09-23 (emulator: OFF → no splash at all; ON → full fade-in/hold/fade-out renders). See `qemu-machine/README.md` 2026-09-23 Status |
 
 ## The "FRONT CHECK MODE" factory button list
 
@@ -29,7 +29,8 @@ presumably checking the key matrix isn't stuck) — confirms button #9 is the ph
 #12 is `QUICK` (the dedicated Quick Menu key). `FUN_2003a540` is the screen-selector: it reads a state
 value from `FUN_20013070()` (values seen: `0x2c`-`0x32`, 7 consecutive states) and switches between
 several factory-mode screens, of which "FRONT CHECK MODE" (state `0x31`) is one — the other 6 states
-are other factory screens, not yet identified. The key-matrix/GPIO scan logic itself isn't traced yet.
+are other factory screens, not yet identified. The keys are scanned by the front-panel CPU (`IC501`) and
+arrive as a bitfield over SCIF3; the FRONT CHECK key table is at 0x2018b516 ([front-panel-report.md](front-panel-report.md)).
 
 ## The generic touchscreen list-menu widget
 
@@ -46,7 +47,7 @@ this snapshot):
 |---|---|---|
 | index 0 (`0x2018f0ec`) | unused/sentinel | entirely zero |
 | index 1 (`0x2018f134`) | **the "QUICK MENU" screen container** | `+0x04` screen init/setup callback (`0x2004f5a0`); `+0x0c` = `FUN_2004f610` ("activate the currently-selected item"); `+0x10` = `FUN_2004f688` ("scan for up to 4 visible/enabled item positions" — matches the touchscreen's real 4-tiles-at-a-time Quick Menu layout); `+0x14` = this record's own "am I available" test callback; `+0x20` = pointer to a **runtime** current-focus-position byte (blank/unreadable statically); `+0x30` = screen title string `"QUICK MENU"`; `+0x44` = pointer to a small position→item-index lookup table (`0x2018f054`+, bytes `0x0d, 0x14, 0x16, 0x2e, ...` — i.e. absolute item indices `13, 20, 22, 46, ...`, confirming there are at least ~46+ total entries in this whole table, far more than the 3-4 sampled) |
-| indices 2, 3, 4 (`0x2018f17c`, `0x2018f1c4`, `0x2018f20c`) | individual QUICK MENU items | `+0x0c`/`+0x10` same generic function pointers as the container (shared code, not per-item); `+0x14` = **this item's own** "am I available" callback — each is a real 4-byte Thumb thunk (`adds r0,rN,#0x7; b <shared target>`, `rN` and the target both incrementing per item) that tail-calls one shared routine, `FUN_2004f250`, which reads an enabled/checked-state bit — real code, not guessed; `+0x30`/`+0x34` = same `"QUICK MENU"`/`"VOICE TX RECORD"` string pointers as the container and each other — **still not understood why an item-specific-sounding name like "VOICE TX RECORD" is identical across 3 sequential item records**; either it's a stale/default compile-time value never meant to be read this way, or these 3 particular sampled indices are literally 3 sibling sub-options of one feature (e.g. on/off/some third state for the same Voice-TX-Record item) rather than 3 different features — not resolved |
+| indices 2, 3, 4 (`0x2018f17c`, `0x2018f1c4`, `0x2018f20c`) | individual QUICK MENU items | `+0x0c`/`+0x10` same generic function pointers as the container (shared code, not per-item); `+0x14` = **this item's own** "am I available" callback — each is a real 4-byte Thumb thunk (`adds r0,rN,#0x7; b <shared target>`, `rN` and the target both incrementing per item) that tail-calls one shared routine, `quick_menu_slot_item_is_submenu` (0x2004f250), which reads an enabled/checked-state bit — real code, not guessed; `+0x30`/`+0x34` = same `"QUICK MENU"`/`"VOICE TX RECORD"` string pointers as the container and each other — **still not understood why an item-specific-sounding name like "VOICE TX RECORD" is identical across 3 sequential item records**; either it's a stale/default compile-time value never meant to be read this way, or these 3 particular sampled indices are literally 3 sibling sub-options of one feature (e.g. on/off/some third state for the same Voice-TX-Record item) rather than 3 different features — not resolved |
 
 **The full selection/activation flow, traced end-to-end through real decompiled code** (not guessed):
 1. `FUN_2004f688` walks item positions 0..N, calling each one's `+0x14` availability thunk, and
@@ -71,7 +72,7 @@ concrete "on commit" action patterns:
 |---|---|---|
 | `meter_type_commit_direct_value` (`0x2004f864`) | Meter Type | **Direct commit**: copies the selected value straight into a live config byte (`*(byte*)(DAT_2004f730+6) = *(byte*)(DAT_2004f720+3)`), then calls `menu_widget_mark_dirty` |
 | `select_screen_commit_via_setter` (`0x2004f898`) | SELECT | **Delegated commit**: calls an external setter function (`FUN_2003fcac`) with the selected value instead of writing a byte directly, then also marks dirty |
-| `menu_item_confirm_and_cycle_state` (`0x2004f8f4`) / `menu_cycle_state_confirm_callback` (`0x2004f8b8`) | (unidentified screen, indices beyond what's been read) | **Confirm-then-cycle**: picks one of 4 message-string IDs (`0x4f`-`0x52`) based on the current state and calls `ui_show_message_dialog` (`0x200198bc`, newly named — sets up a real popup-dialog descriptor and a "dialog pending" flag the render loop must check) with a callback; on confirm, the callback advances the state 0→1→2→3→0 and calls an external apply function (`FUN_2003d574`) |
+| `menu_item_confirm_and_cycle_state` (`0x2004f8f4`) / `menu_cycle_state_confirm_callback` (`0x2004f8b8`) | (unidentified screen, indices beyond what's been read) | **Confirm-then-cycle**: picks one of 4 message-string IDs (`0x4f`-`0x52`) based on the current state and calls `ui_show_message_dialog` (`0x200198bc`, newly named — sets up a real popup-dialog descriptor and a "dialog pending" flag the render loop must check) with a callback; on confirm, the callback advances the state 0→1→2→3→0 and calls an external apply function (`memory_select_group_clear` (0x2003d574)) |
 
 These three patterns (direct write, delegated setter, confirm-and-cycle) answer the original "what do
 menu items trigger" question for the screens read so far. `ui_show_message_dialog` in particular looks
@@ -93,7 +94,7 @@ real new screen names surfaced:
   found, now correctly placed in the table (an item/container immediately after record 11).
 - **Records 13, 14**: two more containers, each with their **own distinct** init/activate function
   pointers (`0x2004f858`/`0x2004f864` and `0x2004f888`/`0x2004f898`) — *not* reusing
-  `FUN_2004f610`/`FUN_2004f5a0` the way the QUICK MENU container did, so the "generic widget" shares
+  `FUN_2004f610`/`quick_menu_1_cursor_init` (0x2004f5a0) the way the QUICK MENU container did, so the "generic widget" shares
   the per-item availability convention and record stride across every screen, but a screen's own
   activate/init callback can be screen-specific. Record 13's subtitle reads `"Meter Type"`
   (`0x20359c98`), record 14's reads `"SELECT"` (`0x20359bd0`) — genuinely different content per record,
@@ -129,28 +130,28 @@ Until 2026-12-31 `screen_open` (`0x2005807c`) was called `operating_mode_change_
    - type 3 = catalog item `val`
 
    **Correction, 2026-09-25**: `+8` is not reserved/padding as first read — it's real flags, bit 0 wraps
-   the cursor and bit 1 wraps pages (consumed by `FUN_2003ece8`/`FUN_2003ee80`, the paging logic). SD CARD's
+   the cursor and bit 1 wraps pages (consumed by `settings_list_cursor_step` (0x2003ece8)/`settings_list_page_step` (0x2003ee80), the paging logic). SD CARD's
    own entry leaves it `0`, which is correct (no wrap) and was left unchanged by `sdk/examples/
    homebrew-apps-menu/`'s own patch.
 3. **`g_settings_item_catalog`** `0x2018ed48`: 39 × 20-byte records `{action, query, flags, en, jp}`. The
    flags low byte is the "kind" used by `settings_list_item_kind_renderer` (0 = plain label); byte 1
-   hides QUICK-menu entries (below), read through `FUN_20041448` — bytes 2-3 have no confirmed consumer. This is the table earlier notes
+   hides QUICK-menu entries (below), read through `quick_menu_action_is_hidden` (0x20041448) — bytes 2-3 have no confirmed consumer. This is the table earlier notes
    placed "around `0x2018eebc`". **The earlier `{en, jp, cb_action, cb_query, flags}` framing was off by one
    field group**: each name goes with the action/query *before* it. Every consumer uses base `0x2018ed48`
    (literal pools `0x2003fab0`, `0x2004196c`, `0x20086674`, `0x2008abec`).
 
    **Flags byte 1 (`+9`) hides QUICK-menu entries**: bit 2 = Edit (item `0x14`), bit 1 = Clear (`0x15`),
    bit 0 = Default (`0x16`); a set bit hides the entry, so ordinary action rows carry `0x07` ✅ (emulator,
-   2026-12-30). Path: QUICK item predicates → `FUN_20041448` → `FUN_200413c4`, which returns the address of
+   2026-12-30). Path: QUICK item predicates → `quick_menu_action_is_hidden` → `settings_current_item_flags_ptr_get` (0x200413c4), which returns the address of
    the byte for the row under the cursor (`*(u16*)0x20390222`). The QUICK state is at `0x203dca40`
    (`+0` open, `+4..+7` visible item ids, `0xff` = none).
 
-   **Indices above `0xff` need a patch.** `FUN_2003fd6c` loads a type-3 `val` with `ldrb` (`0x2003fe28`), and
-   `FUN_200413c4` uses that u8 to find the flags. Stock rows only go up to 38, so stock is unaffected, but
+   **Indices above `0xff` need a patch.** `settings_current_item_get` (0x2003fd6c) loads a type-3 `val` with `ldrb` (`0x2003fe28`), and
+   `settings_current_item_flags_ptr_get` uses that u8 to find the flags. Stock rows only go up to 38, so stock is unaffected, but
    the homebrew rows (`0x881`-`0x88f`) read flags `0xa000` bytes too low and got bogus Edit/Clear/Default
    entries, confirmed live on all 15 rows. Fixed in `sdk/loader/` by `hb_catalog_flags_index` at `0x20041430`
    (PR #3, found by IZ0IEN), and the same way in `sdk/examples/homebrew-apps-menu/`. The other four callers of
-   `FUN_2003fd6c` don't index the catalog with the truncated value; they only compare it (`0x24`, `0x27`) or
+   `settings_current_item_get` don't index the catalog with the truncated value; they only compare it (`0x24`, `0x27`) or
    ignore it. An index whose low byte is `0x27` would still be taken for "no item". What choosing one of the
    bogus entries does was not tested.
 
@@ -168,15 +169,15 @@ slots have type 0 and render blank.
 
 **Render**: `settings_list_page_fill` fills the 4 slot records of the current page (stride 0x54 at
 `0x203ff76c+0xa4`: type, val, enabled, …). Per type:
-- type 1 → `FUN_20042c34`
-- type 2 → `FUN_20042d74` (value text) plus `FUN_20041f20` (grey-out test for a few specific value ids)
+- type 1 → `settings_list_row_preview_text_fill` (0x20042c34)
+- type 2 → `settings_list_row_value_fill` (0x20042d74) (value text) plus `settings_item_is_greyed_out` (0x20041f20) (grey-out test for a few specific value ids)
 - type 3 → `settings_list_item_kind_renderer`
 
 Labels come from `settings_list_row_label_ptr` (`0x20086000`). For type 3 that is `catalog[val]+0xc+lang*4`.
 
 **Tap → action** (the question of how a tap reaches `cb_action` is now closed):
 - **Touch**: system command `0xca` → `settings_list_touch_row_cmd_handler` (`0x20035dd0`, slot from
-  `*(u8*)0x203901f2`). It checks the row is within the count (`FUN_2003f004`), then calls
+  `*(u8*)0x203901f2`). It checks the row is within the count (`settings_list_row_exists` (0x2003f004)), then calls
   `settings_list_query_row`. If that returns 0, it arms `key_longpress_arm(release=0x20035db8,
   hold=0x20035dac, 200)`; otherwise the release callback is the no-op `0x2002ed94`. The release callback
   `0x20035db8` (raw ARM) calls `settings_list_activate_row(*(u8*)0x203901f2)`.
@@ -249,7 +250,7 @@ progress messages...) goes through this one mechanism.
   function, called by `ui_activate_menu_item`. Items `0x2d`/`0x31`/`0x3a` are unused (type 1,
   record `0xff`). Stock one-button OK dialog: item **`0x66`** → record `0x53` "The USB
   SEND/Keying settings were corrected." [OK], shown with no callbacks at all
-  (`ui_show_message_dialog(0x66, 0, 0)` in `FUN_2004d1a4`, a settings-load routine).
+  (`ui_show_message_dialog(0x66, 0, 0)` in `preset_settings_apply` (0x2004d1a4), a settings-load routine).
 - **`g_status_message_table`** (`0x2032c91c`, `0x4c`-byte records): `+0` u32 flags (0 plain,
   1 on destructive YES/NO questions, 2 on errors); `+0x04..+0x24` 9 English string pointers;
   `+0x28..+0x48` 9 Japanese (Shift-JIS) pointers. In each language, **slots 0-5 are text lines,
@@ -264,7 +265,7 @@ progress messages...) goes through this one mechanism.
   hook.
 - **API**: `ui_show_message_dialog(item, primary_cb, secondary_cb, flag)` (`0x200198bc`) activates
   the item and installs the callbacks; `ui_show_message_dialog_with_timeout(item, use_timeout,
-  cb)` (`0x20019920`) is the no-button/toast variant. A tap goes `FUN_20035890` →
+  cb)` (`0x20019920`) is the no-button/toast variant. A tap goes `ui_dialog_button_command` (0x20035890) →
   **`ui_dialog_button_tap(button, &out)`** (`0x20019bf8`), which calls the button's callback as
   `int cb(u8 *result)`; with no callback it yields 2 with `*result` left at 1. A callback that
   returns 2 and leaves `*result` alone closes the dialog (confirmed live with the SDK's). Real callbacks seen: return 2 with
@@ -324,9 +325,9 @@ image, and the navigation/restore behaviour was confirmed live.
    factory/service screens, not yet identified at all.
 4. Which screen `menu_item_confirm_and_cycle_state` (`0x2004f8f4`) actually belongs to isn't identified
    yet — it wasn't reached via any record read so far, only via `menu_widget_mark_dirty`'s call site at
-   `0x2004f940` (itself not yet tied to a specific record). `FUN_2004f5a0` (the QUICK MENU container's
-   own init/setup callback) and records 13/14's own distinct init callbacks (`0x2004f858`/`0x2004f888`)
-   aren't decompiled.
+   `0x2004f940` (itself not yet tied to a specific record). The QUICK MENU container's init callback is
+   `quick_menu_1_cursor_init` (`0x2004f5a0`) and record 13's is `quick_menu_meter_type_init` (`0x2004f858`);
+   record 14's (`0x2004f888`) isn't named.
 
 ## The physical-button-press chain, traced end to end
 
@@ -340,47 +341,25 @@ call. Full key-code table and the SCIF3 field layout: [notes/front-panel-report.
 The chain mechanics traced below (poll → resolver → command table → per-command handler) are still
 correct; only the MENU/QUICK button-number identification used to label the trace was wrong.
 
-Traced the complete chain from a physical button press through to a queued screen-open request, for two
-concrete buttons (`MENU` and `QUICK`, both confirmed against the FRONT CHECK MODE numbering above):
+The chain from a key press to its command handler, for the two keys that were traced:
 
 ```
-physical button press (MENU=9, QUICK=12 per FRONT CHECK MODE)
-  -> ui_input_poll_tick (0x2002fca8) -- called from the main idle loop, confirmed via its own two
-     callers sitting right next to the already-known idle-loop-variant functions (FUN_20053154 etc.,
-     notes/kernel-rtos-history.md's system_mode_request_dispatch section)
-  -> key_event_resolve_and_route (0x2002ef98, renamed from FUN_2002ef98) -- a genuinely massive
-     (2500+ byte) raw-input processor: reads a raw key/touch code byte, runs extensive radio-state
-     guards (TX state, band, split, tuner...), and resolves the raw code to a numeric "command ID"
-  -> for raw codes 1-0x1e, resolution goes through g_key_code_to_command_id (0x2018d9a8, a plain
-     ushort[] indexed by code-1) -- read directly: index 8 (key 9, MENU) -> command ID 0x11; index 11
-     (key 12, QUICK) -> command ID 0x13
-  -> system_command_dispatch (0x2002ed9c, renamed from FUN_2002ed9c) -- a genuine, previously-
-     undocumented **279-entry system-wide command table** (g_system_command_table, 0x2018d9e0; each
-     entry is 8 bytes: u32 command_id + u32 handler function pointer; ids run sequentially 0-0x116;
-     linear-scans for a matching id, falls back to a default label if none matches, then calls the
-     resolved handler). This table is a major structural find in its own right -- worth checking
-     later whether it's also what CI-V or other subsystems dispatch through, or is UI-input-specific.
-  -> per-command handler: menu_key_command_handler (0x200327dc, command 0x11) for MENU;
-     quick_key_command_handler (0x20032900, command 0x13) for QUICK. Both decompiled in full:
-     MENU's handler runs three pre-checks (FUN_20061f88/ffc/2006210c) and, if they pass, queues a
-     screen-open request. QUICK's handler is a real **toggle** -- if a state bit is already set it
-     closes (calls FUN_20062790(0)) instead of opening, confirming QUICK MENU really does open/close
-     on repeated presses rather than only opening.
-  -> ui_queue_screen_open_request (0x2002fd44, renamed from FUN_2002fd44) -- both handlers converge on
-     the exact same call shape, `(descriptor_ptr, list_ptr, 0x54, 0)`: fills in a small request struct
-     (screen size/type, the two pointers, a "new request" flag) and sets a "request pending" bit
-     (`*DAT_2002f758 |= 0x80`) for something else to notice.
+key press (A/B = key code 9, SPLIT = key code 0x0c)
+  -> ui_input_poll_tick (0x2002fca8), called from the main idle loop
+  -> key_event_resolve_and_route (0x2002ef98): reads the raw key code, checks radio state (TX, band,
+     split, tuner...) and resolves it to a command ID
+  -> codes 1-0x1e go through g_key_code_to_command_id (0x2018d9a8, u16[] indexed by code-1):
+     index 8 (A/B) -> command 0x11, index 11 (SPLIT) -> command 0x13
+  -> system_command_dispatch (0x2002ed9c): g_system_command_table (0x2018d9e0), 279 entries of
+     {u32 command_id, u32 handler}, ids 0-0x116
+  -> handler 0x200327dc (A/B; wrong Ghidra name menu_key_command_handler) or 0x20032900 (SPLIT; wrong
+     Ghidra name quick_key_command_handler; toggles bit 1 of 0x203deaac)
+  -> ui_queue_screen_open_request (0x2002fd44, misnamed): arms a long press. It takes
+     (release callback, hold callback, 0x54 ticks, 0)
 ```
 
-**The final hand-off is genuinely unresolved, not just unattempted.** The obvious next consumer
-(`FUN_2002fd94`, found via `references_to` on the "request pending" flag `DAT_2002f758`) was checked
-and ruled out: the two values `ui_queue_screen_open_request` stores are callback function pointers
-(called directly), not the list-widget's table pointers, and for both `MENU`/`QUICK`'s actual call
-shape (4th argument `0`) `FUN_2002fd94` takes the branch that just clears the pending flag and posts an
-audio-tone acknowledgment — neither callback fires. So this consumer is real but isn't what switches the
-visible screen. The rest of the chain above (button → poll → resolver → command table → per-button
-handler → queued request) stays solid; only this last step remains open (see the Living-reference table
-above).
+`key_longpress_release` (0x2002fd94) ends an armed long press, and `key_longpress_tick` (0x2002eec8) fires the
+hold callback. See [front-panel-report.md](front-panel-report.md), "Long press".
 
 ## MY CALL (SET → DISPLAY → MY CALL) — a separate, previously-undocumented text-entry-field widget
 

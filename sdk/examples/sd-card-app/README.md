@@ -32,7 +32,7 @@ the loader code appended at the confirmed-safe `0x20600000`) — flash this **on
 
 ## The file I/O primitive — a real find, not a guess
 
-`loader_hook.s` calls `FUN_200bc5f4`/`FUN_200bc6a4`/`FUN_200bc64c` (open/read/close) directly,
+`loader_hook.s` calls `file_post_file_open` (0x200bc5f4)/`file_post_file_read` (0x200bc6a4)/`file_post_file_close` (0x200bc64c) (open/read/close) directly,
 with a plain C calling convention — no hand-crafted RPC message needed. These are 3 of a family
 of 26 tiny per-command wrapper functions this project already knew existed
 (`sdcard_file_rpc_dispatch_task`'s own retraction comment, `notes/kernel-rtos.md`) but hadn't
@@ -120,5 +120,3 @@ equivalent failures already are) is a real redesign, not attempted in this pass.
   (which `voice_audio_tick` also runs from) for as long as the SD RPC takes.
 - The `RPC_WAIT` unbounded-hang risk above.
 - The cache-maintenance fix above is unverified on real hardware.
-- The `-icount` hang (see `civ-hello-world/README.md`) applies here too — not re-verified
-  separately, but there's no reason to expect it wouldn't.

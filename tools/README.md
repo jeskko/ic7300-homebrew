@@ -1,7 +1,8 @@
 # `icom_fw` — IC-7300 firmware container unpacker/packer
 
 (Also here: `fw_diff.py OLD/body.bin NEW/body.bin` shows what a release really changed in the main CPU program, with moved
-code factored out.)
+code factored out. `dsp/` has the DSP simulator, lifter and hooks: see
+[dsp-protocol.md](../notes/dsp-protocol.md), "Tooling", and [dsp-firmware.md](../notes/dsp-firmware.md).)
 
 A clean, tested rewrite of the existing ad-hoc `tunk.py`/`tunk3.py` scripts
 (the `$ICOM_FW_DIR` originals). See `../notes/` for the
@@ -13,10 +14,12 @@ No third-party dependencies — pure standard library, Python 3.9+.
 
 ## Usage
 
+From the repo root, set `PYTHONPATH=tools` (or run in `tools/` and give full paths).
+
 Unpack one firmware file:
 
 ```
-python3 -m icom_fw.cli unpack firmware/7300_142.dat scratch/out-142
+PYTHONPATH=tools python3 -m icom_fw.cli unpack firmware/7300_142.dat scratch/out-142
 ```
 
 Writes `body.bin` (main ARM image), `chunk1_font1.ttf`, `chunk2_font2.ttf`,
@@ -28,7 +31,7 @@ test (edit `body.bin`, get back a checksum-correct container to try flashing
 via the normal SD-card update flow):
 
 ```
-python3 -m icom_fw.cli pack firmware/7300_142.dat scratch/out-142/body.bin scratch/repacked_142.dat
+PYTHONPATH=tools python3 -m icom_fw.cli pack firmware/7300_142.dat scratch/out-142/body.bin scratch/repacked_142.dat
 ```
 
 Recompresses the given body with this project's own from-scratch LZSS
@@ -40,16 +43,16 @@ recomputes the update mechanism's own MD5 checksum
 (fonts, chunk3, and everything after) is copied verbatim from the original
 container, untouched.
 
-Verify the unpacker against all 10 known releases (diffs against the existing
+Verify the unpacker against all 11 known releases (diffs against the existing
 `unpacked.dat` references, checks 100% of each container is accounted for):
 
 ```
 python3 tools/verify_all.py
 ```
 
-Verify the compressor+packer round-trips correctly against all 10 known
+Verify the compressor+packer round-trips correctly against all 11 known
 releases (patches a few bytes of each real body, repacks, re-parses, checks
-the body/fonts/chunk3/tail/checksum all come out exactly as expected):
+the body/fonts/chunk3/tail/checksum all come out exactly as expected; runs 4 at a time, about 40 s):
 
 ```
 python3 tools/verify_pack.py
@@ -64,11 +67,20 @@ tools/
     container.py   container parser + packer (see /notes/container-format.md)
     ic9700.py      the IC-9700's files: parts, MD5s, signature, unpack (see /notes/ic9700-container-format.md)
     cli.py          unpack one file -> component files + manifest.json; pack a modified body back in
-  verify_all.py     cross-check the unpacker against all 10 releases + existing refs
-  verify_pack.py    cross-check the compressor+packer round-trip against all 10 releases
+  verify_all.py     cross-check the unpacker against all 11 releases + existing refs
+  verify_pack.py    cross-check the compressor+packer round-trip against all 11 releases
   arm_thumb_scan.py    per-window ARM-vs-Thumb region classifier (objdump heuristic)
   superset_disasm.py   full per-address ARM+Thumb disassembly, persisted to SQLite
   sjis_string_scan.py   whole-image Shift-JIS/ASCII string sweep, flags JP text with no adjacent English
+  fw_diff.py           what changed between two releases' main program
+  extract_icons.py     decode the UI icon table from body.bin (see /notes/bitmaps.md)
+  label_icons.py       icon contact sheets with the ids printed
+  symbols/             names found for firmware 1.42 (below)
+  ghidra_scripts/      apply names, repair ARM/Thumb mode and missing functions
+  schematic/           netlist from the schematic PDF (below)
+  dsp/                 DSP tools (see /notes/dsp-protocol.md and /notes/dsp-firmware.md);
+                       images.py unpacks the stock DSP Program, DSP Data and FPGA images from your
+                       firmware file to scratch/dsp/stock/
 ```
 
 ## ARM/Thumb disassembly-ambiguity tooling
@@ -122,7 +134,7 @@ real fix by hand in the GUI:
 **Applying a real fix** (once you know the mode from the two tools above) still needs Ghidra itself
 to touch the live project — no MCP tool exposes this (checked both the currently-installed
 `themixednuts/GhidraMCP` and, before it, `bethington/ghidra-mcp`, abandoned as unreliable; see
-`README.md`'s Ghidra MCP section). `ghidra_scripts/FixArmThumbMode.java` is a native Ghidra script that
+[re-workflow.md](../notes/re-workflow.md), "Ghidra MCP"). `ghidra_scripts/FixArmThumbMode.java` is a native Ghidra script that
 collapses the three manual GUI steps (Clear Code Bytes / Set Register TMode / Disassemble) into one
 run. One-time setup: Ghidra's Script Manager (Window → Script Manager) → Script Directories icon → add
 this repo's `tools/ghidra_scripts` → Refresh; it then shows up under the `ICOM.ARM-Thumb` category

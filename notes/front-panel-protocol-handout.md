@@ -1,5 +1,8 @@
 # Handout: front-panel (`IC501`) protocol and firmware-image thread
 
+**Superseded by [front-panel-report.md](front-panel-report.md)** (2026-12-31): the field layout, key table and protocol are
+decoded there.
+
 **Correction, same day (2026-09-07), after this handout was picked up again**: goal 1 below is now
 **resolved** — see `notes/front-panel-firmware.md`'s "Open questions" section and
 `notes/front-panel-firmware-history.md`'s "Priority-1 handout question resolved" section for the full
@@ -68,8 +71,8 @@ narrative) first if you haven't — this handout summarizes and points, it doesn
   `boot_check_mode5_combo` (called from `cold_boot_hw_init`) read buffer offset `0xd`, bits 3/4, to
   detect the MENU+FUNCTION power-on combo that enters factory/service mode, and offset `0xd` bit 3 with `0xe` bit 4 for
   MENU+EXIT, the touch screen calibration (mode 5, corrected 2026-12-31). See
-  `notes/kernel-rtos.md`'s "Factory/service mode" section for that flow.
-- **Not yet decoded**: the rest of the type→offset→bit mapping. Which bits correspond to which physical
+  [calibration.md](calibration.md) and [civ-hidden-commands.md](civ-hidden-commands.md).
+- **Since decoded** ([front-panel-report.md](front-panel-report.md)); at the time open was the rest of the type→offset→bit mapping. Which bits correspond to which physical
   key, which to encoder deltas, etc. `scif3_frame_dispatch_by_type`'s own header comment (left by an
   earlier session) already flags this as the natural next step — still true, still open.
 
@@ -301,7 +304,7 @@ should probably be tracked as separate sub-questions from here on.
 `FUN_2003754c` — the function this handout's own prior section flagged as "`FUN_2003754c`'s
 `FUN_20006308`-driven queue"). Its real body is simpler than assumed: it just sets the
 pump's `bit 0x10` flag and synchronously loops `scif3_driver_pump_tick()` + a queue-non-empty
-check (`FUN_20037514`) until drained — a "post one item, then flush now" helper, not the
+check (`scif3_tx_is_busy` (0x20037514)) until drained — a "post one item, then flush now" helper, not the
 enqueue itself. **Not yet found**: what `DAT_2002a10c+1` actually is, or where the real
 `FUN_20006308` enqueue call (the one matching pump_tick's own dequeue) lives — `scif3_dynqueue_
 post_and_flush` doesn't call `FUN_20006308` directly, so something else must populate whatever
@@ -325,7 +328,7 @@ other call sites (only its dequeue use inside `scif3_driver_pump_tick` has been 
 
 **What `references_to` on `0x20006308` turned up**: 4 call sites total. One is the already-known
 `scif3_driver_pump_tick` use; the other 3 (`FUN_2000790c`, `FUN_2001a1ec`, `FUN_2001f7b4`) are in
-a completely unrelated part of the binary and all feed into `FUN_2001e484`→`FUN_2001dcc4`, a
+a completely unrelated part of the binary and all feed into `FUN_2001e484`→`riic2_eeprom_page_write` (0x2001dcc4), a
 32-byte-chunked request/wait RPC that looks like NVRAM/EEPROM settings write-back (header fields
 are literally offset+length+data, command code `0x14`, a real `FUN_20062c1c` RTOS wait for
 completion) — **not traced further, flagged only so a future session doesn't re-confuse the two**.
@@ -516,9 +519,11 @@ read of the ROM source at `0x2018d7dc` — as solid as this project's evidence s
 **Full, final picture of the buffer's 33 bytes, all fields now accounted for**:
 - **Offset+0**: SVC-mode-5 (factory/service mode) active flag, dynamic — `scif3_status_svcmode5_
   flag_set`/`_clear`, overwrites the ROM seed's own `0x00` shortly after boot.
-- **Offset+1**: SCIF1 service-command dispatch field, dynamic — `scif1_svc_status_field_switch`,
-  overwrites the ROM seed's own `0x00`.
-- **Offsets+2-3**: ROM seed, always `00 00` — genuinely just padding, not a bug or omission.
+- **Offset+1**: LED bits, dynamic, written by `frontpanel_led_state_update` (`0x20020068`) ✅ listing. The factory front
+  check also sets it (`scif1_svc_status_field_switch`).
+- **Offset+2**: `0x00` in the ROM seed; no writer known.
+- **Offset+3**: backlight level, written by `backlight_level_update` (`0x200201d8`; `g_backlight_level`
+  `0x203dca57`) ✅ listing.
 - **Offsets+4-15**: ROM seed, always `67 80 90 a7 af c3 ca dc 86 aa 20 08` — fixed, never
   changes. **Provenance fully resolved; semantic meaning (version/serial/ID-shaped, 12 bytes) not
   decoded** — a reasonable place to stop for this thread, since decoding an opaque fixed value

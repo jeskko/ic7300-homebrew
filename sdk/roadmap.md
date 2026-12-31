@@ -53,10 +53,8 @@ goal (a) forever after" gets the goal (a) experience on a foundation that's alre
 
 ## What's still genuinely unconfirmed (don't overclaim past this)
 
-- **Not yet tested live.** Everything above is a static-analysis conclusion — a real end-to-end test
-  (build a minimally-modified `body.bin`, repackage it with a self-computed MD5, and get a real IC-7300 to
-  accept and boot it) has not been attempted. This is the single highest-value next milestone: it's cheap
-  to attempt and would convert "the security model appears absent" into "we did it."
+- **Tested since.** Modified images boot in the emulator, and others report them on real radios (Phase 0
+  below). Recovery of a radio that no longer boots is still unproven.
 - **The DSP/FPGA container components must stay untouched.** Their compression schemes aren't fully
   reverse-engineered (FPGA bitstream compression specifically is still undecoded — see
   `notes/multi-cpu-images.md`), so any custom container must carry the *original, unmodified* bytes for
@@ -74,8 +72,7 @@ goal (a) forever after" gets the goal (a) experience on a foundation that's alre
   the start/middle/end of a real body plus a length-changing append, repack, re-parse, confirm the body
   comes back exactly and nothing else in the container moved. See `tools/README.md` for usage. **Not yet
   tested against real hardware** — this fills the tooling gap Phase 0 needed, not Phase 0 itself.
-- **The "app" injection point/API design is still an open design question**, not just an engineering one —
-  see the roadmap below.
+- **The "app" injection point and API are built** (`loader/`, `include/hb/`).
 
 ## Roadmap
 
@@ -97,6 +94,8 @@ SD-card updater. The report says it boots, survives a cold restart and runs apps
 ([validation report](https://github.com/crisemme/IC7300-ICAP-Port/blob/main/docs/validation/001-first-physical-hardware-validation.md)).
 That is the success criterion above, but owner-reported and not reproduced here. On 2026-12-30
 Cristiano also reported going back to stock firmware successfully with the same updater ([PR #3](https://github.com/jeskko/ic7300-homebrew/pull/3)).
+By 2026-12-31 four projects report real radios, on 1.42 and 1.43 ([list](../README.md#built-with-this-project)).
+This repo's own builds are still tested in the emulator only.
 
 **2026-09-24 — the emulator half of this test now passes end to end.** Took a real `7300_142.dat`,
 `cli.py unpack`ed it, changed the version display literal `IC-7300 Ver\x001.42` → `...\x009.99` (a same-
@@ -113,7 +112,7 @@ that, is what the live test above still adds. Repro artifacts + procedure: `note
 
 ### Phase 1 — remaining tooling
 - ~~`tools/icom_fw`: add `lzss.compress()`/`container.pack()`~~ — done, see above.
-- A minimal ARM/Thumb assembler or cross-compiler setup targeting this exact environment (no OS, no libc,
+- ✅ Done (`tools/build_app.py`, `runtime/app.ld`). The original item: a minimal ARM/Thumb assembler or cross-compiler setup targeting this exact environment (no OS, no libc,
   raw physical/RAM addressing, ARMv7-A, a privileged task under the RTX kernel per `notes/kernel-rtos.md`) — GCC's
   `arm-none-eabi` toolchain (already used for `objdump` in this project, see
   `notes/icom-ic7300-re-project.md`'s tooling notes) can very likely serve as the actual compiler; the
@@ -153,7 +152,7 @@ halves of the user's original ask — a place to run apps from the SD card, and 
 button in the menu — as real, live-tested mechanisms. What's left: a real app SDK beyond "load and call one
 fixed file" — tracked as an open item in `app-loader-design.md`.
 
-Concrete open design questions, needing a firm answer before writing the loader itself:
+These were the open design questions before the loader was written. All are answered: see [`loader/README.md`](loader/README.md).
 - **Where does the loader hook in?** Candidates: ~~the "unidentified" task slot of `kernel_start`, descriptor
   `0x203907c4`~~ (**don't**: it starts `main()`, the whole program, found 2026-12-31); a new task added
   alongside the existing catalog (see `notes/kernel-rtos.md`'s task catalog — the mechanism for adding a
@@ -171,7 +170,7 @@ Concrete open design questions, needing a firm answer before writing the loader 
 - **What can an app safely do?** Needs a small, deliberate "SDK" — even just a header file of confirmed
   register/RAM addresses and calling conventions for the things this project has already fully reverse
   engineered (CI-V TX via the confirmed `civ_frame_rx_statemachine`/TX-buffer mechanism, display/EGL
-  surface per the graphics-stack findings, SD-card file I/O via the file jobs in `sdk/api/filesystem.md`, frequency/mode read via `FUN_200623bc`-style helpers) — so writing
+  surface per the graphics-stack findings, SD-card file I/O via the file jobs in `sdk/api/filesystem.md`, frequency/mode read via helpers like `vfo_operating_freq_get` (0x200623bc)) — so writing
   an app doesn't require re-deriving the whole firmware's internals from scratch each time. **A first pass
   at exactly this now exists**: `sdk/api/` (2026-08-30 sweep) — `task-model.md`, `serial-civ.md`,
   `display.md`, `input.md`, `filesystem.md`, `audio.md`, `settings.md`, each with verified addresses and
@@ -186,7 +185,7 @@ Concrete open design questions, needing a firm answer before writing the loader 
 `sdk/examples/sd-card-app/`: a real, separate `APP.BIN` file, loaded fresh from the SD card at runtime and
 executed, with no baked-in payload. Not yet "genuinely useful" — it emits one CI-V frame and returns — but
 the mechanism this phase was gated on (Phase 2's hook, working, SD-card file I/O, working) is proven.
-Iterating toward something genuinely useful is what's left, informed by what this project already
+Useful apps exist now (`examples/sstv-rx/`, and others' projects listed in the top README). They build on what this project already
 understands well (CI-V, the UI icon/graphics system, SD-card file I/O, the band-scope/spectrum data). See
 `sdk/app-requirements.md` for a concrete per-app breakdown (serial hello-world, display
 hello-world, a simple game, an SSTV receiver) of what's already known vs. what still needs research,

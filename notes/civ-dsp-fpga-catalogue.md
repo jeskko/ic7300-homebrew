@@ -9,14 +9,16 @@ either link, i.e. the CPU handles it itself (or it only matters in TX).
 
 ## FPGA (RSPI2): scope configuration only
 
+On RSPI2. The FPGA also receives every DSP command below (`FPSR`), see [digital-interfaces](digital-interfaces.md).
+
 Each change is two transfers: a command frame whose last byte is a sequence number (`seq<<4`,
 +0x10 per frame), then a lone `90`. **Correction (2026-09-24):** `90` is the sweep-read command, not a latch or commit. The CPU then reads a header byte and 475 samples; see [fpga-link.md](fpga-link.md), which also decodes every register.
 
 | Frame | Meaning | Evidence |
 |---|---|---|
 | `00 06 00 05 dc 01 f4 ss` + `06 20` | scope ON (initial config) | 27 10 01 |
-| `01 00 05 dc 01 f4 ss` | mode center / scroll-C: `05dc` (1500, unknown) + span `01f4` | 27 14 00 00/02 |
-| `01 28 d9 e0 00 00 ss` | mode fixed / scroll-F: `28d9e0` probably an edge frequency (unit unknown) | 27 14 00 01/03 |
+| `01 00 05 dc 01 f4 ss` | mode center / scroll-C: `00 05 dc` = frequency offset +1500 Hz ([fpga-link](fpga-link.md)) + span `01f4` | 27 14 00 00/02 |
+| `01 28 d9 e0 00 00 ss` | mode fixed / scroll-F: `28 d9 e0` = frequency offset in Hz ([fpga-link](fpga-link.md)) | 27 14 00 01/03 |
 | `04 hh ll ss` | span: hhll = half-span / 50 Hz (±2.5k 0x32, ±5k 0x64, ±25k 0x1f4, ±250k 0x1388, ±500k 0x2710) | 27 15 |
 
 No FPGA traffic for: ref level (27 19), speed (27 1A), VBW (27 1D), scope during TX (27 1B),
@@ -46,10 +48,11 @@ hold (27 17), edge (27 16). The factory default span is ±25 kHz (0x1f4).
 | mode (06 0m) | 0x22 byte 1 = mode (USB 00, LSB 01, CW 02, RTTY 04, AM 0a, FM 0c), 0x20/0x21/0x23/0x41 | see [[dsp-protocol]] |
 | frequency (05) | two 0x10 words (f + 36 kHz IF) | |
 | PTT (1C 00) | 0x01 bit 7 cleared = TX; 0x00 changes; 0x4a = TX parameters (`4a6464c8`) | TX off restores |
-| preamp (16 02), att (11) | none | probably front-end GPIO/latches |
+| preamp (16 02) | 0x27 byte 1 = DSP receive gain | plus RF-unit switches ([signal chain](ic7300-signal-chain.md)); the sweep showed none |
+| att (11) | none | RF-unit switches only |
 | squelch, RF power, mic gain, comp level, monitor, VOX, key speed, break-in, CW pitch | none in RX | probably only sent in TX |
 
-Rejected (FA) in this setup: 27 11 (scope data out, only over USB at 115200 baud, see [civ-hidden-commands.md](civ-hidden-commands.md)), 27 1C (not an
-IC-7300 command), 1C 01 (no tuner), 50.100 MHz via 05 (not investigated). "No reply" steps
+Rejected (FA) in this setup: 27 11 (scope data out, only over USB at 115200 baud, see [civ-hidden-commands.md](civ-hidden-commands.md)), 27 1C (scope centre type: it exists, 0x2000ed3c, but takes no main-scope
+byte, and the sweep sent one), 1C 01 (no tuner), 50.100 MHz via 05 (not investigated). "No reply" steps
 (att 20 dB, FIL1, CW) are probably collisions with the radio's own CI-V transceive broadcasts,
 which the factory defaults turn on.
