@@ -397,11 +397,8 @@ session) polls and switches on. Its `case 3`/`case 5` each write an EEPROM recor
 326-entry table at `0x20190ecc`** (the same base address this file's own confirmed 13-row band-edge min/max
 table already uses, there as `DAT_2000f0c4` — one canonical per-item-code record table serving both roles) —
 each record holds a live-value pointer, a type byte, and a literal default value, normally just copied
-straight into the live setting. `FUN_2003dcc0` also unconditionally calls `FUN_20045800()` — the exact same
-"wipe all 11 User Band Edge slots to `0xFFFFFFFF`" function found independently via the User-Band-Edge
-screen's own "Reset All Edges" button (see below) — for **both** Partial and All reset, which appears to
-contradict the manual's claim that Partial reset preserves User Band Edge data; not resolved, flagged as an
-open discrepancy.
+straight into the live setting. `FUN_2003dcc0` also calls `memo_pad_reset` (`0x20045800`), which clears the 11 memo pad entries, for
+**both** Partial and All reset. (Until 2026-12-31 those entries were taken for the User Band Edge list.)
 
 **Six item codes get a special-cased default instead of the table value** — this is where diodes/region_code
 come back in:
@@ -434,11 +431,9 @@ genuinely behaves this way (worth checking against the operating manual's own re
 `0x90`-`0xf6` range hasn't been individually characterized item-by-item; `0x71` is the only one
 identified by name so far.
 
-**"Reset All Edges" (User Band Edge screen)** — a separate, smaller, fully self-contained reset function,
-not diode-gated: the screen's own "Reset All Edges" button (`FUN_2003331c`) shows a `0x54` confirm dialog
-whose callback (`FUN_20045e68`) calls `FUN_20045800()`, writing `0xFFFFFFFF` to each of the 11 user band-edge
-slots and recomputing the "current" slot index. This is the same `FUN_20045800()` the bulk Partial/All Reset
-path above also calls unconditionally.
+**"Reset All Edges" (User Band Edge screen)** — the callback `user_band_edges_reset_callback` (`0x2003fc30`)
+loads the default list with `tx_band_table_working_load` (`0x2003c20c`) into the 30 low/high pairs at `0x203de24c`.
+The button at `0x2003331c`, described here before as this reset, asks "Delete all memo pads?" ✅ code.
 
 **Not found this session**: the hardware `CLEAR`+`V/M`-at-power-on forced-reset path the manual also
 documents. `cold_boot_hw_init` does run three real, already-documented (`notes/kernel-rtos.md`, 30th session)
@@ -606,11 +601,8 @@ reference) and its own history file — summarized here for the diode-matrix-spe
    locations, but not literally verified for D408/D411/D414/D417/D420.
 8. ~~Why P5's direction/mode registers weren't found being set~~ — partially resolved, see "Exhausted
    searches" above; final answer needs JTAG (see [[hardware-debug-access]]).
-9. **10th session.** `FUN_2002a4c8`'s Partial/All-reset defaults pass calls `FUN_20045800()` (wipes all 11
-   User Band Edge slots) **unconditionally, for both reset types** — but the real manual says Partial reset
-   preserves User Band Edge. Not reconciled: either something else restores/skips this specifically for
-   Partial reset (not found), the call is gated on something upstream of what was traced, or the manual's
-   wording and the firmware's real behavior simply don't match. Worth a fresh, targeted look.
+9. ~~Partial reset seems to wipe the User Band Edges, against the manual~~ — **RESOLVED 2026-12-31**: the 11
+   entries cleared at `0x20045800` are the memo pads, not band edges.
 10. **10th session.** The hardware `CLEAR`+`V/M`-held-at-power-on forced-reset path the manual documents
     was not found. The three real boot-time button-combo checks in `cold_boot_hw_init` are all
     **service-mode entry** combos, not this one, and none touch the Partial/All-Reset request variable.

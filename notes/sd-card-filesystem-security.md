@@ -60,7 +60,7 @@ custom-firmware-via-unauthenticated-update path.
 
 Icom's own small VFS/file-abstraction layer, already partially named from an earlier investigation (the
 now-retracted `civ_command_dispatch_task`/`sdcard_file_rpc_dispatch_task` work — see
-`notes/kernel-rtos-history.md`): `vfs_open`/`vfs_open_ex`/`vfs_read_record`/`vfs_write_record`/
+`notes/kernel-rtos-history.md`): `vfs_open_ex`/`vfs_remove`/`vfs_stat`/`vfs_set_attributes`/
 `vfs_close`/`vfs_rename`/`vfs_read_dir_entry`, all in one dense cluster `0x200c8000`-`0x200cf000`
 (~110 functions total, still mostly unnamed `FUN_*` — the sheer density strongly suggests this whole
 region *is* the actual filesystem implementation, not just a thin wrapper around something elsewhere).

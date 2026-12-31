@@ -187,7 +187,8 @@ analyzeHeadless ghidra_project icom1 -process body.bin -recursive -noanalysis \
     -scriptPath tools/ghidra_scripts -postScript ApplySymbols.java $PWD/tools/symbols/main_142.tsv
 ```
 
-Existing names and comments stay; there the new name becomes a second label. Running it again changes nothing. What is still unnamed:
+Existing names and comments stay; there the new name becomes a second label. Only the section "wrong names" replaces a name, and only if it is still the one
+in the fourth column. Running it again changes nothing. What is still unnamed:
 [code-coverage.md](../notes/code-coverage.md).
 
 ## Shift-JIS / bilingual-string sweep tooling

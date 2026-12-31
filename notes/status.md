@@ -46,7 +46,7 @@ live-tested in the emulator.
   ([hardware-debug-access.md](hardware-debug-access.md)).
 - RZ/A1H peripheral SVD imported into Ghidra (70 peripherals, real register names/structs).
 - Coverage measured 2026-12-31: a quarter of Icom's own code is named or noted; the 1,000 functions missing in Ghidra were added, and about 100 of Icom's
-  functions have no caller. Of the functions that ran in the emulator without a name, 303 of 1,453 are named now, with 48 variables, in
+  functions have no caller. Of the 1,453 functions that ran in the emulator without a name, all but 28 are named now, with 493 variables, in
   [main_142.tsv](../tools/symbols/main_142.tsv) ([code-coverage.md](code-coverage.md))
 
 ## Multi-CPU images

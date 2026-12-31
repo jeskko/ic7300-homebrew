@@ -192,9 +192,8 @@ distinct vs. aliased to the same target) that matters for repurposing one.
   Tapping the file row calls `cb_action` (`0x2005dd1c`), which calls `FUN_2005dc4c(path,
   1)` (now `sd_firmware_update_file_row_impl`) — this checks the SD card is ready and the **SD-UI state byte `*(u8*)0x20390368` is 0**, then sets
   it to `0x37`. A **separate 104-entry per-state handler table, `0x2019b70c`**, is ticked every idle-loop
-  pass (from both `main_idle_loop` and `main_operating_loop`) by a function currently misnamed
-  `digital_mode_log_writer_tick` (`0x2005d234` — real name is something like `sd_ui_state_tick`, not yet
-  renamed) for any state `< 0x68`; states `0x33`-`0x3d` dispatch to `firmware_update_progress_dialog_sequencer`
+  pass (from both `main_idle_loop` and `main_operating_loop`) by
+  `sd_ui_state_tick` (`0x2005d234`, until 2026-12-31 misnamed `digital_mode_log_writer_tick`) for any state `< 0x68`; states `0x33`-`0x3d` dispatch to `firmware_update_progress_dialog_sequencer`
   (`0x2005b2a0`), whose state `0x37` handler does `try_lock` then posts case `0x26` (`factory_file_load`,
   possibly under too narrow a name — it's used here as a generic "load the selected file" step, not
   something factory-specific), state `0x38` polls, a confirm-dialog round trip runs through

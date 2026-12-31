@@ -3192,3 +3192,8 @@ nameable real-world purpose; `kernel_start`'s own descriptor and `thunk_FUN_2007
 identity remain genuine static-analysis dead ends needing live JTAG; `first_task_entry` is
 genuinely kernel-internal machinery rather than an unresolved mystery — a different, third category,
 not a loose end.
+
+## 2026-12-31: file command table read again
+
+The first reading of the table at `0x20336090` (above) had several commands wrong, because `vfs_open` (`0x200cb278`) really deletes and `vfs_read_record`/`vfs_write_record` handle file information,
+not contents. Commands 0x02, 0x03 and 0x0c delete, 0x05 and 0x0e set attributes, 0x14 formats the card, 0x15 and 0x16 mount and unmount. The table in use is in `sdk/api/filesystem.md`.

@@ -3472,3 +3472,26 @@ out to have real consumers, so none of this is necessarily final.
     filter (`settings_item_visibility_filter`, `0x2003e29c` → `settings_item_diode_region_gate`,
     `0x2003e108`). D420 (bit 14, `0x4000`) is tested directly there — see the new 16th-session section
     below for the full, verified chain. D420 is now ✅ confirmed, not just narrowed.
+
+## 2026-12-31: the "User Band Edge" reset was the memo pads
+
+Naming the main CPU functions showed that `0x20045800` clears the memo pads (its entries are counted against the setting "Memo Pad Quantity", and its button asks "Delete all memo pads?").
+The three passages below were removed from `diode-matrix.md` because they took those entries for band edges:
+
+`FUN_2003dcc0` also unconditionally calls `FUN_20045800()` — the exact same
+"wipe all 11 User Band Edge slots to `0xFFFFFFFF`" function found independently via the User-Band-Edge
+screen's own "Reset All Edges" button (see below) — for **both** Partial and All reset, which appears to
+contradict the manual's claim that Partial reset preserves User Band Edge data; not resolved, flagged as an
+open discrepancy.
+
+**"Reset All Edges" (User Band Edge screen)** — a separate, smaller, fully self-contained reset function,
+not diode-gated: the screen's own "Reset All Edges" button (`FUN_2003331c`) shows a `0x54` confirm dialog
+whose callback (`FUN_20045e68`) calls `FUN_20045800()`, writing `0xFFFFFFFF` to each of the 11 user band-edge
+slots and recomputing the "current" slot index. This is the same `FUN_20045800()` the bulk Partial/All Reset
+path above also calls unconditionally.
+
+9. **10th session.** `FUN_2002a4c8`'s Partial/All-reset defaults pass calls `FUN_20045800()` (wipes all 11
+   User Band Edge slots) **unconditionally, for both reset types** — but the real manual says Partial reset
+   preserves User Band Edge. Not reconciled: either something else restores/skips this specifically for
+   Partial reset (not found), the call is gated on something upstream of what was traced, or the manual's
+   wording and the firmware's real behavior simply don't match. Worth a fresh, targeted look.

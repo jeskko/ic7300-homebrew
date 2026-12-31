@@ -190,6 +190,9 @@ band and the 7.0-7.2 MHz 40m cap both match Japan's real allocations too.
 purely on `is_region_code_zero()`; `FUN_2003c0ec` (builds the "live" TX/RX tables) uses only
 `region_code` plus D401/D402/D405/D416 — no D420/D423 test anywhere. The table loads into a *separate*
 scratch buffer (`DAT_2003c840`, `0x203de24c`), identically for USA and JAP, whenever `region_code==0`.
+**That buffer is the User Band Edge list** (found 2026-12-31): "Band Edge Beep" set to "ON (User)" or "ON (User) & TX Limit"
+makes the firmware classify against it, the second also for permission to transmit (`freq_is_out_of_band`, `0x200132f0`). "Reset All Edges" reloads it.
+So the narrow Japanese table is only the default content of the user's own list ✅ code.
 
 **The real enforcement path, and the real consumer, both fully traced**:
 - **`classify_frequency_to_band`** (`0x20013218`) is a single, widely-used classifier (21 call sites via

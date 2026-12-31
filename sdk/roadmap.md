@@ -171,8 +171,7 @@ Concrete open design questions, needing a firm answer before writing the loader 
 - **What can an app safely do?** Needs a small, deliberate "SDK" — even just a header file of confirmed
   register/RAM addresses and calling conventions for the things this project has already fully reverse
   engineered (CI-V TX via the confirmed `civ_frame_rx_statemachine`/TX-buffer mechanism, display/EGL
-  surface per the graphics-stack findings, SD-card file I/O via `vfs_open`/`vfs_read_record`/etc. already
-  named from the file-RPC investigation, frequency/mode read via `FUN_200623bc`-style helpers) — so writing
+  surface per the graphics-stack findings, SD-card file I/O via the file jobs in `sdk/api/filesystem.md`, frequency/mode read via `FUN_200623bc`-style helpers) — so writing
   an app doesn't require re-deriving the whole firmware's internals from scratch each time. **A first pass
   at exactly this now exists**: `sdk/api/` (2026-08-30 sweep) — `task-model.md`, `serial-civ.md`,
   `display.md`, `input.md`, `filesystem.md`, `audio.md`, `settings.md`, each with verified addresses and

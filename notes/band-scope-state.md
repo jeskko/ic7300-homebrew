@@ -97,7 +97,7 @@ characterized) are, most to least referenced:
 | `0x203ff76c` | 52 (once mapped) | **Resolved** — a generic shared "settings-candidate" scratch buffer reused per screen, not one struct; retires a years-old dead end from [[multi-cpu-images]] |
 | `0x203fc57a`-`0x203fc692` | 87 (raw scan) | Likely several unrelated small buffers packed in a pointer table, not one struct — not characterized |
 | `0x203fa170` (`DAT_20038304`) | 6-16 | Characterized — the scope's own "live radio state" source struct that `scope_state_recompute` reads |
-| `0x203fca1e`-`0x203fcb6a` / `0x203fccbc`-`0x203fcd8e` | 13, 9 | **Resolved** — `sdcard_date_key_lookup` + 3 helpers: builds today's `"\20YYMMDD"` date-coded SD filename from a live RTC shadow (`g_rtc_shadow`, `0x2039027c`, `RX-8803LC`) and binary-searches a table of such date-codes. Open: who calls it (which SD feature) |
+| `0x203fca1e`-`0x203fcb6a` / `0x203fccbc`-`0x203fcd8e` | 13, 9 | **Resolved** — `sdcard_date_key_lookup` + 3 helpers: builds today's `"\20YYMMDD"` date-coded SD filename from the clock copy in the QSO recorder state (`g_recorder_state`, `0x2039027c`, +0x3F) and binary-searches a table of such date-codes. Open: who calls it (which SD feature) |
 | `0x203fabec`-`0x203fac9c` / `0x203fab00`-`0x203fab88` | 19, 14 | Working hypothesis — `FUN_20058c8c`, a 5-field text-entry validator (memory-channel naming / callsign guess, unconfirmed) |
 | `0x203fc000` | 6 | Located — `FUN_2005fac4` clears 2 flag bytes (`+0x240`/`+0x241`) of a struct at `0x203fbdc0` (`DAT_20060700`); not deeply characterized |
 | `0x20403fec` | 3 | **Resolved as a non-issue** — just another field of the settings-menu-item struct (`DAT_2003a538` = `0x20403f66`, 6 bytes from the menu flags) |

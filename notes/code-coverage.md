@@ -12,7 +12,7 @@ Code runs from 0x20005000 to 0x20188BCC; everything after that is data, except s
 |---|---|---|
 | Reached code | 723 KB | 753 KB |
 | Functions | about 4,680 | about 3,530 |
-| Named, or mentioned in a note | 834 (25 % of the bytes) | 122 (4 %) |
+| Named, or mentioned in a note, before the naming below | 834 (25 % of the bytes) | 122 (4 %) |
 | Not decoded in the Ghidra project before the repair below | 25 KB | 25 KB |
 | No caller found | about 100 functions, 20 KB | about 300 functions, 42 KB |
 | Executed in the five runs | 205 KB | 117 KB |
@@ -74,15 +74,41 @@ repair and the C library). Order: most callers first, since their names make the
 
 | | Functions |
 |---|---|
-| Named in the first round | 303, plus 34 that didn't run but were clear from the context |
-| Left | 1,150: 39 with six or more callers, 333 with two to five, 638 with one, 140 without a direct caller |
+| Named | 1,425 of the 1,453, plus 14 that were missing from the list and 80 that didn't run but were clear from the context |
+| Left | 28, looked at but not understood well enough |
 
-- The names are in [main_142.tsv](../tools/symbols/main_142.tsv), 354 functions and 48 variables, and in the Ghidra project. `ApplySymbols.java` puts them in and keeps existing names; for
-  17 functions that already had one, the new name is a second label.
-- 13 names are marked "likely". "live" means the behavior was seen in the emulator. All others are read from the code.
-- The functions with six or more callers that are still unnamed were read but not understood well enough.
-- About a quarter of the remaining decompiled text is in five huge screen drawing functions (0x2007F290, 0x2007F3B8, 0x2008CFF8, 0x2009D4C8, 0x200824D4).
-- One earlier reading was wrong and is corrected in the names: bit 0 of 0x203DEAAC means "this memory channel is blank" (✅ live, by clearing a channel). Memory mode
-  is bit 0 of 0x203DEAC1.
+- The names are in [main_142.tsv](../tools/symbols/main_142.tsv), 1,519 functions and 493 variables, and in the Ghidra project. `ApplySymbols.java` puts them in and keeps existing
+  names, except those in the section "wrong names". For 18 places that already had a name, the new one is a second label.
+- 342 names are marked "likely". "live" means the behavior was seen in the emulator. All others are read from the code only, most with the first lines of the function and its callers, not
+  every line. So trust the name of a function for finding your way, and read the function before building on it.
+- The settings variables (`g_set_…`) take their names from the firmware's own settings table, so they are certain. `g_preset_…` is the copy that the preset screen edits.
+- The names of the Renesas display driver (0x20070000 and up) match Renesas' published source: 35 of 35 public functions come in the same order.
+- Not named: about 2,700 functions of Icom's part that never ran in the emulator, and the third-party libraries (0x200BC000–0x20184B00) apart from the file functions.
+
+### Names that were wrong
+
+35 existing names were replaced (old names are in the fourth column of the list):
+
+| Old | New | Why |
+|---|---|---|
+| `vfs_open` 0x200CB278 | `vfs_remove` | **deletes** the file or empty folder; the delete commands call it and it returns no handle. The one that opens is `vfs_open_ex` |
+| `vfs_read_record`, `vfs_write_record` | `vfs_stat`, `vfs_set_attributes` | they copy the 0x34-byte file information record, not file contents |
+| `civ_table_id00`–`1a` | `file_job_…` | the 27 commands of the SD card file task ([filesystem.md](../sdk/api/filesystem.md)), nothing to do with CI-V |
+| `user_band_edges_reset_all` 0x20045800 and two related | `memo_pad_reset` … | the 11 entries are the memo pads. The User Band Edge list is at 0x203DE24C |
+| `digital_mode_log_writer_tick` | `sd_ui_state_tick` | runs the SD card screens |
+| `g_rtc_shadow` 0x2039027C | `g_recorder_state` | QSO recorder state; a copy of the clock starts at +0x3F |
+
+One earlier reading was also wrong: bit 0 of 0x203DEAAC means "this memory channel is blank" (✅ live, by clearing a channel). Memory mode is bit 0 of 0x203DEAC1.
+
+### Found on the way
+
+- **SWR graph**: bit 0 of 0x203FC5E5 is set while the SWR graph is measured. During that time the operating frequency is the sweep point at 0x203FC5E8. The record at 0x203FC5C8 has center,
+  step and 13 values, and one is stored per band from 0x203DE35C.
+- **External tuner**: the firmware does drive `ESTA` (P6_3), at 0x200662E0 and 0x20066514.
+- **Fan**: `fan_control_update` 0x2001F9B8 steps the fan voltage by PA temperature, with a short kick at the start.
+- **Power reduction at low supply voltage**: `vd_apc_power_limit` 0x200203FC, with thresholds from calibration bytes 0x9A and 0x9B.
+- The SD card's write protect switch is read through the SD controller, to 0x2039080C.
+
+All of these are read from the code, not seen live.
 
 The scripts and address lists are in `scratch/coverage/` (not in git).

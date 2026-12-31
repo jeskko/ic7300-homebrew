@@ -14,13 +14,17 @@ Public API, all verified 2026-08-30:
 
 | Function | Address | Role |
 |---|---|---|
-| `vfs_open` | `0x200cb278` | open |
-| `vfs_open_ex` | `0x200cac48` | open (extended — the redirect-following/refcount-adjusting variant) |
-| `vfs_read_record` | `0x200cb5dc` | read |
-| `vfs_write_record` | `0x200cb72c` | write |
+| `vfs_open_ex` | `0x200cac48` | open a file or folder |
+| `vfs_remove` | `0x200cb278` | **delete** a file or empty folder |
+| `vfs_stat` | `0x200cb5dc` | get file information (0x34-byte record: +0x10 attributes, +0x14 size) |
+| `vfs_set_attributes` | `0x200cb72c` | set attributes and times from such a record |
 | `vfs_close` | `0x200cb98c` | close — public entry point into the refcount bug below |
 | `vfs_rename` | `0x200cb3d0` | rename |
 | `vfs_read_dir_entry` | `0x200cbcf0` | directory listing |
+
+**Corrected 2026-12-31: until then this table listed `0x200cb278` as "open". It deletes.** The delete jobs call it, it returns no handle, and the job that deletes a whole folder calls it on
+every entry, clearing the read-only attribute and trying again if that fails. `0x200cb5dc` and `0x200cb72c` were listed as read and write, but handle the information record, not contents.
+Nothing in this repo called any of the three. Use the file jobs below instead of these functions.
 
 ## ⚠️ Known-fragile area: unenforced reference-count underflow
 
@@ -81,9 +85,32 @@ success — the exact pattern `firmware_update_main` uses for every one of its o
 a plain null-terminated ASCII string (`"C:\IC-7300\..."` — confirmed against a real literal elsewhere in the
 image). This closes the "is file I/O safe/simple enough for an app to call" open question — it is, and
 `sdk/examples/sd-card-app/`'s loader hook calls these four directly to load and run a file from the SD card.
-**Correction**: this file previously guessed `6`/`9`/`0x13`/`0x17` for open/write/read/list — `0x13` for
-seek checks out, the rest don't match this now-confirmed cluster; those other IDs may still be valid for
-different operations (the dispatch table has 26 entries total, `0`-`0x1a`), just not re-verified since.
+
+### All file jobs
+
+The 27 handlers are in a table at `0x20336090`, and the function that posts each one is in the third column. Jobs marked † are tested live; the others are read
+from the code (2026-12-31). **0x02, 0x03, 0x0c and 0x14 destroy data.**
+
+| Job | What it does | Posted by |
+|---|---|---|
+| 0x01 | create folder | `0x200bc0fc` |
+| 0x02 | **delete** empty folder | `0x200bc154` |
+| 0x03 | **delete** folder with everything in it (not used by the stock firmware) | `0x200bc1ac` |
+| 0x04, 0x0d | rename (not used by the stock firmware) | `0x200bc204`, `0x200bc544` |
+| 0x05, 0x0e | set attributes and times | `0x200bc25c`, `0x200bc59c` |
+| 0x06, 0x07, 0x09 | open, close, read folder † | see above |
+| 0x08 | make a list of files for a screen, by kind of file | `0x200bc364` |
+| 0x0a | change the current folder (likely) | `0x200bc43c` |
+| 0x0b | create file | `0x200bc494` |
+| 0x0c | **delete** file | `0x200bc4ec` |
+| 0x0f, 0x10, 0x11, 0x13 | open, close, read, seek † | see above |
+| 0x12 | write | `0x200bc6fc` |
+| 0x14 | **format** the card | `0x200bc7ac` |
+| 0x15, 0x16 | mount, unmount | `0x200bc804`, `0x200bc85c` |
+| 0x17 | list of mounted volumes with total and free space | `0x200bc8b4` |
+| 0x18 | card check: which FAT types fit (likely) | `0x200bc90c` |
+| 0x19 | cut a file to a length (likely) | `0x200bc964` |
+| 0x1a | not known; used when the RTTY log is written and by one job of the SD menu | `0x200bc9bc` |
 
 ## Correction on file identity (don't re-litigate)
 
