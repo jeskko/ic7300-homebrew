@@ -1,0 +1,24 @@
+name: Bug, or a fix you made
+description: Something wrong in the emulator, loader, SDK or notes. One line and a link is enough.
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What is wrong?
+      description: If you already fixed it in your own project, a link to that commit is all we need.
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did you see it?
+      options:
+        - On a real radio
+        - In the emulator
+        - Both
+        - By reading the code or notes
+  - type: input
+    id: version
+    attributes:
+      label: Commit and firmware version
+      placeholder: e.g. 556cdab, firmware 1.43

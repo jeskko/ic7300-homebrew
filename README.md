@@ -9,9 +9,10 @@ actually use:
   installs as a one-time firmware update) — a GUI "Hello world", a spinning 3D cube, Minesweeper, and
   an SSTV receiver all run in the emulator.
 
-**On a real radio:** Cristiano (IZ0IEN) reports running
-[IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port), built on this project's loader and SDK, on
-a European IC-7300 since December 2026, with a live CW decoder as its first application.
+**It runs on real radios** in several projects built on this one, by their authors' reports; see
+[Built with this project](#built-with-this-project). **Found a bug, fixed one, or got something working?**
+[Tell us](https://github.com/jeskko/ic7300-homebrew/issues/new/choose): one line and a link is enough
+([CONTRIBUTING.md](CONTRIBUTING.md)).
 
 Underneath both is an extensive set of reverse-engineering notes. For how the RE stands, see
 [notes/status.md](notes/status.md); for the full narrative, the `*-history.md` files.
@@ -26,9 +27,9 @@ path" only ever matters to someone with the radio physically in hand and an SD c
 
 > [!WARNING]
 > **Flashing modified firmware can brick your radio, and no recovery method has been proven.**
-> The builds in this repository have been tested in the emulator only. A firmware derived from the
-> loader is reported to work on one real radio (above), which doesn't show that it's safe on yours,
-> even though going back to stock firmware with the normal SD-card updater is reported to work there.
+> The builds in this repository have been tested in the emulator only. Firmware derived from the
+> loader is reported to work on a few real radios (below), which doesn't show that it's safe on yours,
+> even though going back to stock firmware with the normal SD-card updater is reported to work on one of them.
 >
 > **Before you flash any modified firmware, prepare and verify a way to re-flash a radio that no
 > longer boots** — and test that method on your unit *before* you need it. Don't rely on the
@@ -93,6 +94,20 @@ UI thread, so blocking calls like `ui_message_box()` work without freezing the r
 [sdk/README.md](sdk/README.md) for the API tour and [sdk/loader/README.md](sdk/loader/README.md) for
 building the loader and the full end-to-end test. Worked examples are under `sdk/examples/`
 (`hello-gui`, `about-box`, `cube`, `minesweeper`, `sstv-rx`).
+
+## Built with this project
+
+| Project | What it is | On a real radio, by the author |
+|---|---|---|
+| [IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port) (Cristiano, IZ0IEN) | Runs ICAP apps; multichannel CW decoder | yes, EU, 1.42 |
+| [IC7300-CW-Decoder](https://github.com/K9KJ/IC7300-CW-Decoder) (K9KJ) | CW decoder on the radio's own screen, without an SD card | yes, US, 1.42 |
+| [ic7300-rade-v2](https://github.com/LA5VNA/ic7300-rade-v2) (LA5VNA) | RADE V2 digital voice, both ways | yes, 1.42 |
+| [ic7300-firmware-mod](https://github.com/walker6253/ic7300-firmware-mod) (walker6253) | CW, FT8/FT4 with transmit, time signals, 3D spectrum | yes, 1.43 |
+| [icom-emu](https://github.com/OpenHamShack/icom-emu) (OpenHamShack) | Emulator for the IC-7300, 705, 9700 and 7610 | emulator |
+| [ic9700-qemu](https://github.com/lw7dfm/ic9700-qemu) (lw7dfm) | Emulator for the IC-9700 | emulator |
+
+Is yours missing? [Open an issue](https://github.com/jeskko/ic7300-homebrew/issues/new/choose) to have it added. More projects on
+these radios: [notes/related-projects.md](notes/related-projects.md).
 
 ## Layout
 

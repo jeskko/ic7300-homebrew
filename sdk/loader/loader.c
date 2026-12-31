@@ -20,6 +20,9 @@
  * three the first pass after the user leaves the screen. Each app is one type-3 row whose
  * catalog record lives in the confirmed-unused padding gap build.py reserves; all of them share
  * hb_app_row_action, which finds the tapped row in fw_list_cursor.
+ *
+ * Fixed or changed something here for your own project? Please report it, a link is enough:
+ * https://github.com/jeskko/ic7300-homebrew/issues
  */
 #include <stdbool.h>
 

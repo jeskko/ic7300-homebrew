@@ -26,6 +26,8 @@
 #ifndef HB_ABI_H
 #define HB_ABI_H
 
+/* Before you add a field, please read CONTRIBUTING.md: derived loaders already use 5 and 6, with
+ * different meanings. The next version here will be 7. */
 #define HB_ABI_VERSION      4u      /* v4: audio_hook; v3: 1 MB region, framebuffers moved, heap */
 #define HB_APP_MAGIC        0x31304248u     /* "HB01" */
 

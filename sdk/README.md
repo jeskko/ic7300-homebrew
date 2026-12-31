@@ -5,9 +5,12 @@ card, and start it from **MENU > SET > SD Card > Homebrew Apps**. Behind that me
 one-time **loader firmware** (`loader/`): stock v1.42 or v1.43 with a small loader appended, installed
 once like any firmware update. After that, installing an app is just copying a file.
 
-> **Emulator only so far.** None of this has run on a real radio. Read the warning in the
+> **Tested here in the emulator only.** Others run it on real radios
+> ([list](../README.md#built-with-this-project)). Read the warning in the
 > top-level [README](../README.md#scope) before flashing anything: you need a verified way to
 > re-flash a radio that no longer boots.
+>
+> **Fixed something in here for your own project?** Please [tell us](../CONTRIBUTING.md), a link is enough.
 
 ## Quick start (in the emulator)
 
@@ -96,6 +99,8 @@ loader replaced. They're kept for the record; don't start new work from them.
   coroutine runtime, graphics and input internals, the end-to-end emulator test, open items.
 - [`api/`](api/) — per-subsystem reference (task model, CI-V, display, input, filesystem, audio,
   settings), each backed by the RE notes in `../notes/`.
+- [`icap-comparison.md`](icap-comparison.md) — this SDK and SQ6EMM's ICAP: which fits what, and how the loader interface
+  could stay common.
 - [`app-requirements.md`](app-requirements.md), [`roadmap.md`](roadmap.md),
   [`app-loader-design.md`](app-loader-design.md), [`sstv-app-design.md`](sstv-app-design.md) —
   design and planning.

@@ -41,6 +41,7 @@ Three bugs in our SDK and loader, ✅ confirmed in our source and **fixed 2026-1
 
 - **Touch lockout** (K9KJ, LA5VNA). `hb_touch_read` took touch tag 0 alone as "finger down". The firmware's `touch_input_poll` (0x20064944) takes 9999/9999 as no touch even then. If the panel sends that, `hb_gfx_close` waited
   for ever with the keys grabbed. K9KJ's first build locked their radio's touch and buttons until its power was removed; this is their best explanation, not measured on the radio. The wait now also ends after 2 s.
+  walker6253 also ignores an all-zero report; ✅ that is what the main CPU fills in at power-on (0x2002aeec), so ours does too.
 - **TRANSMIT key hidden** (K9KJ). While an app had the keys, TRANSMIT couldn't end a transmission started by CI-V, PTT or VOX. Ours now calls the key's stock function while the radio is on the air; K9KJ runs the whole stock key poll.
 - **Cache order** (K9KJ, Cristiano). `cache_sync` cleaned and invalidated line by line; ARM wants all cleans finished first. No failure reported, and the emulator can't show it.
 
@@ -76,6 +77,7 @@ family, and their `docs/RX_CONTROL.md` finds many DSP command words equal to our
 
 ## To do from them
 
+- One interface for all loaders derived from ours, and ICAP beside our SDK: [icap-comparison.md](../sdk/icap-comparison.md).
 - A way back for our loader like JJ1BBY's: a key at switch-on that starts the other slot.
 - LA5VNA's `dsp_check.py` for any own DSP change, and their transmit interface (`hb/tx.h`).
 - Compare: their tuner model and tuner pin order, the 10 dB pad behind `NATT1`/`NATT2`, the caller of the CI-V transceive messages.

@@ -1,0 +1,42 @@
+# ICAP and this SDK
+
+Read on 2026-12-31: [sq6emm/icap-sdk](https://github.com/sq6emm/icap-sdk) (`icap.h`, ABI 3, last changed 2026-12-05) and Cristiano's [IC7300-ICAP-Port](https://github.com/crisemme/IC7300-ICAP-Port) v1.0. From their source and documents; nothing was run here.
+
+## They solve different problems
+
+| | This SDK (`hb/*.h`) | ICAP (`icap.h`) |
+|---|---|---|
+| Radios | IC-7300, 1.42 and 1.43 | IC-705 and 9700; IC-7300 through Cristiano's port (1.42, without transmit and network) |
+| Screen | 480×272 pixels, any drawing | 8 lines of text, the radio's own DECODE screen, a popup |
+| Touch and keys | yes | no; the radio's STOP and EXIT, and in QSO mode taps on decoded lines |
+| Runs as | coroutine on the radio's UI thread | own task below all of the radio's, stopped by force after 3 s |
+| A crash in the app | can freeze the radio: nothing catches it | ends the app only (IC-705/9700, by their README) |
+| Receive audio | 12 kHz | 8 kHz |
+| Transmit | no (LA5VNA has added it) | yes, armed by the owner, with time and band limits |
+| Files | no API of its own; the firmware's calls | yes |
+| Network, spots, clock, call sign | no | yes, where the radio has them |
+| App file | fixed address | relocatable, one file for several radios if small |
+| Floating point | software | hardware. Cristiano measured about ten times less load for their CW decoder |
+| Existing apps | demos, SSTV; several by others | FT8, Q65, JT4, PI4, WSPR, APRS, SKIM (mostly GPL-3.0) |
+
+So a decoder or beacon with text output fits ICAP. A program with its own screen (spectrum, game, waterfall) can't be written in ICAP.
+
+## What is really split up: this loader's own interface
+
+Three projects have added fields to `struct hb_loader_api` after our version 4, at the same offsets:
+
+| Offset | Cristiano, "5" and "6" | LA5VNA, "5" and "6" | walker6253, still "4" |
+|---|---|---|---|
+| +0x14 | `spectrum_decoder` | `tx` (pointer) | `exit_request` |
+| +0x18 | `show_window` (pointer) | `rx_mute` | `runtime_flags` |
+| +0x1c | `refresh_window` (pointer) | `ptt_claim` | |
+
+The version check doesn't catch this. By their code, Cristiano's and LA5VNA's loaders would each accept the other's version 6 apps, which can then call a wrong pointer or overwrite one. An app of walker6253's is accepted by our loader and writes 8 bytes past the end of its interface, into the loader's own memory. Not tried in the emulator.
+
+## Proposal (not agreed with anyone yet)
+
+1. **One loader for the IC-7300, both APIs on top.** Keep this loader and the pixel API as the base, and offer `icap.h` as a second API for apps that should also run on the IC-705 and 9700. Cristiano's port already works that way (MIT). No new competitor to ICAP.
+2. **Version 7: extensions by name instead of by offset.** Version 4's fields stay as they are, plus one function, `find(name)`, that returns the table of an extension such as "tx", "window" or "task", or 0. Projects can then add things without colliding.
+   The loader still runs version 4 apps, and refuses 5 and 6.
+3. **Take in what already exists**, with credit: the own task (Cristiano), transmit with its guards (LA5VNA), leaving an app on request (walker6253), hardware floating point.
+4. **Ask SQ6EMM about ICAP's future first.** Their work since mid-December goes into [open705](../notes/related-projects.md), whose documents don't mention running ICAP apps. Worth asking for a reserved IC-7300 model number too: the port uses `0x7300`, which `icap.h` doesn't list.

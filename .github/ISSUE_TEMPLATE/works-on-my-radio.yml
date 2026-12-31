@@ -1,0 +1,41 @@
+name: Works on my radio (or doesn't)
+description: A short report from a real IC-7300. Both results help.
+title: "Radio report: "
+body:
+  - type: markdown
+    attributes:
+      value: Fill in what you know and skip the rest. Please don't post firmware files or your serial number.
+  - type: textarea
+    id: ran
+    attributes:
+      label: What did you run?
+      description: Loader, app, or a project built on this one (a link is fine), and which version or commit.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened?
+      description: What worked, what didn't, anything odd. A photo is welcome.
+    validations:
+      required: true
+  - type: input
+    id: region
+    attributes:
+      label: Radio's region
+      placeholder: Europe, USA, Japan...
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware versions
+      description: MENU > SET > Others > Information > Version
+      placeholder: Main CPU 1.43, front CPU..., DSP..., FPGA...
+  - type: dropdown
+    id: back
+    attributes:
+      label: Did you go back to Icom's firmware?
+      options:
+        - Not tried
+        - "Yes, with the normal SD card update"
+        - "Yes, another way (please describe above)"
+        - Tried, but it failed
