@@ -274,11 +274,9 @@ still screenshots pixel-identical to the reference.
 - **Real hardware**: nothing here has run on the radio yet. The cache maintenance before
   jumping into an app in particular is unverified (QEMU models no cache incoherency).
 - **Coroutine stack vs. the RTOS**: while the app runs, the UI task's `sp` points into
-  `0x2061xxxx`, outside the stack FreeRTOS allocated for it. Preemption and IRQs during
-  `main()` worked in every emulator run. Stock FreeRTOS's method-1 overflow check only fires
-  for `sp` *below* the task's stack base, which this is not. Whether this build enables any
-  check hasn't been looked at. Worth re-checking if the UI ever dies on hardware while an app
-  is up.
+  `0x2061xxxx`, outside the stack the kernel (Keil RTX) allocated for it. Preemption and IRQs during
+  `main()` worked in every emulator run. This firmware has no stack overflow check: RTX's `rt_stk_check` is
+  empty (0x200B9400 in 1.42).
 - **Borrowed dialog**: if the firmware itself wants dialog `0x66` while ours is up (it shows it
   after a settings load that corrected USB SEND/Keying), it would briefly get our text. Nothing
   else ever sees the swap. A dedicated record would need the message table relocated.

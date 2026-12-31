@@ -14,20 +14,15 @@ addresses; this file stays the per-app view, `api/` is the per-subsystem view of
 
 ## Shared infrastructure every app needs
 
-- ✅ **Task creation**: fully understood. `itron_act_tsk` trampolines activate a task from a
+- ✅ **Task creation**: fully understood. `osThreadCreate` (old name `itron_act_tsk`) creates a task from a
   `{entry_point, priority, flags, stack_size}` 16-byte descriptor (`notes/kernel-rtos.md`'s task catalog) —
   a custom app's own task can very plausibly be spun up the same way once a descriptor can be placed
   somewhere the scheduler reads it (the out-of-scope "launching" question).
-- 🔎 **Privilege/ASID model — needs research**: this port has real Icom customizations beyond stock
-  FreeRTOS, specifically **unprivileged user-mode tasks with per-task ASID/MMU isolation**
-  (`notes/kernel-rtos.md`'s RTOS-identity section). Every example app below eventually calls into shared
-  subsystems (SCIF drivers, the graphics stack, the SD filesystem) that existing tasks reach via
-  established call paths — not yet confirmed whether a *new* task needs anything special (a syscall-style
-  trampoline, a specific ASID assignment, a privilege elevation) to call the same functions, or whether
-  ordinary direct calls work as long as the task is created through the normal mechanism. Real open
-  question, worth settling early since it affects every app equally.
-- ✅ **Task-local timing**: FreeRTOS tick/delay primitives are available (matched directly against the
-  real R01AN5093 FreeRTOS source, `notes/kernel-rtos.md`) — no additional research needed for basic game
+- ✅ **Privilege model**: nothing special is needed. The kernel is Keil RTX, all tasks run privileged and share one
+  memory map (2026-12-31, `notes/kernel-rtos.md`), so ordinary direct calls work from any task. The older idea of isolated
+  user-mode tasks was wrong.
+- ✅ **Task-local timing**: RTX's tick and delay functions are available (`osDelay` at 0x20186D0C, 1 ms ticks,
+  `notes/kernel-rtos.md`) — no additional research needed for basic game
   loop / periodic-task timing.
 
 ## App 1 — Hello world to a serial port
@@ -111,7 +106,7 @@ Builds on App 2's display access plus real-time input, which is the substantial 
   built entirely from small solid-color square icons (easy to synthesize in the confirmed BGRA8888
   format) without needing real vector drawing — avoids depending on the less-understood OpenVG path
   entirely for a first version.
-- ✅ **Game loop timing**: covered by the shared FreeRTOS primitives above — no new research needed.
+- ✅ **Game loop timing**: covered by the shared RTX functions above — no new research needed.
 - ⏭️ **Sound effects**: deliberately worth deferring — would need understanding the DSP-side audio
   playback pipeline (SSIF0/1, `notes/ic7300-signal-chain.md`), which is real infrastructure but adds
   scope without being essential to a first playable version.

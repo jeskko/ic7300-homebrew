@@ -177,6 +177,19 @@ through pointer tables ([code-coverage.md](../notes/code-coverage.md)). And `0x2
 such stubs. Re-open only if newly-analyzed code (a region Ghidra hasn't touched yet)
 shows a real problem later.
 
+## Names for the main CPU code
+
+`symbols/main_142.tsv` lists functions and variables of firmware 1.42 that have been identified (address, name, comment). The addresses are only right for 1.42. Put them
+into a Ghidra project with `ghidra_scripts/ApplySymbols.java`, from the Script Manager or without the GUI (close the project in Ghidra and back it up first):
+
+```
+analyzeHeadless ghidra_project icom1 -process body.bin -recursive -noanalysis \
+    -scriptPath tools/ghidra_scripts -postScript ApplySymbols.java $PWD/tools/symbols/main_142.tsv
+```
+
+Existing names and comments stay; there the new name becomes a second label. Running it again changes nothing. What is still unnamed:
+[code-coverage.md](../notes/code-coverage.md).
+
 ## Shift-JIS / bilingual-string sweep tooling
 
 Built 2026-09-08 after a real, previously-unknown JP-only firmware feature (the "4630 kHz Emergency

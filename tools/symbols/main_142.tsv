@@ -1,0 +1,407 @@
+# Names for the main CPU firmware 1.42 (body.bin at 0x20005000): address, name, comment.
+# "live" = seen to change in the emulator as described; "likely" = read from the code only, some doubt left. Everything else is read from the code.
+# Apply to a Ghidra project with tools/ghidra_scripts/ApplySymbols.java.
+# functions
+20005688	rt_get_PSP	RTX
+200056dc	SVC_Handler	RTX
+20005960	PendSV_Handler	RTX: software interrupt 0
+200059b4	OS_Tick_Handler	RTX
+20005e54	bcd_to_bin8	
+20005e70	bcd4_to_uint	
+20005ee4	freq_bcd5_to_uint	
+20005f10	bin_to_bcd8	
+20005f28	uint_to_bcd4	
+20005f5c	uint_to_bcd_n	
+20006028	bit_array_test	
+20006088	bcd_byte_is_valid	
+200060ac	bcd_validate_n	
+20006120	interp_table_u16_ex	interp_table_u16 with a choice of what happens past the ends
+2000621c	interp_table_u16	piecewise linear table
+200064d0	bin8_array_to_decimal_text	two digits each, all below 100
+20006998	adjust_step_restart	
+200069b4	adjust_step_apply	sets frequency, mode and levels from table 0x201892f6
+20006cb4	adjust_item_load	
+20007018	adjust_item_step	next or previous item
+200079f0	adjust_finish	1 = passed and saved to EEPROM, 0 = failed
+20007a1c	adjust_next_step	
+2000988c	band_index_to_ham_band	
+20009bac	cw_autotune_stop	likely: puts the frequency or RIT offset back
+20009c1c	cw_autotune_cancel	likely
+20009fc0	cw_autotune_is_active	likely
+2000a0e0	beep_stop	
+2000a17c	beep_start	table 0x2018a308
+2000a1e8	beep_tick	plays the note list
+2000a23c	beep_active_get	
+2000a95c	civ_transceive_freq_mark	
+2000a9b4	civ_transceive_freq_mark_if_current	
+2000a9f4	civ_transceive_mode_mark	
+2000aa4c	civ_transceive_mode_mark_if_current	
+2000aacc	civ_put_end_byte	0xFD
+2000b3dc	freq_to_civ_bcd	number to 4 or 5 BCD bytes, lowest first
+2000b7f4	civ_data_bytes_get	
+2000b8a0	civ_bcd_to_byte	
+2000c78c	civ_set_byte_via_callback	
+2000ca08	civ_set_onoff_via_callback	
+20010ea8	civ_autobaud_start	likely: watches the CI-V receive line with an edge interrupt and a timer
+200130a0	mode_class_get	0 SSB, 1 CW, 2 RTTY, 3 AM, 4 FM
+200130b0	mode_filter_group_get	by mode and data mode
+200130d8	cw_side_mode_map	likely: swaps CW and CW-R by setting 0x42
+200144b0	rtty_text_ring_append	with a colour or direction byte per character
+200175d4	dial_step_count_reset	0x203900bf
+200175e4	dial_step_count_divide	likely
+200176a4	dial_step_divider_set	likely
+20017c50	u8_step_clamped	step up or down within limits; returns 1 if changed
+20018dd4	rit_offset_set	live
+200197e8	dialog_id_get	
+20019a14	dialog_cancel	
+20019a98	dialog_cancel_if_kind	
+2001ec10	cw_keyer_memory_ptr	70 characters each
+2001ec30	cw_keyer_memory_prepare	
+2001ed00	cw_keyer_memory_send_start	
+2001eda8	cw_keyer_memory_send_stop	
+2001f934	nvram_save_all_wait	
+200201d8	backlight_level_update	0 while the screen saver is on; live
+20020ebc	audio_spectrum_buffers_clear	likely
+20021338	file_error_code_map	file system error to the application's own code
+2002146c	sd_file_job_wait_raw	sd_file_job_wait without error mapping
+200214b0	sd_file_job_wait	file_job_wait_done, then error mapping
+200278a0	if_filter_kind_get	1 = adjustable width, 0 = fixed (FM)
+200278ac	if_filter_width_from_index	50-500 Hz in 50s, then 100s; AM in 200s
+200278f0	if_filter_width_get	
+20027908	if_filter_fixed_width_get	15, 10, 7 kHz
+20027b2c	if_filter_passband_update	adds the twin PBT offsets; live
+20027c3c	if_filter_state_refresh	width, step and shape of the filter in use, at 0x203deec8; live
+20027d64	if_filter_shape_ptr	
+20027dec	if_filter_shape_get	sharp or soft, by mode and filter; live (CI-V 16 56)
+20027e0c	if_filter_shape_set	live (CI-V 16 56)
+20027f44	bcd_digits_to_text	leading zeros blanked
+20028020	crumb_array_get	2 bits per entry
+20028418	text_replace_invalid_chars	
+2002c588	tuner_is_tuning	likely: 0x203d9d26 not 0
+2002fedc	current_mode_class_get	
+2002ff18	selected_vfo_filter_group_get	
+2003010c	mode_key_memory_store	remembers the mode, filter and data choice per mode key
+20030d44	screen_open_from_menu	
+20031638	current_filter_number_get	
+200330d4	popup_close_if_1_or_2	
+200335e8	popup_close_if_3	
+20037a68	screen_saver_stop	
+20037aac	screen_saver_stop_with_beep	
+20037ad0	screen_saver_tick	15, 30 or 60 minutes
+20038380	notice_close	
+20038a60	bcd_to_text_with_fraction	
+2003903c	bcd_to_text	wrapper of bcd_digits_to_text
+2003a900	ui_redraw_if_requested	0x203902d7 bits 5 and 6
+2003aa4c	notice_show	id 8 = LOCK
+2003aa80	notice_close_if	
+2003b988	rtty_log_is_running	
+2003c634	region_has_70mhz	likely
+2003d54c	memory_select_group_set	
+2003d55c	memory_select_group_get	
+2003d574	memory_select_group_clear	
+2003d5d4	memory_channel_blank_set	
+2003d678	memory_scan_edges_flags_reset	channels 100 and 101
+2003d6c8	memory_channel_is_blank	live
+2003d6e0	memory_channel_has_split	all but the two scan edges
+2003d700	memory_channel_store	
+2003d818	memory_channel_load	
+2003d870	memory_channel_write	
+2003d964	memory_copy_to_vfo	
+2003daf8	vfo_memory_mode_set	0x203deac1 bit 0; live
+2003db8c	memory_channel_select	live
+2003f004	settings_list_row_exists	
+2003fd6c	settings_current_item_get	
+20044c84	fwd_power_adc_get	P1_11, FORL
+20044e98	refl_power_adc_get	P1_12, REFL; 0 while the tuner works
+2004577c	user_band_edge_match_find	
+20045f64	multi_menu_item_apply	
+200460b0	multi_menu_set	
+20046114	multi_menu_id_get	
+20046120	multi_menu_type_get	
+200463d4	multi_menu_item_resolve	
+20046bf0	multi_menu_value_set	range check from table 0x20199fb0
+20047d54	voice_player_state2_set	
+20047edc	voice_player_stop	
+2004b5d0	voice_tx_is_active	
+2004b74c	voice_tx_stop	
+2004e970	quick_menu_id_get	
+2004ef30	quick_menu_open	
+2004f130	quick_menu_close	
+200507d0	riic1_write	register, buffer, length; waits
+20051ac4	rtc_time_copy	with interrupts off
+20051c58	rtc_state_get	likely
+20052b08	dsp_params_refresh_all	
+2005361c	scan_stop	clears 0x20390329 bit 7
+20054318	scope_is_fixed_mode	
+20054344	scope_span_get	center mode: table 0x2019a9b0
+20054378	scope_trace_clear	and picks the averaging for the span
+2005440c	scope_restart	
+200545e0	scope_range_dirty_set	
+20054f28	scope_range_update	
+200556f8	popup_close_if_7	
+20057910	screen_is_available	
+200579ac	popup_close	
+20057f08	screen_back_target_get	
+20057fdc	screen_back	current screen = 0x203de17f
+2005805c	screen_back_all	
+200584b4	popup_id_get	0 none, 1 MHz/band, 5 MENU, 6 FUNCTION, 8 QUICK
+2005850c	screen_back_if	
+2005858c	screen_back_if_6	
+2005878c	popup_open	
+200587fc	popup_is_open	
+20059608	sd_status_get	0 to 4
+2005e3cc	voice_player_is_playing	
+20061f88	vfo_work_select_current	
+20061fa4	vfo_work_is_current	
+20061ffc	vfo_work_copy_load	VFO block to the working copy at 0x203902e4
+20062020	vfo_block_backup	
+20062030	vfo_work_copy_store	
+20062140	vfo_active_records_update	which VFO is used for what, at 0x203deeb8
+200622f4	vfo_mode_changed_refresh	
+2006237c	multi_menu_band_group_get	likely: 0 HF, 1 50 MHz, 2 70 MHz
+200623bc	vfo_operating_freq_get	
+20062430	freq_to_band_index	table 0x2019b9e8, 0x18 bytes a row
+200625cc	vfo_step_flags_update	tuning step flags when the mode changes to or from AM/FM
+20062788	vfo_display_freq_refresh	
+20062790	split_set	live
+20062824	ssb_cw_sync_tuning_apply	setting 0x41: shifts the frequency by the CW pitch
+20062948	vfo_work_copy_store_unblank	gives an empty channel default mode AM, filter 1
+200629c4	vfo_freq_change_commit	
+200629dc	vfo_freq_mode_change_commit	
+200629f8	vfo_mode_change_commit	
+20062ad4	band_group_get	0 HF, 1 50 MHz, 2 70 MHz by band table row
+20062b3c	vfo_is_blank_channel	bit 0 of 0x203deaac: the chosen memory channel is empty; live
+20064934	touch_code_clear	
+20064d5c	touch_code_consume	
+20064ec0	touch_code_in_range	position + 1 of the touched area within a range, or 0
+20066720	civ_2a_state_get	
+200688ac	voice_file_job_wait	file_job_wait_done, then error mapping
+2007b24c	txtrender_font_create	
+2007b318	txtrender_font_destroy	
+20080790	strlen_capped	
+200807cc	strlen_u16	
+20080938	str_trim_char	mode 0 start, 1 end, 2 both
+20080a38	uint_to_decimal_text_append	below 1000
+20080c9c	text_to_sjis	radio's own character codes to Shift-JIS; bits choose which ranges
+20080f4c	scrollbar_thumb_calc	
+2008104c	ui_scrollbar_draw	
+200861bc	settings_row_label_draw	
+20086398	settings_row_value_draw	
+200abc20	ui_icon_id_lookup	by theme, layout and number
+200abe94	ui_color_lookup	by theme and number
+200abed8	ui_layout_rect_get	rectangle by layout and number
+200ac0e0	ui_font_id_lookup	
+200ac168	ui_text_width_get	
+200ac238	ui_text_fit_count	how much of a text fits in a width
+200ac28c	ui_layout_rect_copy	
+200ac2cc	ui_icon_draw_in_rect	
+200ac5e0	ui_text_draw_at_offset	
+200ac6e0	ui_text_draw_in_rect	
+200acce0	ui_subrect_fill	filled area at an offset inside a layout rectangle
+200ace08	ui_rect_fill	
+200aced8	ui_rect_copy_from_raster	
+200acf1c	raster_hline_fill	raster at 0x205082e0, 480 pixels of 16 bits a line
+200ad210	raster_rect_fill	
+200ad26c	raster_vline_fill	
+200ad530	raster_line_draw	
+200ad888	ui_icon_draw_at_offset	
+200ad934	ui_button3_draw	left, stretched middle, right
+200ada58	ui_button3_tiled_draw	
+200adba4	ui_frame4_draw	frame from four icon pieces
+200addac	ui_icon_draw_stretched	
+200ade28	ui_icon_draw_rounded	
+200adfb0	screen_origin_get	
+200ae0b8	text_sjis_to_unicode	
+200ae3a8	glyph_cache_find	
+200ae424	glyph_advance_get	
+200aedd0	text_width_measure	
+200aef70	text_draw_aligned	
+200af9a0	vg_rect_fill_rgba	
+200afbfc	text_fit_count	how much of a text fits in a width
+200afdc8	icon_size_get	
+200b0194	vg_rect_blit_from_raster	
+200b046c	icon_tile_h_draw	
+200b31b4	analog_output_set	index, value; IC121
+200b3718	dsp_rx_mute_start	timed mute after a change
+200b517c	rf_control_main_tick	likely: scope sweep read plus RF unit switches, once a main-loop pass
+200b5cdc	rf_shift_registers_build	MSTB1, MSTB2, PSTB and DSTB bit stream
+200b5dc0	rf_shift_registers_send	by DMA
+200b8244	gic_irq_target_set	
+200b8308	gic_irq_enable	writes ICDISER
+200b8328	gic_irq_disable	writes ICDICER
+200b83d0	gic_irq_priority_set	
+200b939c	os_idle_demon	RTX
+200b93fc	os_error	RTX: stops for good
+200b9400	rt_stk_check	RTX: empty here, so stack overflow is not checked
+200b94e8	main	the program itself is the first RTX task
+200b98a0	file_job_result_take	takes one finished job from the result list
+200b9af8	file_job_wait_done	waits for the result of a file job by number; mode 1 = no time limit
+20184b5c	free	C library
+20186230	malloc	C library
+2018646c	errno_get	C library
+20186498	errno_set	C library
+201864a4	init_box	RTX _init_box: builds a fixed-block pool
+2018650c	printf_core	C library; output through a callback
+2018691c	printf_pad_after	C library
+20186940	printf_pad_before	C library
+2018696e	sprintf_putc	C library
+20186bc8	malloc_from_free_list	C library, inside malloc and realloc
+20186c18	isrMessagePut	RTX kernel (CMSIS-RTOS v1)
+20186c4c	isr_evt_set	RTX kernel (CMSIS-RTOS v1)
+20186c74	isr_mbx_receive	RTX kernel (CMSIS-RTOS v1)
+20186cd2	isr_mbx_send	RTX kernel (CMSIS-RTOS v1)
+20186ce8	isr_sem_send	RTX kernel (CMSIS-RTOS v1)
+20186d0c	osDelay	RTX kernel (CMSIS-RTOS v1)
+20186d2c	osKernelInitialize	RTX kernel (CMSIS-RTOS v1)
+20186d58	osKernelStart	RTX kernel (CMSIS-RTOS v1)
+20186da4	osMessageCreate	RTX kernel (CMSIS-RTOS v1)
+20186de4	osMessageGet	RTX kernel (CMSIS-RTOS v1)
+20186e68	osMessagePut	RTX kernel (CMSIS-RTOS v1)
+20186e98	osSemaphoreCreate	RTX kernel (CMSIS-RTOS v1)
+20186ee0	osSemaphoreDelete	RTX kernel (CMSIS-RTOS v1)
+20186f08	osSemaphoreRelease	RTX kernel (CMSIS-RTOS v1)
+20186f60	osSemaphoreWait	RTX kernel (CMSIS-RTOS v1)
+20186f88	osSignalClear	RTX kernel (CMSIS-RTOS v1)
+20186fb4	osSignalSet	RTX kernel (CMSIS-RTOS v1)
+20187010	osSignalWait	RTX kernel (CMSIS-RTOS v1)
+20187044	osThreadCreate	RTX kernel (CMSIS-RTOS v1)
+20187084	osThreadExit	RTX kernel (CMSIS-RTOS v1)
+201870ac	osThreadGetId	RTX kernel (CMSIS-RTOS v1)
+201870d0	osThreadSetPriority	RTX kernel (CMSIS-RTOS v1)
+201870fc	osThreadTerminate	RTX kernel (CMSIS-RTOS v1)
+2018711c	osTimerCall	RTX kernel (CMSIS-RTOS v1)
+2018713c	osTimerCreate	RTX kernel (CMSIS-RTOS v1)
+20187184	osTimerDelete	RTX kernel (CMSIS-RTOS v1)
+201871ac	osTimerStart	RTX kernel (CMSIS-RTOS v1)
+201871d0	osTimerStop	RTX kernel (CMSIS-RTOS v1)
+201871f0	osTimerThread	RTX kernel (CMSIS-RTOS v1)
+20187228	realloc	C library
+20187294	rt_alloc_box	RTX kernel (CMSIS-RTOS v1)
+201872b2	rt_alloc_mem	RTX kernel (CMSIS-RTOS v1)
+20187308	rt_block	RTX kernel (CMSIS-RTOS v1)
+20187340	rt_chk_robin	RTX kernel (CMSIS-RTOS v1)
+20187398	rt_dec_dly	RTX kernel (CMSIS-RTOS v1)
+20187428	rt_dispatch	RTX kernel (CMSIS-RTOS v1)
+20187478	rt_dly_wait	RTX kernel (CMSIS-RTOS v1)
+20187488	rt_evt_clr	RTX kernel (CMSIS-RTOS v1)
+201874a8	rt_evt_psh	RTX kernel (CMSIS-RTOS v1)
+20187504	rt_evt_set	RTX kernel (CMSIS-RTOS v1)
+2018756c	rt_evt_wait	RTX kernel (CMSIS-RTOS v1)
+201875e0	rt_free_box	RTX kernel (CMSIS-RTOS v1)
+20187604	rt_free_mem	RTX kernel (CMSIS-RTOS v1)
+2018763c	rt_get_TID	RTX kernel (CMSIS-RTOS v1)
+20187664	rt_get_first	RTX kernel (CMSIS-RTOS v1)
+20187696	rt_id2obj	RTX kernel (CMSIS-RTOS v1)
+201876a8	rt_init_context	RTX kernel (CMSIS-RTOS v1)
+201876f0	rt_init_mem	RTX kernel (CMSIS-RTOS v1)
+20187714	rt_init_robin	RTX kernel (CMSIS-RTOS v1)
+2018772c	rt_init_stack	RTX kernel (CMSIS-RTOS v1)
+201877b4	rt_mbx_check	RTX kernel (CMSIS-RTOS v1)
+201877c0	rt_mbx_init	RTX kernel (CMSIS-RTOS v1)
+201877e4	rt_mbx_psh	RTX kernel (CMSIS-RTOS v1)
+20187904	rt_mbx_send	RTX kernel (CMSIS-RTOS v1)
+201879c4	rt_mbx_wait	RTX kernel (CMSIS-RTOS v1)
+20187a9c	rt_ms2tick	RTX kernel (CMSIS-RTOS v1)
+20187ae4	rt_pop_req	RTX kernel (CMSIS-RTOS v1)
+20187b8c	rt_psh_req	RTX kernel (CMSIS-RTOS v1)
+20187bb4	rt_psq_enq	RTX kernel (CMSIS-RTOS v1)
+20187c30	rt_put_dly	RTX kernel (CMSIS-RTOS v1)
+20187c8c	rt_put_prio	RTX kernel (CMSIS-RTOS v1)
+20187ccc	rt_put_rdy_first	RTX kernel (CMSIS-RTOS v1)
+20187ce0	rt_resort_prio	RTX kernel (CMSIS-RTOS v1)
+20187d14	rt_ret_regs	RTX kernel (CMSIS-RTOS v1)
+20187d2c	rt_ret_val	RTX kernel (CMSIS-RTOS v1)
+20187d3e	rt_ret_val2	RTX kernel (CMSIS-RTOS v1)
+20187d58	rt_rmv_dly	RTX kernel (CMSIS-RTOS v1)
+20187d80	rt_rmv_list	RTX kernel (CMSIS-RTOS v1)
+20187db4	rt_sem_delete	RTX kernel (CMSIS-RTOS v1)
+20187e24	rt_sem_init	RTX kernel (CMSIS-RTOS v1)
+20187e34	rt_sem_psh	RTX kernel (CMSIS-RTOS v1)
+20187e70	rt_sem_send	RTX kernel (CMSIS-RTOS v1)
+20187ea8	rt_sem_wait	RTX kernel (CMSIS-RTOS v1)
+20187efc	rt_switch_req	RTX kernel (CMSIS-RTOS v1)
+20187f0c	rt_sys_init	RTX kernel (CMSIS-RTOS v1)
+20188004	rt_sys_start	RTX kernel (CMSIS-RTOS v1)
+20188084	rt_systick	RTX kernel (CMSIS-RTOS v1)
+201880c8	rt_tid2ptcb	RTX kernel (CMSIS-RTOS v1)
+201880e8	rt_timer_insert	RTX kernel (CMSIS-RTOS v1)
+20188128	rt_timer_remove	RTX kernel (CMSIS-RTOS v1)
+20188174	rt_tsk_create	RTX kernel (CMSIS-RTOS v1)
+201881d0	rt_tsk_delete	RTX kernel (CMSIS-RTOS v1)
+20188354	rt_tsk_lock	RTX kernel (CMSIS-RTOS v1)
+201883e8	rt_tsk_prio	RTX kernel (CMSIS-RTOS v1)
+20188484	rt_tsk_self	RTX kernel (CMSIS-RTOS v1)
+2018849c	rt_tsk_unlock	RTX kernel (CMSIS-RTOS v1)
+20188556	svcDelay	RTX kernel (CMSIS-RTOS v1)
+20188574	svcKernelInitialize	RTX kernel (CMSIS-RTOS v1)
+20188600	svcKernelStart	RTX kernel (CMSIS-RTOS v1)
+20188650	svcMessageCreate	RTX kernel (CMSIS-RTOS v1)
+2018868c	svcMessageGet	RTX kernel (CMSIS-RTOS v1)
+201886e2	svcMessagePut	RTX kernel (CMSIS-RTOS v1)
+20188726	svcSemaphoreCreate	RTX kernel (CMSIS-RTOS v1)
+20188770	svcSemaphoreDelete	RTX kernel (CMSIS-RTOS v1)
+20188796	svcSemaphoreRelease	RTX kernel (CMSIS-RTOS v1)
+201887ca	svcSemaphoreWait	RTX kernel (CMSIS-RTOS v1)
+20188812	svcSignalClear	RTX kernel (CMSIS-RTOS v1)
+20188846	svcSignalSet	RTX kernel (CMSIS-RTOS v1)
+2018887c	svcSignalWait	RTX kernel (CMSIS-RTOS v1)
+201888f4	svcThreadCreate	RTX kernel (CMSIS-RTOS v1)
+20188988	svcThreadGetId	RTX kernel (CMSIS-RTOS v1)
+201889a4	svcThreadSetPriority	RTX kernel (CMSIS-RTOS v1)
+201889e4	svcThreadTerminate	RTX kernel (CMSIS-RTOS v1)
+20188a28	svcTimerCall	RTX kernel (CMSIS-RTOS v1)
+20188a54	svcTimerCreate	RTX kernel (CMSIS-RTOS v1)
+20188ac4	svcTimerDelete	RTX kernel (CMSIS-RTOS v1)
+20188af8	svcTimerStart	RTX kernel (CMSIS-RTOS v1)
+20188b50	svcTimerStop	RTX kernel (CMSIS-RTOS v1)
+20188b80	sysThreadError	RTX kernel (CMSIS-RTOS v1)
+20188b84	sysTimerTick	RTX kernel (CMSIS-RTOS v1)
+# variables and tables
+2019b9e8	g_band_table	24 bytes a row
+2033602c	os_maxtaskrun	RTX configuration: number of tasks
+20336034	os_rrobin_ticks	RTX configuration
+20336038	os_flags	RTX configuration: bit 0 = tasks run privileged
+20336044	os_clockrate	RTX configuration: tick length in microseconds
+20390206	g_notice	active, number (8 = LOCK), argument; live
+20390279	g_multi_menu_id	live
+2039027a	g_multi_menu_type	live
+203902d6	g_vfo_select_flags	bit 7 VFO in use, bit 6 VFO of the working copy
+203902d7	g_ui_redraw_flags	bit 6 redraw all, bit 5 redraw the scope part; live
+203902dc	g_split_on	live
+203902e4	g_vfo_work	working copy of frequency and mode; live
+203902ef	g_band_index	row of the band table
+203902fe	g_screen_saver_on	
+20390328	g_scan_state	live
+2039035e	g_popup_id	0 none, 1 MHz/band, 5 MENU, 6 FUNCTION, 8 QUICK; live
+203903e0	g_touch_code	which screen area is touched
+203907c4	os_thread_def_main	RTX: main, priority 3, stack 0x800; its load image is at 0x20361318; live
+203907d4	osThreadId_osTimerThread	RTX
+203907d8	osMessageQId_osTimerMessageQ	RTX
+203909d4	os_initialized	RTX
+203909d5	os_running	RTX
+203909d8	os_timer_head	RTX: running timers
+20390a68	os_lock	RTX
+20390a69	os_pend_flags	RTX
+20390a70	os_tsk	RTX: running task, next task
+20390ae4	os_robin	RTX: round-robin state
+20390b00	heap_free_list	C library
+20390b18	g_adjust_state	adjustment mode: group, item, screen, step
+203dca40	g_quick_menu	number, choice; live
+203dca57	g_backlight_level	live
+203dced8	g_memory_channels	0x20 bytes each, channel 1 first
+203ddb78	g_memory_blank_bits	1 bit a channel
+203ddb85	g_memory_select_groups	2 bits a channel
+203de1ce	g_rit_offset	signed, Hz; live
+203deaac	g_vfo_block	byte 0: bit 0 blank channel, bit 1 split; +4 record A, +0xc record B (Hz, mode and filter, data mode); byte 0x15 bit 0 memory mode; byte 0x16 channel; live
+203deeb8	g_vfo_active_records	
+203deec8	g_if_filter_state	live
+203fc5fe	g_beep_ticks	
+20415314	g_analog_outputs	12 bytes, IC121
+20415c20	mp_tcb	RTX: pool of task records
+20415e68	mp_stk	RTX: pool of default stacks
+20416198	os_stack_mem	RTX: memory for larger stacks
+20420120	os_fifo	RTX: requests from interrupts
+204201a4	os_active_TCB	RTX: task table by number
+20478ee8	os_rdy	RTX: ready list
+20478f00	os_dly	RTX: delay list
+20478f18	os_idle_TCB	RTX

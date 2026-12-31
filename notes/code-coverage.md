@@ -65,6 +65,24 @@ zlib 1.1.4 and Renesas R-GPVG 2.6.2 (OpenVG). Borders are approximate. Source or
 ## Least known part of Icom's own code
 
 0x20070000–0x200AFFFF: screen drawing. 6–24 % of the bytes are named or noted. The largest unnamed functions are there (0x2007F290, 0x2007F3B8, 0x2009D4C8, 0x20083F44).
-1,229 unnamed functions in Icom's part ran in the five runs, so they are the ones to look at first.
+The unnamed functions that ran in the five runs are the ones to look at first, see below.
+
+## Naming the executed functions (from 2026-12-31)
+
+In the repaired project 1,453 functions of Icom's part, the kernel and the C library ran without having a name (the 1,229 counted earlier were without the
+repair and the C library). Order: most callers first, since their names make the callers readable.
+
+| | Functions |
+|---|---|
+| Named in the first round | 303, plus 34 that didn't run but were clear from the context |
+| Left | 1,150: 39 with six or more callers, 333 with two to five, 638 with one, 140 without a direct caller |
+
+- The names are in [main_142.tsv](../tools/symbols/main_142.tsv), 354 functions and 48 variables, and in the Ghidra project. `ApplySymbols.java` puts them in and keeps existing names; for
+  17 functions that already had one, the new name is a second label.
+- 13 names are marked "likely". "live" means the behavior was seen in the emulator. All others are read from the code.
+- The functions with six or more callers that are still unnamed were read but not understood well enough.
+- About a quarter of the remaining decompiled text is in five huge screen drawing functions (0x2007F290, 0x2007F3B8, 0x2008CFF8, 0x2009D4C8, 0x200824D4).
+- One earlier reading was wrong and is corrected in the names: bit 0 of 0x203DEAAC means "this memory channel is blank" (✅ live, by clearing a channel). Memory mode
+  is bit 0 of 0x203DEAC1.
 
 The scripts and address lists are in `scratch/coverage/` (not in git).

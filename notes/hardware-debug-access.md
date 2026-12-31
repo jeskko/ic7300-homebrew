@@ -25,7 +25,7 @@ No evidence of a hidden/disabled debug shell in the firmware strings.
 ("MAIN UNIT (MAIN-2)")**: `TCK`/`TMS`/`TDI`/`TRST`/`TDO` cluster routes
 to what looks like a small (~10-pin) header near the CPU, bottom-right
 of the page. **This is the actually valuable target** — the chip
-running everything we've been reverse-engineering (FreeRTOS, CI-V,
+running everything we've been reverse-engineering (the RTX kernel, CI-V,
 update logic). Standard ARM JTAG/SWD debug, not a Renesas proprietary
 protocol.
 

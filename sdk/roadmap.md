@@ -114,7 +114,7 @@ that, is what the live test above still adds. Repro artifacts + procedure: `note
 ### Phase 1 — remaining tooling
 - ~~`tools/icom_fw`: add `lzss.compress()`/`container.pack()`~~ — done, see above.
 - A minimal ARM/Thumb assembler or cross-compiler setup targeting this exact environment (no OS, no libc,
-  raw physical/RAM addressing, ARMv7-A userspace-under-FreeRTOS per `notes/kernel-rtos.md`) — GCC's
+  raw physical/RAM addressing, ARMv7-A, a privileged task under the RTX kernel per `notes/kernel-rtos.md`) — GCC's
   `arm-none-eabi` toolchain (already used for `objdump` in this project, see
   `notes/icom-ic7300-re-project.md`'s tooling notes) can very likely serve as the actual compiler; the
   real work is producing a correct linker script/memory layout matching this firmware's real RAM map
@@ -154,19 +154,17 @@ button in the menu — as real, live-tested mechanisms. What's left: a real app 
 fixed file" — tracked as an open item in `app-loader-design.md`.
 
 Concrete open design questions, needing a firm answer before writing the loader itself:
-- **Where does the loader hook in?** Candidates already surfaced by this project's own RTOS work: a
-  currently-unused task slot (`kernel_start`'s own still-unidentified mystery task, descriptor
-  `0x203907c4`, has no static writer — plausibly safe to repurpose, though its real intended
-  purpose should be understood first so repurposing it doesn't break something); a new task added
+- **Where does the loader hook in?** Candidates: ~~the "unidentified" task slot of `kernel_start`, descriptor
+  `0x203907c4`~~ (**don't**: it starts `main()`, the whole program, found 2026-12-31); a new task added
   alongside the existing catalog (see `notes/kernel-rtos.md`'s task catalog — the mechanism for adding a
-  task, `itron_act_tsk`, is fully understood); or piggybacking on an existing SD-menu item
+  task, `osThreadCreate`, is fully understood, but all 11 task places are taken, see `api/task-model.md`); or piggybacking on an existing SD-menu item
   (`sd_menu_dispatch_task`, already identified as a 42-case dispatcher) so "run app" appears as a real menu
   choice rather than something automatic/hidden.
 - **Where does app code live in memory, and how is it invoked?** A raw position-independent (or
   fixed-address-relocated, since we control exactly what firmware version this targets) machine-code blob,
   loaded from the SD card into a known-safe RAM region (the RZ/A1H's real, datasheet-confirmed 10 MB
   on-chip RAM — this project already found and mapped substantial *unused* headroom beyond `body.bin`'s
-  own ~3.7 MB static image when chasing `kernel_start`'s mystery task and the band-scope "hot window" —
+  own ~3.7 MB static image when chasing `kernel_start`'s task and the band-scope "hot window" —
   see `notes/band-scope-state.md`/`notes/kernel-rtos-history.md`), then jumped into with a minimal, known
   calling convention (e.g. always entered as `void app_main(void)` with no arguments, matching how
   `itron_act_tsk`'s own task-entry trampolines work).

@@ -6,139 +6,53 @@ Traced from `body.bin` (rebased to `0x20005000`, see [[base-loader]]),
 starting from `kernel_start` (`0x20005290`, called from
 `reset_handler`) through `swi_handler`, the SWI/SVC exception vector.
 
-## Confirmed: a real, ITRON-shaped preemptive kernel
+## The kernel is Keil RTX (CMSIS-RTOS v1) ✅ (2026-12-31)
 
-- **Call convention**: kernel calls check the caller's current ARM mode
-  (`get_cpsr_mode`, `0x20184bb8` — `mrs r0,cpsr; and r0,r0,#0x1f`). If in
-  User mode (`0x10`), trap via `software_interrupt(0)`; if already in a
-  privileged mode, call the kernel function directly — skips trap overhead
-  for kernel-to-kernel calls. Every traced wrapper (`itron_act_tsk` and
-  its siblings) follows this exact pattern.
-- **SWI(0) is the general kernel-call trap.** A separate SWI-immediate
-  indexed table exists (base+bound both resolve through
-  `0x20184850`, `*(uint*)0x20184850 == 1`) but has only **one** real
-  entry (`0x200b940c`) — a narrow special case, not the main mechanism.
-  Almost everything goes through SWI #0, which internally decides the
-  actual operation some other way (not yet pinned down — likely a
-  function-code value passed in a register/stack slot before the trap).
-- **`swi_handler` (`0x20005050`+8*4... entry at `0x200056dc`,
-  ARM-mode — see below) implements a full context switch**, not just a
-  syscall dispatch:
-  - Compares a pointer pair at `0x20005954` (current vs. next task
-    context — a scheduler ready-queue pointer pair)
-  - `coproc_moveto_Context_ID(...)` — writes ARM CP15's Context ID
-    (ASID) register — **confirms per-task memory-context tagging**, i.e.
-    genuine preemptive multitasking with MMU-level task isolation, not a
-    cooperative/single-context loop
-  - Reads/masks/writes `Coprocessor_Access_Control` around the VFP/NEON
-    enable bits (`0xf00000` = CP10/CP11) — **lazy FPU context save**:
-    only saves VFP state if the outgoing task actually used it
-  - Ends with an indirect call through the new task's saved context —
-    the actual switch-to-next-task jump
-- Confirms exception vectors execute in ARM state even where Thumb code
-  exists elsewhere in the binary (architectural guarantee, not
-  implementation choice) — relevant if more vector-adjacent code needs
-  the same ARM-vs-Thumb disassembly-context fix `reset_handler` and
-  `swi_handler` both needed (see [[base-loader]]).
+Firmware 1.42 contains the RTX kernel in its Cortex-A9 version, unchanged as far as checked. Its source is public (BSD license): directory `rtos/rtx/TARGET_CORTEX_A` of
+mbed OS 5.4, which was also made for this chip. An earlier note called the kernel FreeRTOS; that was wrong (old text and reasons in the history file).
 
-## RTOS identity: CONFIRMED — FreeRTOS, Renesas RZ/A1H port, with real customizations
+Evidence:
 
-Resolved by direct comparison against
-`scratch/r01an5093ej0170-rza1-swpkg/` (Renesas application note
-R01AN5093, "RZ/A1H Software Package"), which bundles a full FreeRTOS
-port at `gcc/RZA1H_SoftwarePackage/RZA1H_Sample/src/freertos/portable/gcc/arm_ca9_rza1h/`
-(`portasm.S`, `port.c`, `portmacro.h`). Multiple independent, exact
-matches against our decompiled `swi_handler`:
+- The 109 kernel functions named so far all exist in that source, and they lie in memory in alphabetical order of their source names, `isrMessagePut`
+  (0x20186C18) to `sysTimerTick` (0x20188B84). Keil's linker sorts sections by name, so a wrong guess would break the order.
+- Each of the 22 API wrappers loads the address of its own `svc...` function (`osDelay` → `svcDelay`), 22 of 22.
+- Stack marker 0xE25A2EA5, the limit of 4,000,000 ms in the tick conversion, and the wait states 3 to 8 are RTX's.
+- The task switch (0x200057E8–0x20005868) handles the floating point registers and writes the task number to the Context ID register like the source does.
 
-- **GIC register addresses**: the port's `INTC_ICCIAR_ADDR = 0xE820200C`
-  / `INTC_ICCEOIR_ADDR = 0xE8202010` fall exactly inside the
-  `0xE8200000`–`0xE822FFFF` I/O region already in [[memory-map]].
-- **Lazy FPU/VFP save**: the port's `ulPortTaskHasFPUContext`-gated
-  `VPUSH{D0-D15}`/`VPUSH{D16-D31}`/`FMRXNE FPSCR` sequence matches our
-  handler's `Coprocessor_Access_Control`-gated VFP save exactly.
-- **Overall shape**: `portSAVE_CONTEXT` → `vTaskSwitchContext()` →
-  `portRESTORE_CONTEXT` matches our handler's structure (compare
-  current-vs-next TCB pointer, then jump into the new task).
-- **`portAPSR_USER_MODE == 0x10`** in `port.c` is the exact constant
-  `get_cpsr_mode`'s callers compare against.
+How it works:
 
-**Icom customization identified, not stock behavior:** in the reference
-port, the `0x10`/User-mode check happens exactly once, as a startup
-assertion in `xPortStartScheduler()` (`configASSERT(ulAPSR !=
-portAPSR_USER_MODE)`) — ordinary FreeRTOS API calls (`xQueueSend`,
-`vTaskDelay`, etc.) are plain C function calls, no trap involved. Our
-firmware instead repeats the "check mode, `SWI(0)` if User /
-call-direct if privileged" pattern across multiple distinct wrapper
-functions (`itron_act_tsk` and its siblings — misleading names now,
-kept for continuity, should probably be renamed once the real FreeRTOS
-task-API correspondence is confirmed). Combined with the
-`coproc_moveto_Context_ID` (ASID) tagging found in `swi_handler`, which
-the stock port also doesn't do: **Icom appears to have extended this
-base port with real unprivileged user-mode task support and per-task
-MMU memory-context isolation** — a genuine, non-trivial modification
-beyond the Renesas reference sample, not something to assume away.
+- **Kernel calls**: `os...` functions check the processor mode. From a task they put the address of the `svc...` function in a register and execute
+  `SVC 0`; the handler calls it. From an interrupt they use the `isr...` variant, which puts a request in `os_fifo` (0x20420120) and raises software interrupt 0.
+- **Privileged tasks** ✅ live: `os_flags` (0x20336038) is 1, so tasks run in System mode. 60 register samples in the emulator showed no User mode.
+- **No memory protection between tasks** ✅: the page table address is written in one place, at start-up (0x200B8FF0). The Context ID is only a tag. An application
+  created as a task can call any function and reach any register the others can.
+- **Tick** 1 ms (`os_clockrate` 1000 µs), round robin after 5 ticks, room for 11 tasks at once, default stack 0x320.
+- **Priority**: a higher number is more urgent (-3 to 3; the kernel adds 4).
+- **No stack check**: `rt_stk_check` (0x200B9400) is empty and `os_error` (0x200B93FC) is an endless loop.
+- `SVC` numbers above 0 go through a table with one entry (0x200B940C).
 
-**Version caveat — the bundled package is newer than what Icom likely
-used.** `scratch/r01an5093ej0170-rza1-swpkg/` (from
-https://www.renesas.com/en/software-tool/rza1h-freertos-software-package)
-bundles **FreeRTOS Kernel v10.6.1** (`manifest.yml`/`History.txt`,
-released August 2023). The IC-7300 first shipped ~2016, roughly 7 years
-earlier — likely built against FreeRTOS ~8.x/9.x for this port, not
-v10.6.x. Concretely: `History.txt` shows v10.6.0 (July 2023) introduced a
-"new MPU wrapper" with opaque kernel-object handles, **task context saved
-in the TCB instead of on the task's own stack**, and syscalls running on
-a **separate privileged-only stack**. Our `swi_handler` does none of
-that — it pushes context onto the *current* stack, the older/classic
-`portSAVE_CONTEXT` style — which is actually corroborating evidence
-Icom's build predates that overhaul, not a reason to doubt the match.
-**Trust the stable, hardware-fixed and long-unchanged parts of this
-comparison (GIC addresses, overall save/switch/restore shape, VFP lazy
-save) — don't assume exact struct layouts/handle representations match
-without finding an older, contemporaneous package.**
+All names are in [main_142.tsv](../tools/symbols/main_142.tsv).
 
-Now that the base is identified, `scratch/r01an5093ej0170-rza1-swpkg/`'s
-`tasks.c`/`queue.c`/`semphr.h`/etc. give real FreeRTOS symbol names and
-struct layouts to match against — much faster than guessing from
-scratch. Worth re-deriving `PTR_DAT_20005954`'s exact role (currently
-read as a pointer *pair*, whereas stock `pxCurrentTCB` is a single
-pointer — possibly Icom added a small before/after snapshot struct
-around the `vTaskSwitchContext()` call) before renaming further kernel
-globals, rather than assuming a 1:1 stock layout.
+### Tasks, read from a running emulator ✅ (2026-12-31)
 
-## Retracted: RTOS not found by name via string search
+Task table `os_active_TCB` (0x204201A4), idle in receive. All 11 places are taken, so **a twelfth `osThreadCreate` runs out of room** 🟢 (pool of 11 records).
 
-An early whole-`body.bin` string search for `TOPPERS`/`ITRON`/`T-Kernel`/`TRON`/`eSOL` found zero hits (all
-`Copyright`/`kernel` string hits were unrelated font-library false positives) — superseded once the direct
-FreeRTOS source comparison above confirmed the RTOS identity. The one reusable finding from that search:
-`"RENESAS RZ/A1 SD Driver Ver4.01"` at `0x201812e0`, the versioned SD-card driver behind the SD-card update
-flow ([[firmware-update]]). Full search log and detail in the history file.
+| No. | Entry | Name | Priority (CMSIS) | Stack |
+|---|---|---|---|---|
+| 1 | 0x201871F0 | `osTimerThread` (old name `first_task_entry`), part of RTX | 2 | 0x320 |
+| 2 | 0x200B94E8 | **`main`** (old name `sys_monitor_task_entry`) | 3 | 0x800 |
+| 3 | 0x2007EF5C | `ui_graphics_lifecycle_task` | -3 | 0x1800 |
+| 4 | 0x200AA580 | `bmp_capture_task` | -1 | 0x1000 |
+| 5 | 0x200095D8 | `spectrum_scope_fft_task` | -2 | 0x400 |
+| 6 | 0x200B9C00 | `sdcard_file_rpc_dispatch_task` | 1 | 0x1800 |
+| 7 | 0x20027528 | `sd_menu_dispatch_task` | 0 | 0x1800 |
+| 8 | 0x2006BB58 | `voice_tx_memory_control_task` | 0 | 0x800 |
+| 9 | 0x2006C2C4 | `voice_tx_memory_stream_task` | 0 | 0x800 |
+| 10 | 0x20014384 | `rtty_decode_log_poll_task` | 0 | 0x800 |
+| 11 | 0x2001745C | `voice_recording_file_task` | 1 | 0x2000 |
 
-## Open questions
-1. ~~How SWI(0) actually selects which kernel operation to run~~ —
-   resolved: it isn't a syscall-number dispatch at all, `SWI(0)` is
-   FreeRTOS's yield/reschedule trap. The `itron_act_tsk`-named wrappers
-   are Icom's own "elevate to privileged mode, call this FreeRTOS API
-   function directly" trampolines, not per-syscall dispatch — rename
-   candidates once individual wrapped APIs are identified.
-2. ~~Whether the Renesas RZ/A1 BSP/FIT package reveals the bundled
-   RTOS~~ — resolved, see above: FreeRTOS, confirmed by direct source
-   comparison.
-3. ~~No static task list recoverable~~ — **partially resolved, 23rd session**: a static list of task
-   *activation call sites* (not TCBs) IS recoverable, via `itron_act_tsk`'s 11 direct call sites (see the
-   "Living reference: full boot-time task catalog" section below) — this is a different, more useful list
-   than the originally-envisioned TCB search, though the *TCBs themselves* remain runtime-populated as
-   originally found (`0x203907c4` still blank/`0xff` in the static image).
-4. New: confirm `PTR_DAT_20005954`'s exact role/layout against
-   `pxCurrentTCB`'s real usage in `tasks.c` before renaming further
-   kernel globals — see "RTOS identity" section above.
-5. New: `itron_act_tsk` and siblings are misleadingly named now that
-   ITRON isn't the right frame — worth renaming once each one's wrapped
-   FreeRTOS API is identified by comparing call-site argument shapes
-   against `task.h`/`queue.h`/`semphr.h` signatures.
-
-*(Later sessions accumulated more open items than are listed here — `kernel_start`'s own mystery task,
-`thunk_FUN_2007ea68`'s peripheral identity, the SCIF1 turnaround/service-mode triggers, etc. See the
-"Session handoff" sections in the history file for the fuller, more current running list.)*
+This settles two old open points. The task that `kernel_start` creates from 0x203907C4 is `main()`: RTX's start-up code creates it from `os_thread_def_main`, and
+the descriptor at 0x20361318 is the load image of that variable. And `first_task_entry` is RTX's timer task, which explains why it had no purpose of its own.
 
 ## CI-V command dispatcher — found, and one genuine undocumented command (2026-08-30)
 
@@ -200,8 +114,8 @@ retraction, etc.) — see the history file for the full derivation and narrative
 
 | Caller | Descriptor | Entry point (current name) | Priority | Stack | Status |
 |---|---|---|---|---|---|
-| `FUN_20188574` (kernel bootstrap, direct inner-function call, **not** a trampoline call — see history's 24th-session correction) | `0x2033605c` | `first_task_entry` (`0x201871f0`) | 2 | 0x320 | 🟡 **deepened, 2026-08-30, but genuinely kernel-internal — not a nameable feature the way most other tasks were**: its two callees (`resolve_and_invoke_msg_callback`, `ready_list_requeue_by_priority`) are real FreeRTOS/ITRON-shaped scheduler bookkeeping (priority-indexed ready-list manipulation), not application-level callback dispatch — plausibly analogous to FreeRTOS's own Timer/Daemon service task, not confirmed as literally that. **Corrected** a specific claim from the 24th session along the way: `resolve_and_invoke_msg_callback` only ever returns small status codes, never a function pointer, so it can't be what the loop's `SWI(0)` trampoline resolves to — what that trampoline actually invokes remains genuinely unresolved (same standing "how does `SWI(0)` dispatch" open question below), and the old "`FUN_2002b29c` is reached through this mechanism" hypothesis is weaker now, not confirmed |
-| `kernel_start` (`0x200052a4`) | `0x203907c4` — **still genuinely unidentified**, still blank/`0xFF` in the static image | ? | ? | ? | ❌ open — real task, unknown identity, needs live JTAG |
+| `FUN_20188574` (kernel bootstrap, direct inner-function call, **not** a trampoline call — see history's 24th-session correction) | `0x2033605c` | `first_task_entry` (`0x201871f0`) | 2 | 0x320 | ✅ **RTX's `osTimerThread`** (2026-12-31; its callees are `svcThreadTerminate` and others under older names). Before that: 🟡 **deepened, 2026-08-30, but genuinely kernel-internal — not a nameable feature the way most other tasks were**: its two callees (`resolve_and_invoke_msg_callback`, `ready_list_requeue_by_priority`) are real FreeRTOS/ITRON-shaped scheduler bookkeeping (priority-indexed ready-list manipulation), not application-level callback dispatch — plausibly analogous to FreeRTOS's own Timer/Daemon service task, not confirmed as literally that. **Corrected** a specific claim from the 24th session along the way: `resolve_and_invoke_msg_callback` only ever returns small status codes, never a function pointer, so it can't be what the loop's `SWI(0)` trampoline resolves to — what that trampoline actually invokes remains genuinely unresolved (same standing "how does `SWI(0)` dispatch" open question below), and the old "`FUN_2002b29c` is reached through this mechanism" hypothesis is weaker now, not confirmed |
+| `kernel_start` (`0x200052a4`) | `0x203907c4`, filled at start-up from `0x20361318` | `main` = `sys_monitor_task_entry` (`0x200b94e8`) | 3 | 0x800 | ✅ resolved 2026-12-31, see the task table above |
 | `FUN_200096c8` (`0x200096f0`) | `0x201988ec` | `spectrum_scope_fft_task` (renamed from `status_poll_task_200095d8`) | **-2** | 0x400 | ✅ **fully resolved** (2026-08-30) — the real-time band-scope/spectrum-scope FFT computation task: double-buffered against a sample producer, runs a genuine 512-point FFT (`spectrum_scope_fft_and_dbscale`) then converts per-bin magnitude to a dB-scaled byte (0-255) against a per-mode threshold pair — the actual "bar height" data behind the scope display, complementing [[band-scope-state]]'s already-documented frequency-axis/mapping logic |
 | `FUN_2001439c` (`0x200143b8`) | `0x201988fc` | `rtty_decode_log_poll_task` (renamed from `periodic_poll_task_20014384`) | 0 | 0x800 | ✅ **fully resolved** (2026-08-30) — drives the RTTY digital-mode decode-to-SD-card logging feature every 5 ticks: writes the decoded text to `C:\IC-7300\Decode\Rtty` as either a `.txt` or `.htm` file (format selected by a mode byte). Previously marked "confirmed" on body-shape alone despite its generic name — a real gap in the earlier triage, since the loop's own sample/store call was never actually chased. **Traced one level deeper, same day**: the log writer is a generic file-I/O client (same `0x2003bXXX` cluster as `bmp_capture_write_file`) over a shared struct (`0x2039bfc4`) whose `+0x2d` "pending record" field gets promoted from a `+0x18` "staging" field under an IRQ-disabled critical section — but **who writes the staging field (the actual decoder) wasn't found**; confirmed this cluster never references the `SCIF5` DSP-link register base directly, so the real producer is further upstream, same open shape as `voice_recording_file_task`'s own unresolved audio source. A candidate larger dispatcher function was flagged and then un-flagged as the known ARM/Thumb bug (2026-08-31 correction — the bookmarks cited as evidence were stale, verified against live disassembly). **Same day, follow-up**: decompiling the functions uncovered while fixing 8 genuinely-broken bookmarks (separate from the stale ones) found real, likely-related infrastructure — a filename-collision-avoidance helper (`FUN_200ba490`, real `~N` short-filename numeric-tail scan wrapping a `strtol`-shaped parser) and a pair of directory-entry filters (`FUN_200ba82c` checks `"TXT"`/`"HTM"` — RTTY's own two log formats; `FUN_200ba938` skips `.`/`..` and date-parses `"20"`-prefixed real entries) — plausibly the actual SD-card "list existing decode logs, generate a unique RTC-date-stamped filename" mechanism behind this task's own file writes. **2026-09-07**: the containing dispatcher now has a real boundary (`0x200bb1cc`, gained between sessions, still under its stale `civ_table_id08` name) — decompiled in full, it's a generic SD-card content-browser (directory-scan loop dispatching on a content-format byte 0-9, RTTY = format 4) reached only through an unidentified 16-entry function-pointer table at `0x20336090`; its own copies are all fixed-size and properly bounded against the 8.3-short-filename-only constraint, **no overflow found here**. Real progress on the actual decoder question came from a different angle instead: found `operating_mode_change_dispatch` (`0x2005807c`) and its per-mode "on enter this mode" function-pointer table (`0x2019ac0c`) — initially flagged as the best lead in the project, **retracted same day**: once the user applied the manual ARM/Thumb fix and the RTTY/CW-R-shared entry (`0x20056fd4`) actually decompiled, it turned out to be a single-line flag clear, not demod-arming code. The whole table is now confirmed to be lightweight UI/interlock bookkeeping (mostly no-ops), closing it as a lead. Two CPU-side approaches (file-write path, mode-change path) have now dead-ended on "who produces the decoded characters" — working theory is the DSP demodulates continuously and the boundary is DSP-internal, unreachable from `body.bin`. Full trace in `notes/kernel-rtos-history.md`'s "Tracing the RTTY decoder", "Following up on the bookmark-cleanup fixes", and "Picking the RTTY/SSTV thread back up" (+ same-day correction) sections |
 | `FUN_2001627c` (`0x2001631c`) | `0x20016800` | `voice_recording_file_task` (renamed from `queue_driven_task_2001745c`) | 1 | 0x2000 (largest stack in the catalog, now explained) | ✅ **fully resolved** — manages recording audio to the SD card's `C:\IC-7300\Voice` folder: builds an RTC-date-stamped filename, runs a 4-state open/process/close file-I/O state machine over a 4-slot ring buffer, and is a confirmed real client of the already-known SD-card file-RPC service (`file_rpc_post_command`, commands `6`/`9`) also used by `sdcard_file_rpc_dispatch_task`. **Correction**: originally guessed here to be the file-I/O half of the `audio_buffer_task` (now `voice_tx_memory_*`) pair below — that pair turned out to read from a *different* folder (`C:\IC-7300\VoiceTx`, TX voice-message playback, vs. this task's own `C:\IC-7300\Voice`) — sibling features sharing the same file-RPC plumbing, not two halves of one feature |
@@ -212,34 +126,9 @@ retraction, etc.) — see the history file for the full derivation and narrative
 | `thunk_FUN_2007ea68` (`0x2007ea84`) | *dynamic, caller-supplied* | `openvg_gpu_isr`'s own peripheral (see below) | — | — | ✅ **CONFIRMED, 2026-09-21** (`icom-main-idle-loop-not-reached` thread) — the "2D/vector-graphics rendering resource" hypothesis below is now confirmed at manual + interrupt-ID level, not just circumstantial: `0xe8100000`/`UNIDENTIFIED_SLV5_PERIPH_BASE` (renamed `OPENVG_GPU_BASE` in Ghidra) is the RZ/A1H manual's own **"Renesas Graphics Processor for OpenVG™"**, and its completion interrupt is exactly GIC IDs 130-133 (manual Table 7.3, "OpenVG graphics processor" INT0-INT3) — matching the `0x82`-`0x85` `slv5_periph_configure` (renamed from `FUN_2014ee46`) registers via `FUN_2007ec74`. This was, in the end, **the actual root cause of the whole multi-session "`main_idle_loop` never reached" thread**: with no interrupt source ever modeled at this address in `qemu-machine`, `ui_graphics_lifecycle_task` (this table's own row above) blocked forever in `rtos_wait_flag` (renamed from `FUN_20153ec2`) waiting for `openvg_gpu_isr` (renamed from `FUN_2014e9f8`) to post back — which deadlocked the entire cold-boot dispatch chain one call short of `main_idle_loop`, with the CPU parked in the RTOS idle task the whole time. Fixed with a new minimal device model, `qemu-machine/src/openvg.c` — see that file's own header comment for the full derivation and `qemu-machine/README.md`'s matching Status entry. Old text below kept for the historical trail (2026-08-29/08-30 investigation), superseded by the above: 🟡 **mechanism traced, peripheral base confirmed as a direct unwritten literal, identity hypothesis upgraded** — activated on a connect/disconnect-shaped event touching an unidentified peripheral at `0xe8100000` (RZ/A1H bus-matrix slave SLV5). 2026-08-29: verified `UNIDENTIFIED_SLV5_PERIPH_BASE` has no hidden indirection (single unwritten literal-pool constant, confirmed via a write-reference check — not a mutable pointer cell); separately found `slv5_periph_connect_disconnect_handler` is called as the `"vgStartUp"` step of a real, string-confirmed EGL+OpenVG graphics-stack bring-up (`graphics_stack_startup_egl_openvg`, `0x20079240`) — new working hypothesis: a 2D/vector-graphics rendering resource, not the earlier retracted "USB subsystem" guess. 2026-08-30: identified `graphics_stack_startup_egl_openvg`'s own caller as `ui_graphics_lifecycle_task` (the table row above) — this whole subsystem starts as that task's very first action. **Same session, separately**: traced the native platform's real window/display-attach code (`native_show_window_multi_display`) and confirmed it genuinely supports attaching a window to multiple simultaneous displays via a runtime bitmask — real architectural evidence for planned multi-display support, independent of and stronger than the earlier `VDC50`/`VDC51` argument — but the mask itself is a runtime-only value (blank in the static image, same signature as `kernel_start`'s own mystery task), so whether more than one display is ever actually active needs live hardware, not more static reading. Also confirmed the 960×552 pixmap surface specifically is plain memory with no path to this display-attach mechanism at all. See history's final session for the full trace. |
 | `FUN_200aa5d4` (`0x200aa5c8`) | `0x2019890c` | `bmp_capture_task` | **-1** | 0x1000 | ✅ **fully resolved** — the BMP screen-capture-to-SD-card feature (real `BITMAPFILEHEADER`/`BITMAPINFOHEADER` construction). ~~🔎 New lead, 2026-08-31: `"DAT"`/`"BMP"`/`"PNG"` tag table at `0x200ba820`-`2b`, plausibly a capture-format selector for this feature~~ — **retracted, same day, after actually decompiling the neighboring functions**: they check filenames against `"TXT"`/`"HTM"` and `"."`/`".."` instead, nothing to do with `bmp_capture_task` at all — see `notes/kernel-rtos-history.md`'s "Following up on the bookmark-cleanup fixes" section for what that cluster actually is (a shared SD-card directory-listing/filename-dedup helper, more likely tied to `rtty_decode_log_poll_task`) |
 | `FUN_200b995c` (`0x200b999c`) | `0x201988ac` | `sdcard_file_rpc_dispatch_task` (renamed **twice**: `task_probe_200b9c00` → `civ_command_dispatch_task` (wrong guess) → `sdcard_file_rpc_dispatch_task`, see history's "civ_command_dispatch_task retraction" section) | 1 (highest priority in the catalog) | 0x1800 | ✅ **fully resolved, then corrected** — **not** CI-V; a generic internal SD-card file-access RPC service (open/read/write/close/rename/list), dispatched through a function-pointer table by command ID. **Independently corroborated dynamically, 2026-09-08**: forcing a call into `firmware_update_main` over GDB (`qemu-machine/`'s QEMU port) traced real execution into exactly this task's own posting mechanism (`file_rpc_post_command`) — confirms this static identification from the running-code side too. Whether this task itself ever actually gets scheduled to consume that posted command, against a hand-hijacked (not properly kernel-created) calling context, is the open question that dynamic-testing thread left off on — see `qemu-machine/README.md`'s "Forcing `firmware_update_main` directly" section |
-| *(genuine static-analysis dead end — see status)* | `0x20361318` | `sys_monitor_task_entry` (`0x200b94e8`) | 3 | 0x800 | ✅ **fully resolved** (2026-08-30) — registers two event handlers now confirmed to be **full FreeRTOS context-switches** (`irq_context_switch_id0`/`id86`, structurally identical to `swi_handler`'s own scheduler logic — a hardware-IRQ-triggered entry point into the same mechanism `SWI(0)` provides for software-triggered reschedules), then executes a one-time `SWI(1)` into `enable_mmu_caches_branch_predictor` (invalidates TLB/I-cache/D-cache/branch-predictor, then enables all three via `SCTLR` — the boot-time-to-running cache/MMU transition), then tail-calls `sys_monitor_task_loop` (`select_active_slot_resources` + `FUN_2002b29c`, forever). Resolving these three callees needed the project's known ARM/Thumb disassembly-context bug fixed by the user at all three addresses. **What remains open**: the `itron_act_tsk` call site activating this task (descriptor `0x20361318`) — re-confirmed via a fresh literal-byte search as a genuine, permanent static-analysis dead end, the same "runtime-populated, needs live JTAG" signature as `kernel_start`'s own mystery task |
+| `kernel_start`, see above (this is the load image of the same descriptor) | `0x20361318` | `sys_monitor_task_entry` (`0x200b94e8`) | 3 | 0x800 | ✅ **fully resolved** (2026-08-30) — registers two event handlers now confirmed to be **full kernel task switches** (RTX's `PendSV_Handler` and `OS_Tick_Handler`) (`irq_context_switch_id0`/`id86`, structurally identical to `swi_handler`'s own scheduler logic — a hardware-IRQ-triggered entry point into the same mechanism `SWI(0)` provides for software-triggered reschedules), then executes a one-time `SWI(1)` into `enable_mmu_caches_branch_predictor` (invalidates TLB/I-cache/D-cache/branch-predictor, then enables all three via `SCTLR` — the boot-time-to-running cache/MMU transition), then tail-calls `sys_monitor_task_loop` (`select_active_slot_resources` + `FUN_2002b29c`, forever). Resolving these three callees needed the project's known ARM/Thumb disassembly-context bug fixed by the user at all three addresses. **What remains open**: the `itron_act_tsk` call site activating this task (descriptor `0x20361318`) — re-confirmed via a fresh literal-byte search as a genuine, permanent static-analysis dead end, the same "runtime-populated, needs live JTAG" signature as `kernel_start`'s own mystery task |
 
-**Bottom line, as of the latest session that touched this catalog**: every task in the table has a real,
-disassembly-confirmed body (no task still shows garbage/unexamined code). Exactly two identities remain
-genuinely open — `kernel_start`'s own mystery task (`0x203907c4`, a thoroughly reconfirmed static-analysis
-dead end: no writer anywhere in the compiled image, needs live JTAG) and `thunk_FUN_2007ea68`'s dynamically
-activated task (mechanism fully traced; the peripheral it serves is not yet identified — confirmed **not**
-USB, and now has a well-evidenced but not register-level-confirmed new hypothesis: a 2D/vector-graphics
-rendering resource, see the table row above; a follow-up "external monitor" theory, prompted by a sibling
-model — IC-7610 — reportedly having a DVI output via a separate sub-CPU, was tested and only partially
-supported: the actual "connect" gate traced to a plain software resource-allocation check, not a hardware/
-GPIO detect, so this is more likely the shared graphics middleware's generic resource-acquire terminology
-running identically on every product that uses it, not evidence of an IC-7300-specific external connector;
-see history for the full trace). **Correction (2026-08-30)**: this bottom line previously claimed the
-triage was complete at this point — wrong. `rtty_decode_log_poll_task` (renamed from
-`periodic_poll_task_20014384`) had been marked "confirmed" on body-shape alone, but its actual
-sample/store call was never chased, and its still-generic name should have flagged it as an
-oversight. It's now resolved too (see its table row above) — every task in the catalog genuinely
-has a fully-characterized body now. **One more nuance, same day**: `first_task_entry` was looked at
-again too, at the user's prompt — its "generic message-dispatch loop" description undersold real
-depth underneath (genuine FreeRTOS/ITRON-shaped scheduler-internal bookkeeping, not an application
-feature), but that depth doesn't resolve into a nameable *purpose* the way the other tasks did, and
-along the way corrected a specific wrong claim from the 24th session (see its table row above). So
-the honest final count: every task has a resolved, characterized body; all but three have a clean,
-nameable real-world purpose; `kernel_start`'s own descriptor and `thunk_FUN_2007ea68`'s peripheral
-identity remain genuine static-analysis dead ends needing live JTAG; `first_task_entry` is
-genuinely kernel-internal machinery rather than an unresolved mystery — a different, third category,
-not a loose end.
+**Bottom line** (2026-12-31): all 11 tasks are known, see the table at the top. `itron_act_tsk` is `osThreadCreate`. The caller column shows where each one is created.
 
 ## `sd_menu_dispatch_task`'s command dispatch, byte-verified — a clean custom-app injection point (2026-09-25)
 

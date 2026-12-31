@@ -3020,3 +3020,175 @@ more static-analysis effort deriving something a datasheet states directly.
 Ghidra state: 4 further renames/comments (`frontpanel_mcu_release_reset` renamed; `ext_irq6_
 config_init`, `ext_irq1_config_init`, `FUN_200605fc` plate comments updated with the confirmed
 findings), saved.
+
+## 2026-12-31: the kernel is Keil RTX, not FreeRTOS
+
+Found while naming the unnamed functions that ran in the emulator. The FreeRTOS identification (moved here from kernel-rtos.md, below) rested on things any kernel on this
+chip shares: the interrupt controller's addresses, saving the floating point registers only when used, the order save, switch, restore, and the constant 0x10 for User mode. Nothing in it was
+specific to FreeRTOS, and the differences were put down to Icom changes ("unprivileged user-mode tasks", "per-task memory isolation"). Both are plain RTX: the mode check is
+in every RTX API function, and the Context ID write is in its task switch. The tasks don't even run unprivileged. "Lower priority number is more urgent" (task-model.md)
+was wrong as well.
+
+### Moved from kernel-rtos.md (outdated)
+
+#### Confirmed: a real, ITRON-shaped preemptive kernel
+
+- **Call convention**: kernel calls check the caller's current ARM mode
+  (`get_cpsr_mode`, `0x20184bb8` — `mrs r0,cpsr; and r0,r0,#0x1f`). If in
+  User mode (`0x10`), trap via `software_interrupt(0)`; if already in a
+  privileged mode, call the kernel function directly — skips trap overhead
+  for kernel-to-kernel calls. Every traced wrapper (`itron_act_tsk` and
+  its siblings) follows this exact pattern.
+- **SWI(0) is the general kernel-call trap.** A separate SWI-immediate
+  indexed table exists (base+bound both resolve through
+  `0x20184850`, `*(uint*)0x20184850 == 1`) but has only **one** real
+  entry (`0x200b940c`) — a narrow special case, not the main mechanism.
+  Almost everything goes through SWI #0, which internally decides the
+  actual operation some other way (not yet pinned down — likely a
+  function-code value passed in a register/stack slot before the trap).
+- **`swi_handler` (`0x20005050`+8*4... entry at `0x200056dc`,
+  ARM-mode — see below) implements a full context switch**, not just a
+  syscall dispatch:
+  - Compares a pointer pair at `0x20005954` (current vs. next task
+    context — a scheduler ready-queue pointer pair)
+  - `coproc_moveto_Context_ID(...)` — writes ARM CP15's Context ID
+    (ASID) register — **confirms per-task memory-context tagging**, i.e.
+    genuine preemptive multitasking with MMU-level task isolation, not a
+    cooperative/single-context loop
+  - Reads/masks/writes `Coprocessor_Access_Control` around the VFP/NEON
+    enable bits (`0xf00000` = CP10/CP11) — **lazy FPU context save**:
+    only saves VFP state if the outgoing task actually used it
+  - Ends with an indirect call through the new task's saved context —
+    the actual switch-to-next-task jump
+- Confirms exception vectors execute in ARM state even where Thumb code
+  exists elsewhere in the binary (architectural guarantee, not
+  implementation choice) — relevant if more vector-adjacent code needs
+  the same ARM-vs-Thumb disassembly-context fix `reset_handler` and
+  `swi_handler` both needed (see [[base-loader]]).
+
+#### RTOS identity: CONFIRMED — FreeRTOS, Renesas RZ/A1H port, with real customizations
+
+Resolved by direct comparison against
+`scratch/r01an5093ej0170-rza1-swpkg/` (Renesas application note
+R01AN5093, "RZ/A1H Software Package"), which bundles a full FreeRTOS
+port at `gcc/RZA1H_SoftwarePackage/RZA1H_Sample/src/freertos/portable/gcc/arm_ca9_rza1h/`
+(`portasm.S`, `port.c`, `portmacro.h`). Multiple independent, exact
+matches against our decompiled `swi_handler`:
+
+- **GIC register addresses**: the port's `INTC_ICCIAR_ADDR = 0xE820200C`
+  / `INTC_ICCEOIR_ADDR = 0xE8202010` fall exactly inside the
+  `0xE8200000`–`0xE822FFFF` I/O region already in [[memory-map]].
+- **Lazy FPU/VFP save**: the port's `ulPortTaskHasFPUContext`-gated
+  `VPUSH{D0-D15}`/`VPUSH{D16-D31}`/`FMRXNE FPSCR` sequence matches our
+  handler's `Coprocessor_Access_Control`-gated VFP save exactly.
+- **Overall shape**: `portSAVE_CONTEXT` → `vTaskSwitchContext()` →
+  `portRESTORE_CONTEXT` matches our handler's structure (compare
+  current-vs-next TCB pointer, then jump into the new task).
+- **`portAPSR_USER_MODE == 0x10`** in `port.c` is the exact constant
+  `get_cpsr_mode`'s callers compare against.
+
+**Icom customization identified, not stock behavior:** in the reference
+port, the `0x10`/User-mode check happens exactly once, as a startup
+assertion in `xPortStartScheduler()` (`configASSERT(ulAPSR !=
+portAPSR_USER_MODE)`) — ordinary FreeRTOS API calls (`xQueueSend`,
+`vTaskDelay`, etc.) are plain C function calls, no trap involved. Our
+firmware instead repeats the "check mode, `SWI(0)` if User /
+call-direct if privileged" pattern across multiple distinct wrapper
+functions (`itron_act_tsk` and its siblings — misleading names now,
+kept for continuity, should probably be renamed once the real FreeRTOS
+task-API correspondence is confirmed). Combined with the
+`coproc_moveto_Context_ID` (ASID) tagging found in `swi_handler`, which
+the stock port also doesn't do: **Icom appears to have extended this
+base port with real unprivileged user-mode task support and per-task
+MMU memory-context isolation** — a genuine, non-trivial modification
+beyond the Renesas reference sample, not something to assume away.
+
+**Version caveat — the bundled package is newer than what Icom likely
+used.** `scratch/r01an5093ej0170-rza1-swpkg/` (from
+https://www.renesas.com/en/software-tool/rza1h-freertos-software-package)
+bundles **FreeRTOS Kernel v10.6.1** (`manifest.yml`/`History.txt`,
+released August 2023). The IC-7300 first shipped ~2016, roughly 7 years
+earlier — likely built against FreeRTOS ~8.x/9.x for this port, not
+v10.6.x. Concretely: `History.txt` shows v10.6.0 (July 2023) introduced a
+"new MPU wrapper" with opaque kernel-object handles, **task context saved
+in the TCB instead of on the task's own stack**, and syscalls running on
+a **separate privileged-only stack**. Our `swi_handler` does none of
+that — it pushes context onto the *current* stack, the older/classic
+`portSAVE_CONTEXT` style — which is actually corroborating evidence
+Icom's build predates that overhaul, not a reason to doubt the match.
+**Trust the stable, hardware-fixed and long-unchanged parts of this
+comparison (GIC addresses, overall save/switch/restore shape, VFP lazy
+save) — don't assume exact struct layouts/handle representations match
+without finding an older, contemporaneous package.**
+
+Now that the base is identified, `scratch/r01an5093ej0170-rza1-swpkg/`'s
+`tasks.c`/`queue.c`/`semphr.h`/etc. give real FreeRTOS symbol names and
+struct layouts to match against — much faster than guessing from
+scratch. Worth re-deriving `PTR_DAT_20005954`'s exact role (currently
+read as a pointer *pair*, whereas stock `pxCurrentTCB` is a single
+pointer — possibly Icom added a small before/after snapshot struct
+around the `vTaskSwitchContext()` call) before renaming further kernel
+globals, rather than assuming a 1:1 stock layout.
+
+#### Retracted: RTOS not found by name via string search
+
+An early whole-`body.bin` string search for `TOPPERS`/`ITRON`/`T-Kernel`/`TRON`/`eSOL` found zero hits (all
+`Copyright`/`kernel` string hits were unrelated font-library false positives) — superseded once the direct
+FreeRTOS source comparison above confirmed the RTOS identity. The one reusable finding from that search:
+`"RENESAS RZ/A1 SD Driver Ver4.01"` at `0x201812e0`, the versioned SD-card driver behind the SD-card update
+flow ([[firmware-update]]). Full search log and detail in the history file.
+
+#### Open questions
+1. ~~How SWI(0) actually selects which kernel operation to run~~ —
+   resolved: it isn't a syscall-number dispatch at all, `SWI(0)` is
+   FreeRTOS's yield/reschedule trap. The `itron_act_tsk`-named wrappers
+   are Icom's own "elevate to privileged mode, call this FreeRTOS API
+   function directly" trampolines, not per-syscall dispatch — rename
+   candidates once individual wrapped APIs are identified.
+2. ~~Whether the Renesas RZ/A1 BSP/FIT package reveals the bundled
+   RTOS~~ — resolved, see above: FreeRTOS, confirmed by direct source
+   comparison.
+3. ~~No static task list recoverable~~ — **partially resolved, 23rd session**: a static list of task
+   *activation call sites* (not TCBs) IS recoverable, via `itron_act_tsk`'s 11 direct call sites (see the
+   "Living reference: full boot-time task catalog" section below) — this is a different, more useful list
+   than the originally-envisioned TCB search, though the *TCBs themselves* remain runtime-populated as
+   originally found (`0x203907c4` still blank/`0xff` in the static image).
+4. New: confirm `PTR_DAT_20005954`'s exact role/layout against
+   `pxCurrentTCB`'s real usage in `tasks.c` before renaming further
+   kernel globals — see "RTOS identity" section above.
+5. New: `itron_act_tsk` and siblings are misleadingly named now that
+   ITRON isn't the right frame — worth renaming once each one's wrapped
+   FreeRTOS API is identified by comparing call-site argument shapes
+   against `task.h`/`queue.h`/`semphr.h` signatures.
+
+*(Later sessions accumulated more open items than are listed here — `kernel_start`'s own mystery task,
+`thunk_FUN_2007ea68`'s peripheral identity, the SCIF1 turnaround/service-mode triggers, etc. See the
+"Session handoff" sections in the history file for the fuller, more current running list.)*
+
+
+**Bottom line, as of the latest session that touched this catalog**: every task in the table has a real,
+disassembly-confirmed body (no task still shows garbage/unexamined code). Exactly two identities remain
+genuinely open — `kernel_start`'s own mystery task (`0x203907c4`, a thoroughly reconfirmed static-analysis
+dead end: no writer anywhere in the compiled image, needs live JTAG) and `thunk_FUN_2007ea68`'s dynamically
+activated task (mechanism fully traced; the peripheral it serves is not yet identified — confirmed **not**
+USB, and now has a well-evidenced but not register-level-confirmed new hypothesis: a 2D/vector-graphics
+rendering resource, see the table row above; a follow-up "external monitor" theory, prompted by a sibling
+model — IC-7610 — reportedly having a DVI output via a separate sub-CPU, was tested and only partially
+supported: the actual "connect" gate traced to a plain software resource-allocation check, not a hardware/
+GPIO detect, so this is more likely the shared graphics middleware's generic resource-acquire terminology
+running identically on every product that uses it, not evidence of an IC-7300-specific external connector;
+see history for the full trace). **Correction (2026-08-30)**: this bottom line previously claimed the
+triage was complete at this point — wrong. `rtty_decode_log_poll_task` (renamed from
+`periodic_poll_task_20014384`) had been marked "confirmed" on body-shape alone, but its actual
+sample/store call was never chased, and its still-generic name should have flagged it as an
+oversight. It's now resolved too (see its table row above) — every task in the catalog genuinely
+has a fully-characterized body now. **One more nuance, same day**: `first_task_entry` was looked at
+again too, at the user's prompt — its "generic message-dispatch loop" description undersold real
+depth underneath (genuine FreeRTOS/ITRON-shaped scheduler-internal bookkeeping, not an application
+feature), but that depth doesn't resolve into a nameable *purpose* the way the other tasks did, and
+along the way corrected a specific wrong claim from the 24th session (see its table row above). So
+the honest final count: every task has a resolved, characterized body; all but three have a clean,
+nameable real-world purpose; `kernel_start`'s own descriptor and `thunk_FUN_2007ea68`'s peripheral
+identity remain genuine static-analysis dead ends needing live JTAG; `first_task_entry` is
+genuinely kernel-internal machinery rather than an unresolved mystery — a different, third category,
+not a loose end.

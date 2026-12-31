@@ -29,9 +29,8 @@ live-tested in the emulator.
 
 ## Main firmware — deeply mapped
 
-- Kernel identified as FreeRTOS (Renesas RZ/A1H port with real Icom customizations); the full
-  boot-time RTOS task catalog is resolved — every task has a known body/purpose except two confirmed
-  JTAG-only dead ends ([kernel-rtos.md](kernel-rtos.md)).
+- Kernel is Keil RTX (CMSIS-RTOS v1), which is open source; the earlier FreeRTOS identification was wrong. All 11
+  tasks are known, they run privileged and without memory protection ([kernel-rtos.md](kernel-rtos.md)).
 - CI-V transport and the real 43-entry command dispatcher fully traced, including one genuine
   undocumented command (`0x2A`/`0x01`, gates the antenna-tuner engage hardware); real service/factory
   mode fully decoded end to end ([kernel-rtos.md](kernel-rtos.md)).
@@ -47,7 +46,8 @@ live-tested in the emulator.
   ([hardware-debug-access.md](hardware-debug-access.md)).
 - RZ/A1H peripheral SVD imported into Ghidra (70 peripherals, real register names/structs).
 - Coverage measured 2026-12-31: a quarter of Icom's own code is named or noted; the 1,000 functions missing in Ghidra were added, and about 100 of Icom's
-  functions have no caller ([code-coverage.md](code-coverage.md))
+  functions have no caller. Of the functions that ran in the emulator without a name, 303 of 1,453 are named now, with 48 variables, in
+  [main_142.tsv](../tools/symbols/main_142.tsv) ([code-coverage.md](code-coverage.md))
 
 ## Multi-CPU images
 

@@ -6,17 +6,16 @@ app's own descriptor would get placed somewhere the scheduler reads it — that'
 
 All addresses below verified against the live Ghidra project (`body.bin`) 2026-08-30.
 
-## ✅ Task activation: `itron_act_tsk`
+## ✅ Task activation: `osThreadCreate` (old name `itron_act_tsk`)
 
-**`itron_act_tsk`** (`0x20187044`, verified) is the trampoline every known boot-time task goes through.
-Checks current ARM mode (`get_cpsr_mode`) — if in User mode, traps via `SWI(0)`; if already privileged,
-calls the real FreeRTOS task-creation API directly. Takes a 16-byte descriptor:
+The kernel is Keil RTX, CMSIS-RTOS v1 (`notes/kernel-rtos.md`), so the public CMSIS-RTOS documentation applies.
+**`osThreadCreate`** (`0x20187044`) creates every task. It must not be called from an interrupt. It takes RTX's `osThreadDef_t` and one argument for the task:
 
 ```
 struct task_descriptor {
     void  *entry_point;   // +0x00
     int    priority;      // +0x04
-    int    flags;         // +0x08 (role/meaning not decoded)
+    int    instances;     // +0x08 (always 1)
     size_t stack_size;     // +0x0c
 };
 ```
@@ -30,36 +29,19 @@ A few, for concrete shape reference:
 | `voice_recording_file_task` | `0x20016800` | 1 | `0x2000` |
 | `sd_menu_dispatch_task` | `0x2002784c` | 0 | `0x1800` |
 | `spectrum_scope_fft_task` | `0x201988ec` | -2 | `0x400` |
-| `sdcard_file_rpc_dispatch_task` | `0x201988ac` | 1 (highest in catalog) | `0x1800` |
+| `sdcard_file_rpc_dispatch_task` | `0x201988ac` | 1 | `0x1800` |
 
-Lower numeric priority values run more urgently (`-2` outranks `0`/`1`) — inferred from the catalog, not an
-independently confirmed FreeRTOS-priority-scale fact.
+A higher number is more urgent, from -3 (idle) to 3 (realtime); the main program runs at 3. (An earlier version of this page said the opposite.)
 
-## 🔎 Open: does a *new* task need special ASID/MMU handling?
+**No free place**: the pool holds 11 tasks and the firmware uses all 11, so a further `osThreadCreate` returns 0 🟢 (from the live task table and
+the pool size; not tried). The loader avoids this by running apps as a coroutine inside the UI task.
 
-Confirmed real Icom customization on top of stock FreeRTOS: unprivileged user-mode tasks with **per-task
-ASID/MMU isolation** — `swi_handler`'s context switch calls `coproc_moveto_Context_ID`, tagging ARM CP15's
-Context ID register per task (`notes/kernel-rtos.md`'s RTOS-identity section). Every catalogued task reaches
-shared subsystems (SCIF drivers, the graphics stack, the SD filesystem) through established call paths from
-inside this isolation model. **Not yet confirmed**: whether a task created through the ordinary
-`itron_act_tsk` mechanism just inherits working access to those subsystems, or whether some additional
-step (a specific ASID assignment, a syscall-style trampoline) is needed first. This is the single highest-
-priority open question for this file — it affects every app equally, regardless of what the app actually
-does once running.
+## ✅ No special privilege or memory handling
+
+Tasks run privileged and share one memory map; the task switch only writes the task number to the Context ID register, as stock RTX does
+(2026-12-31, seen live in the emulator). A task can call every firmware function and reach every register.
 
 ## ✅ Task-local timing
 
-FreeRTOS tick/delay primitives are available as-is — matched directly against the real, locally-available
-Renesas `R01AN5093` FreeRTOS source (`scratch/r01an5093ej0170-rza1-swpkg/`, see `notes/kernel-rtos.md`).
-No additional research needed for basic periodic-task / game-loop timing. **Caveat**: the bundled reference
-package is FreeRTOS v10.6.1 (2023); the IC-7300's actual build is almost certainly older (~8.x/9.x, given
-a ~2016 ship date) — trust the stable, hardware-fixed parts of the comparison (GIC addresses, save/switch/
-restore shape), not exact struct layouts, until an older contemporaneous package is found.
-
-## Naming caveat
-
-`itron_act_tsk` and its sibling wrapper functions are named for continuity with an early (and since-
-retracted) ITRON hypothesis — they're actually "elevate to privileged mode, call this FreeRTOS API function
-directly" trampolines. The name predates the FreeRTOS identification and is kept only because renaming
-every wrapper to its real FreeRTOS API equivalent hasn't been done yet (`notes/kernel-rtos.md`'s open
-questions #1/#5).
+`osDelay` (0x20186D0C) waits a number of milliseconds; the tick is 1 ms. Semaphores, message queues, signals and timers are there too. Addresses
+for 1.42 are in [main_142.tsv](../../tools/symbols/main_142.tsv).
