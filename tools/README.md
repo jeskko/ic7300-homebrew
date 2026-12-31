@@ -172,7 +172,9 @@ repeating data as `arm`/`thumb` code — don't trust its labels at face value ov
 without an independent check. Combined with the bookmark sweep and the direct-boundary sweep above,
 **this closes out ARM/Thumb-bug-hunting across the entire currently-analyzed image** — no known-broken
 address exists anywhere in it. **Wrong, corrected 2026-12-31**: a comparison with executed code found about 60 spots of ARM
-code stored as Thumb, the largest at `0x2006dba4` ([code-coverage.md](../notes/code-coverage.md)). Re-open only if newly-analyzed code (a region Ghidra hasn't touched yet)
+code stored as Thumb, the largest at `0x2006dba4`. They are repaired with `ghidra_scripts/RepairCoverage.java`, which also adds functions that are only reached
+through pointer tables ([code-coverage.md](../notes/code-coverage.md)). And `0x20056fd4`, named above as a spot that needs Thumb, is an ARM jump, one of a row of
+such stubs. Re-open only if newly-analyzed code (a region Ghidra hasn't touched yet)
 shows a real problem later.
 
 ## Shift-JIS / bilingual-string sweep tooling

@@ -13,21 +13,32 @@ Code runs from 0x20005000 to 0x20188BCC; everything after that is data, except s
 | Reached code | 723 KB | 753 KB |
 | Functions | about 4,680 | about 3,530 |
 | Named, or mentioned in a note | 834 (25 % of the bytes) | 122 (4 %) |
-| Code the Ghidra project hasn't decoded | 25 KB | 25 KB |
+| Not decoded in the Ghidra project before the repair below | 25 KB | 25 KB |
 | No caller found | about 100 functions, 20 KB | about 300 functions, 42 KB |
 | Executed in the five runs | 205 KB | 117 KB |
 
-## Not decoded in Ghidra
+## Repair of the Ghidra project (2026-12-31)
 
-About 50 KB, roughly 1,000 functions. Nearly all are callbacks that are only reached through a table of pointers, which Ghidra didn't follow. They
-are ordinary code: after adding them to a copy of the project, 7,932 of 8,206 functions decompiled without a warning. The rest:
+Missing were about 50 KB, 1,000 functions. Nearly all are callbacks that are only reached through a table of pointers, which Ghidra didn't follow. They
+are ordinary code. `tools/ghidra_scripts/RepairCoverage.java` added 1,000 functions and set 64 spots right (address lists in `scratch/coverage/`). Before and after:
+
+| | before | after |
+|---|---|---|
+| Functions in the project | 6,993 | 8,005 |
+| Executed instructions that weren't decoded | 1,322 | 0 |
+| Executed instructions decoded in the wrong mode | 37 | 0 |
+
+No function, name or comment was lost, and every added or changed function decompiles without bad data. Five functions got shorter because they had
+included another function's end. The state before is in `ghidra_project/backup-2026-12-31/` (not in git).
+
+In an earlier trial that decompiled everything, 7,932 of 8,206 functions gave no warning. The rest:
 
 - 146 have only the "could not recover jumptable" warning; the four largest in Icom's part are plain jumps through a pointer at the end, not lost code.
-- 127 have bad data in them, mostly tiny pieces: strings taken for code by the disassembler.
+- 127 had bad data in them: strings taken for code by the disassembler (left out of the repair), or wrong-mode spots (repaired).
 - One (0x20174CEC, 12 KB, library) didn't finish in 20 s.
 
-**Wrong mode**: about 60 spots of ARM code are stored as Thumb in the Ghidra project, so they show nonsense. The largest is the function at 0x2006DBA4
-(844 bytes); others are at 0x20007D38, 0x20035514, 0x20065BEC, 0x200665AC, 0x2005DB08 and 0x2004F748. The emulator executed 153 of these instructions, as ARM.
+**Wrong mode**: about 60 spots of ARM code were stored as Thumb, so they showed nonsense. The largest was the function at 0x2006DBA4
+(844 bytes); others were at 0x20007D38, 0x20035514, 0x20065BEC, 0x200665AC, 0x2005DB08 and 0x2004F748. The emulator executed 153 of these instructions, as ARM.
 
 ## No caller
 
