@@ -77,7 +77,9 @@ def main() -> None:
             return v
 
         a = snap()
-        emu.settle(5)
+        # The tick (32001 counts) drifts by 1 count per ms against the reader's 8000-count interrupt, so they
+        # only meet once in 8 s: a shorter wait finds corrections by luck.
+        emu.settle(9)
         b = snap()
         for name, x, y in (("interrupt", a[0], b[0]), ("main loop", a[1], b[1])):
             print(f"     {name}: {y[0] - x[0]} readings, largest step {y[3] / HZ * 1e3:.2f} ms")

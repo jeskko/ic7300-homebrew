@@ -31,7 +31,8 @@ Read on 2026-12-31, second search the same day (their README files, and the sour
 
 ## Emulators compared (IC-7300)
 
-Read 2026-12-31 from their source and README files; **none was built or run here**, so speeds and test results are their claims.
+Read 2026-12-31 from their source and README files; **none was run here**, so speeds and test results are their claims. Only icom-emu's QEMU patches were tried, with our device models ✅: 1.8 times real time instead of 0.48, and heavy SD mounts in 4-6 s
+([README-history.md](../qemu-machine/README-history.md)).
 
 | | Better than ours | Missing against ours |
 |---|---|---|

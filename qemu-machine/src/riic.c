@@ -110,7 +110,6 @@
 #include "hw/i2c/i2c.h"
 #include "hw/nvram/eeprom_at24c.h"
 #include "qemu/log.h"
-#include "qemu/main-loop.h" /* QEMUBH -- see riic_ti_offer_bh()'s own comment */
 #include "qemu/module.h"
 #include "qemu/timer.h" /* qemu_clock_get_ns()/QEMU_CLOCK_VIRTUAL -- see
                           * EEPROM_WRITE_CYCLE_NS's own comment */
@@ -253,9 +252,8 @@ struct RZA1HRiicState {
      * immediate `qemu_irq_lower()` calls) stays synchronous -- those are internal/superseded-
      * signal transitions, not new events a real driver would need real time to observe. */
     ptimer_state *event_timer;
-    QEMUBH *ti_offer_bh; /* see riic_ti_offer_bh()'s own comment */
     int pending_irq; /* -1 = idle */
-    bool pending_irq_conditional; /* see riic_schedule_irq_conditional()'s own comment -- governs
+    bool pending_irq_conditional; /* see riic_offer_ti_in_callback()'s own comment -- governs
                                     * the write-data-loop's TEI-then-conditional-TI chaining in
                                     * riic_event_fire() (2026-09-10, the real write-data-loop
                                     * protocol this project's own EEPROM differential test found
@@ -446,7 +444,7 @@ static void riic_schedule_irq_delay(RZA1HRiicState *s, int irq_idx, uint64_t del
     s->pending_irq = irq_idx;
     s->pending_irq_conditional = false; /* any plain (non-conditional) schedule call clears a
                                           * stale conditional flag from an earlier chain -- see
-                                          * riic_schedule_irq_conditional()'s own comment. */
+                                          * riic_offer_ti_in_callback()'s own comment. */
     ptimer_transaction_begin(s->event_timer);
     ptimer_set_count(s->event_timer, delay_ns);
     ptimer_run(s->event_timer, 1); /* oneshot */
@@ -461,7 +459,7 @@ static void riic_schedule_irq(RZA1HRiicState *s, int irq_idx)
     riic_schedule_irq_delay(s, irq_idx, riic_byte_time_ns(s));
 }
 
-/* Schedules `irq_idx` exactly like riic_schedule_irq(), but marks it "conditional": when the
+/* Schedules a TI like riic_schedule_irq(), but marks it "conditional": when the
  * timer fires, riic_event_fire() only actually raises it if the channel is still in
  * RIIC_WAIT_RESTART at that moment. This is the real hardware TDRE/TEND relationship, discretely
  * approximated (2026-09-10, decompiled from FUN_2001dcc4/FUN_2001da80/FUN_2001db50 -- the real
@@ -475,42 +473,19 @@ static void riic_schedule_irq(RZA1HRiicState *s, int irq_idx)
  * write responds by writing DRT again (see the RIIC_WAIT_RESTART case in rza1h_riic_write()),
  * which re-arms the exact same TEI-then-conditional-TI chain for the next byte -- this is what
  * lets a write of any length (0 or more data bytes) drain correctly without this device needing
- * to know the real byte count firmware itself is tracking. */
-static void riic_schedule_irq_conditional(RZA1HRiicState *s, int irq_idx)
+ * to know the real byte count firmware itself is tracking.
+ *
+ * Only for riic_event_fire(), the ptimer's callback: ptimer.c has already opened the transaction
+ * there, and a second begin asserts. That is why this went through a QEMUBH until 2026-12-31. The
+ * bottom half ran whenever the host's main loop got to it. If that was after the guest had
+ * finished this transfer and started the next, it replaced the event the new transfer was waiting
+ * for and the bus hung: up to a quarter of the boots with a faster QEMU, blank screen. */
+static void riic_offer_ti_in_callback(RZA1HRiicState *s)
 {
-    riic_schedule_irq(s, irq_idx);
+    s->pending_irq = IRQ_TI;
     s->pending_irq_conditional = true;
-}
-
-/* Bottom half that actually arms the conditional-TI follow-up (see
- * riic_schedule_irq_conditional()'s own comment). Required, not just style: riic_event_fire()
- * (below) is itself `s->event_timer`'s ptimer callback, invoked by ptimer.c's own internals
- * while that ptimer is already mid-transaction (confirmed live, 2026-09-10 -- calling
- * riic_schedule_irq_conditional() directly from riic_event_fire() hit
- * `ptimer_transaction_begin: Assertion '!s->in_transaction' failed` immediately on a real boot).
- * ptimer.c's own `ptimer_trigger()` comment says exactly this: "Use a bottom-half routine to
- * avoid reentrancy issues." Scheduling here instead runs the follow-up after the current
- * callback (and its transaction) has fully unwound. */
-static void riic_ti_offer_bh(void *opaque)
-{
-    RZA1HRiicState *s = RZA1H_RIIC(opaque);
-
-    /* Real, live-confirmed bug (2026-09-10): a BH runs asynchronously, at some indeterminate
-     * later point relative to the guest -- by the time this actually executes, the guest may
-     * have ALREADY responded to the TEI that scheduled it (e.g. a genuine CR2=RS for a real
-     * read, which itself calls riic_schedule_irq_delay() for the real restart's own STI). Since
-     * this device has only one pending-timer slot in flight at a time (by design, see
-     * riic_schedule_irq_delay()'s own comment), an unconditional schedule here would silently
-     * clobber that already-in-flight, now-load-bearing STI request with a stale, no-longer-
-     * relevant TI offer -- confirmed live: this exact race stalled every read transaction's own
-     * restart, parking the whole channel (and, transitively, the boot the ring-overflow trap
-     * itself depends on) in an idle WFE loop within under a second of dense scan activity,
-     * instead of the many further seconds of normal traffic every prior session observed. Fixed
-     * by re-checking phase here too, not just at riic_event_fire()'s own raise-time check. */
-    if (s->phase != RIIC_WAIT_RESTART) {
-        return;
-    }
-    riic_schedule_irq_conditional(s, IRQ_TI);
+    ptimer_set_count(s->event_timer, riic_byte_time_ns(s));
+    ptimer_run(s->event_timer, 1); /* oneshot */
 }
 
 static void riic_event_fire(void *opaque)
@@ -527,12 +502,11 @@ static void riic_event_fire(void *opaque)
     if (conditional && s->phase != RIIC_WAIT_RESTART) {
         return; /* the offer this event represents is moot -- the guest has already moved the
                  * transaction on (a real CR2=RS/SP write), see this function's own doc comment
-                 * on riic_schedule_irq_conditional() above. */
+                 * on riic_offer_ti_in_callback() above. */
     }
     qemu_irq_raise(s->irq[idx]);
     if (idx == IRQ_TEI && s->phase == RIIC_WAIT_RESTART) {
-        qemu_bh_schedule(s->ti_offer_bh); /* see riic_ti_offer_bh()'s own comment on why this
-                                            * can't be a direct call from here. */
+        riic_offer_ti_in_callback(s);
     }
 }
 
@@ -626,7 +600,7 @@ static void rza1h_riic_write(void *opaque, hwaddr offset, uint64_t value,
                                                * CR2 write after TEND
                                                * auto-clears it */
             qemu_irq_lower(s->irq[IRQ_TI]); /* 2026-09-10: a conditional TI offer (see
-                                              * riic_schedule_irq_conditional()) may currently be
+                                              * riic_offer_ti_in_callback()) may currently be
                                               * asserted too -- the guest chose to respond with
                                               * this restart instead of another DRT write, so
                                               * clear it defensively; riic_event_fire()'s own
@@ -818,7 +792,7 @@ static void rza1h_riic_write(void *opaque, hwaddr offset, uint64_t value,
              * fired from this phase -- that's what lets a genuine write see its own first
              * "ready for data" offer without this device needing to know in advance whether a
              * restart or write-data is coming next (2026-09-10 addition -- see
-             * riic_schedule_irq_conditional()'s own comment for the full derivation). */
+             * riic_offer_ti_in_callback()'s own comment for the full derivation). */
             s->sr2 |= SR2_TEND; /* 2026-09-20 -- see SR2_TEND's own comment; set here so the
                                   * guest's own real SR2-clearing TEI-ISR write has something
                                   * real to clear. */
@@ -826,7 +800,7 @@ static void rza1h_riic_write(void *opaque, hwaddr offset, uint64_t value,
             break;
         case RIIC_WAIT_RESTART:
             /* A further DRT write here (not CR2=RS/SP) is a genuine write-data byte -- see
-             * riic_schedule_irq_conditional()'s own comment and README.md's Status section
+             * riic_offer_ti_in_callback()'s own comment and README.md's Status section
              * (decompiled FUN_2001dcc4/FUN_2001da80/FUN_2001db50, 2026-09-10: the real write-
              * data-loop protocol this project's own EEPROM differential test found was never
              * implemented -- every write silently dropped its data before this). Lower both TI
@@ -998,8 +972,6 @@ static void rza1h_riic_realize(DeviceState *dev, Error **errp)
     } else if (s->channel == 1) {
         i2c_slave_create_simple(s->eeprom_bus, "rx8803", RIIC1_RTC_I2C_ADDR);
     }
-
-    s->ti_offer_bh = qemu_bh_new(riic_ti_offer_bh, s);
 
     s->event_timer = ptimer_init(riic_event_fire, s,
                                  PTIMER_POLICY_NO_IMMEDIATE_TRIGGER |

@@ -84,10 +84,10 @@ Measured with `tools/bench_boot.py`.
   voice-recorder stop routine writes through a NULL pointer on card insert, which used to be a
   fatal abort), and SD_INFO1.INFO7 = 1 means *writable* to this firmware.
   **Known issue:** under `-icount` (either pacing) a heavy mount — one that scans the whole FAT,
-  e.g. a card that already has the folder tree — stalls at a random point: the guest idles in
-  WFE (a real halt in QEMU 11) waiting for an SD event, and QEMU's icount idle warp stops
-  delivering the device's timer expiry promptly. Without `-icount` the same card mounts and
-  works fully. So use `--icount off` for SD work until this is fixed.
+  e.g. a card that already has the folder tree — is so slow that it looks hung: about 2 ms of
+  emulated time per 5 s, 480 of 1013 blocks after 80 s (measured 2026-12-31; it isn't a halt, as
+  this page said before). Without `-icount` the same card mounts within 15 s. So use
+  `--icount off` for SD work. icom-emu's QEMU patches cure it: 4–6 s, see README-history.md.
 - **The firmware's own SD-card updater works end to end** (2026-09-25): SET > SD Card >
   Firmware Update on a card holding a repacked container (`tools/icom_fw` + `build_sdcard.py`)
   runs the stock updater — MD5 check, slot-B erase/program, active-slot marker, "Firmware
@@ -253,7 +253,7 @@ system-tick fix that took boot from 97 s to 8 s wall.
 
 **Open:**
 1. **Phase 0 on real hardware** — the firmware's own SD updater installs and boots a modified
-   image in the emulator (see Status); the `-icount` stall on heavy SD mounts is still open.
+   image in the emulator (see Status); the very slow heavy SD mount under `-icount` is still open.
 2. The CI-V `27 00` scope-waveform output and fixed-mode (VFO-offset) scope behaviour are not yet
    checked against the fake FPGA.
 3. **SD card drops out during Save + Load Setting.** The firmware shows "SD Card was removed.".

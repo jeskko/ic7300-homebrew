@@ -8715,3 +8715,33 @@ So the 0.1–0.4 % lost blocks were never the firmware's. The SSTV and decoder t
 `decode_stimulus_test.py`, which had failed at the 88.5 Hz tone since the CPU coverage work, passes completely this way (RTTY, RTTY-R, all six tone cases). That failure is closed.
 
 The benchmark's reference picture was replaced: since the EEPROM image from a real All Reset the radio shows `BLANK` for the empty memory channel.
+
+## icom-emu's QEMU patches tried; a rare I2C hang found and fixed (2026-12-31)
+
+**What was tried.** All 19 QEMU patches of [icom-emu](https://github.com/OpenHamShack/icom-emu) (`91a1cd2`, `qemu/patches/`, GPL-2.0-or-later) that we don't have, on a separate copy of our QEMU 11.1.1 with our own device models. Every patch
+was read first and all apply unchanged. Not taken into this repository yet.
+
+Three builds side by side on this computer, main screen pixel-exact in all of them:
+
+| `-icount` | | Ours | Patches | Patches, LTO, no QOM cast checks |
+|---|---|---|---|---|
+| `shift=1,sleep=off` | boot, wall | 6.8 s | 3.3 s | 3.0 s |
+| | speed, idle main screen | 0.48x | 1.6x | 1.8x |
+| | CPU seconds per emulated second | 2.35 | 0.62 | 0.55 |
+| `shift=1` | boot; speed | 10.9 s; 0.30x | 7.8 s; 0.40x | 7.6 s; 0.42x |
+| off | boot; CPU | 6.6 s; 0.93 | 5.1 s; 0.77 | 4.8 s; 0.75 |
+| `shift=1,sleep=off,align=on` | speed | refused by QEMU | 1.0x, exact timing | 1.0x, exact timing |
+
+SD card with the folder tree under `shift=1,sleep=off`: ours had 480 of 1013 blocks after 80 s, patched all of them after 4-6 s. So the "stall" of 2026-09-25 was no halt, only very slow. Which patch cures it wasn't found:
+without `icount-io-tb-split` it is still cured.
+
+**The hang.** With the patches 2 to 23 % of the boots with the power key stopped at a blank screen, depending on the load. The kernel ran, but the EEPROM channel (RIIC2) waited for ever after START and the address byte. Leaving out any one of
+three patches hid it, and so did debug logging. The fault was ours: `riic.c` armed the "one more TI" offer after a TEI from a QEMU bottom half, which runs when the host's main loop gets to it. If that came after the
+firmware had begun the next transfer, it replaced the event that transfer was waiting for. The check from 2026-09-10 (`phase != RIIC_WAIT_RESTART`) caught only part of this. Now the offer is armed inside the timer's callback, at a fixed emulated
+time. We never saw the hang with our own QEMU (36 boots), but nothing ruled it out.
+
+**Checks after the fix.** Patched QEMU: 260 boots in three set-ups and 30 SD card boots, no failure; loader 93 of 93 on 1.42 and on 1.43, clock 9, SSTV 14, RTTY/CTCSS 19. Our own QEMU: 24 boots and the clock test. On both, an All Reset by the
+firmware writes an EEPROM image identical to the kept one in all 16,384 bytes.
+
+**A test that passed by luck.** `sdk/loader/test_clock.py` wants to see the clock's correction for a tick that is raised but not counted. The tick and the reader's interrupt meet only once in 8 s, and the test looked for 5 s. Now 9 s: 27 corrections with
+the patches, 55 without.
