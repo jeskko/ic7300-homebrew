@@ -285,7 +285,8 @@ firmware leaves GR3 configured but set to "show the lower layer". So:
 **Touch and keys.** `hb_touch_read()` reads the front-panel register file
 (`notes/front-panel-report.md`): tag `+0x13`, then X/Y big-endian at `+0x14/+0x16`, in
 calibrated pixels. Tag 0 means "touching", but X and Y at 9999 mean "no position", and the stock
-`touch_input_poll` then takes it as no touch; so does the SDK. `hb_key_down()` reads a key's bit from the same file
+`touch_input_poll` then takes it as no touch; so does the SDK. It ignores 0,0 too: the main CPU sets tag, X and Y to zero at
+power-on, before the panel's first report. `hb_key_down()` reads a key's bit from the same file
 (`+0x0d..+0x11`). While the app has grabbed input, `hb_input_hook` skips
 `ui_input_poll_tick`, which handles touch, the key scanner, auto-repeat and long-press. It also
 copies the live key bits into the scanner's latched shadow, so nothing held or released

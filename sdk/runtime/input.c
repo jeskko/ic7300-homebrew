@@ -11,8 +11,9 @@ void hb_touch_read(hb_touch *t)
      * is at worst one sample off, the next read is whole. */
     t->x = r[FW_FP_TOUCH_X] << 8 | r[FW_FP_TOUCH_X + 1];
     t->y = r[FW_FP_TOUCH_Y] << 8 | r[FW_FP_TOUCH_Y + 1];
-    /* The tag alone isn't enough: it can say "touching" without a position. */
-    t->down = r[FW_FP_TOUCH_TAG] == 0 && t->x != NO_POSITION && t->y != NO_POSITION;
+    /* The tag alone isn't enough: it can say "touching" without a position. All zero is what the main CPU
+     * fills in at power-on (scif3_rx_buffer_reset_defaults, 0x2002aeec), until the panel first reports. */
+    t->down = r[FW_FP_TOUCH_TAG] == 0 && t->x != NO_POSITION && t->y != NO_POSITION && (t->x | t->y) != 0;
 }
 
 bool hb_key_down(int key)

@@ -278,15 +278,16 @@ def grab_ends(emu: Emu, api: int, limit: float) -> float | None:
 def run_grab_safety(emu: Emu, api: int, row: int, mines_row: int) -> None:
     """The app must let go of the touchscreen and keys whatever the touch panel says (a real radio of K9KJ's got stuck)."""
     print("-- cube and minesweeper again: touch without a finger, long touch")
-    emu.touch(150, ROW_Y[row], 2.5)
-    check(emu.word(api + 12) == 1, "input grabbed")
-    emu.fp.raw("touch 456 24")                                  # the X...
-    emu.settle(0.15)
-    emu.fp._w(0x13, bytes([0]) + struct.pack(">2H", 9999, 9999))    # ...lifted: tag still 0, "no position"
-    took = grab_ends(emu, api, 1.5)
-    emu.fp.raw("release")
-    check(took is not None, "touch tag 0 at 9999/9999 counts as no finger: the app lets go of the keys")
-    emu.settle(1.0)
+    for none in (9999, 0):
+        emu.touch(150, ROW_Y[row], 2.5)
+        check(emu.word(api + 12) == 1, "input grabbed")
+        emu.fp.raw("touch 456 24")                              # the X...
+        emu.settle(0.15)
+        emu.fp._w(0x13, bytes([0]) + struct.pack(">2H", none, none))    # ...lifted: tag still 0, "no position"
+        took = grab_ends(emu, api, 1.5)
+        emu.fp.raw("release")
+        check(took is not None, f"touch tag 0 at {none}/{none} counts as no finger: the app lets go of the keys")
+        emu.settle(1.0)
 
     emu.touch(150, ROW_Y[mines_row], 2.5)
     check(emu.word(api + 12) == 1, "minesweeper started, input grabbed")
