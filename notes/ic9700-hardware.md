@@ -25,7 +25,7 @@ Positions are millimetres on the manual's main board pages: V along the vertical
 | EEPROM | IC191 and IC192, GT24C1024, 128 KB each (N, P) | one GT24C128B, 16 KB ([[eeprom-catalogue]]) |
 | Clock chip (RTC) | IC251 RX-8803 (N, P) | |
 | FPGA | IC7601 Cyclone V E 5CEFA9F23I7N (P) | Cyclone IV EP4CE55 |
-| DSP | IC502 TMS320C5517, **D-STAR voice only** (block diagram calls it DV-DSP) | C674x, does the radio's signal processing |
+| DSP | IC502 TMS320C5517, **D-STAR only** (codec and probably modem) (block diagram calls it DV-DSP) | C674x, does the radio's signal processing |
 | CPLD | IC301 LCMXO256C, a MachXO (P) | |
 | Sub CPU | IC311 STM32F030C6T6 (P) | |
 | Second flash | IC331 S25FL127S, 16 MB: FPGA and DV-DSP (N, block diagram) | separate DSP flash |
@@ -103,6 +103,23 @@ Debug UART pads: CP7603 `DB_TXD` (ball B11), CP7604 `DB_RXD` (A12) (N).
 - Link to the main CPU: `DSP_CK/STB/SO/SI` on P2_12–P2_15 (N). Reset and handshake lines go to the CPLD.
 - **Unfitted JTAG header**, 10 pads, V117.9 / H135.5: EMU0, EMU1, TRST and 3.3 V found (C); the others leave through vias, presumably TCK, TMS, TDI, TDO, GND (I).
 - UART pads: CP511 RXD, CP512 TXD (N).
+
+### The D-STAR voice codec is software (2026-12-31)
+
+- **No codec chip**: the parts list has none (P). AMBE runs in IC502, twice (icom-emu's notes also found two copies of one library).
+- **D-STAR's codebooks only** (F): in the 1.50 DSP program, the voice codebooks of D-STAR's AMBE (as published in mbelib, `ambe3600x2400`) are there with every value matching, for example 1,536 values at 0x1c490 and
+  again at 0x2bfda in the unpacked part 3. DMR's codebooks (`ambe3600x2450`, AMBE+2) aren't. So the radio's codec can't decode or make DMR voice as it is.
+- In 1.60 these tables aren't in the DSP program any more, nor in plain form (16-bit, 32-bit or float) in the main program. Where the codec went is open.
+- IC502 also does the GMSK modem, according to icom-emu's reading of the link; the main CPU only gets headers and voice frames. The wiring fits: two serial sample links to the FPGA (N).
+
+### Could it do DMR? (an idea, nothing tried)
+
+| Piece | State |
+|---|---|
+| 4-level FSK, 4800 symbols/s, 12.5 kHz | the radio path is wide enough for FM and DV. Own code on the main CPU or in IC502 |
+| Samples for the main CPU | received audio at 48 kHz arrives there and transmit audio leaves from there (icom-emu's `audio-path.md`; SQ6EMM's ICAP uses both). Whether they are flat and unfiltered enough for 4FSK is not known |
+| AMBE+2 | needs other software: mbelib decodes. Encoding is harder; patents and licences need checking |
+| Transmitting in time slots, 27.5 ms on, 32.5 ms off | the open question: how fast the FPGA and the power stages switch. Continuous transmission, as a repeater or hotspot does, avoids it |
 
 ## Sub CPU IC311
 
