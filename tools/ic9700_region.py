@@ -2,6 +2,7 @@
 """IC-9700 region diodes: which are fitted, and the band plan E firmware (1.50) makes of them.
 
   ic9700_region.py --port /dev/ttyUSB0 [--baud 19200]    ask the radio (CI-V 1A D5, a read; J and E firmware)
+      [--address A2]                                   the radio's CI-V address; 00 = any (needs CI-V Transceive ON)
   ic9700_region.py E9 5F 01                              decode the three matrix bytes
   ic9700_region.py --diodes D311,D312,...                decode a list of fitted diodes
 
@@ -10,6 +11,7 @@ Opening the port raises DTR and RTS. Set USB SEND, USB Keying (CW) and USB Keyin
 is an all reset without a question."""
 import argparse
 import os
+import re
 import select
 import sys
 import termios
@@ -27,8 +29,7 @@ BANDS = ['144-146, 430-440, 1260-1300 (Japan)', '144-148, 430-450, 1240-1300 (US
 WIDE = '144-148, 430-450, 1240-1300'
 FIXED = 'D311 D312 D313 D315 D318 D324 D326 D329 D332'.split()        # in every version of the parts list
 VERSIONS = {'USA': 'D323', 'EUR': 'D320 D321 D330', 'ITA': 'D317 D321 D330', 'TPE': 'D317 D320', 'KOR': 'D316 D317 D320 D323',
-            'EXP': 'D314'}
-ASK = bytes.fromhex('fefea2e01ad5fd')
+            'EXP': 'D314', 'Japan (read from one radio)': 'D316'}
 
 
 def matrix(names):
@@ -50,7 +51,7 @@ def report(m):
     if rest:
         print('no diode in the schematic for (byte, bit):', rest)
     print('same as       ' + (', '.join(v for v, d in VERSIONS.items() if matrix(FIXED + d.split()) == m) or
-                              'no version of the service manual (Japan is not in it)'))
+                              'no known version'))
     print('E firmware    plan %d: %s MHz' % (plan(m), BANDS[plan(m)]))
     if not m[0] >> 5 & 1:
         print('              D326 missing: transmit segments become ' + WIDE)
@@ -61,14 +62,15 @@ def report(m):
 
 def parse(buf):
     """bytes received -> matrix bytes, or None; the radio sends each byte as two nibbles, bit order reversed"""
-    i = buf.rfind(b'\xfe\xfe\xe0\xa2\x1a\xd5')
-    n = buf[i + 6:i + 13] if i >= 0 else b''
-    if len(n) < 7 or n[6] != 0xfd or max(n[:6]) > 15:
+    f = re.search(rb'\xfe\xfe\xe0([\x02-\xdf])\x1a\xd5([\x00-\x0f]{6})\xfd', buf, re.S)
+    if not f:
         return None
+    print('answer        %s, CI-V address %02X' % (f[0].hex(' '), f[1][0]))
+    n = f[2]
     return [int('{:08b}'.format(n[k] << 4 | n[k + 1])[::-1], 2) for k in (0, 2, 4)]
 
 
-def ask(port, baud):
+def ask(port, baud, address=0xa2):
     fd = os.open(port, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         s = getattr(termios, 'B%d' % baud)
@@ -76,14 +78,16 @@ def ask(port, baud):
         a[:6] = [0, 0, termios.CS8 | termios.CREAD | termios.CLOCAL, 0, s, s]
         termios.tcsetattr(fd, termios.TCSANOW, a)
         termios.tcflush(fd, termios.TCIOFLUSH)
-        os.write(fd, ASK)
+        os.write(fd, bytes([0xfe, 0xfe, address, 0xe0, 0x1a, 0xd5, 0xfd]))
         buf, end = b'', time.time() + 2
         while time.time() < end:
             if select.select([fd], [], [], 0.1)[0]:
                 buf += os.read(fd, 256)
-                if parse(buf):
-                    return parse(buf)
-        sys.exit('no usable answer; received: ' + (buf.hex(' ') or 'nothing'))
+                m = parse(buf)
+                if m:
+                    return m
+        sys.exit('no usable answer; received: ' + (buf.hex(' ') or 'nothing') +
+                 '\nOnly the request came back (echo)? Then the radio has another CI-V address, see --address.')
     finally:
         os.close(fd)
 
@@ -93,10 +97,11 @@ if __name__ == '__main__':
     p.add_argument('bytes', nargs='*')
     p.add_argument('--port')
     p.add_argument('--baud', type=int, default=19200)
+    p.add_argument('--address', type=lambda s: int(s, 16), default=0xa2)
     p.add_argument('--diodes')
     a = p.parse_args()
     if a.port:
-        report(ask(a.port, a.baud))
+        report(ask(a.port, a.baud, a.address))
     elif a.diodes:
         report(matrix(a.diodes.split(',')))
     elif len(a.bytes) == 3:

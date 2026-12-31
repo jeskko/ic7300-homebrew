@@ -179,11 +179,11 @@ D319 and D322 are drawn but in no version's parts list; D333 and D334 are only i
 | TPE | ED 17 01 | 5 |
 | KOR | FD 17 03 | 6 |
 | EXP | E3 17 01 | 7 |
-| Japan | not known | 0 if D314, D317, D320 and D323 are all missing |
+| Japan ✅ (read from the user's radio, J 1.50, 2026-12-31) | E1 17 03: the nine common diodes and D316 | 0 |
 
-The plan comes from D314, D317, D320 and D323 (weights 8, 4, 2, 1; map at 0x20308728). Without D326 the transmit segments, without D332 the default band edges become 144–148, 430–450, 1240–1300.
+The plan comes from D314, D317, D320 and D323 (weights 8, 4, 2, 1; map at 0x20308728). D316 (Japan and Korea) picks item 57 instead of 56 for the Auto Repeater setting (0x20087f80 and around) and other defaults (0x2000ac88) ✅ (code). Without D326 the transmit segments, without D332 the default band edges become 144–148, 430–450, 1240–1300.
 
-**Reading them without opening the radio:** CI-V `1A D5` returns the three bytes, in E and J firmware (0x2001b7cc, J 0x2001b824) ✅ (code). `python3 tools/ic9700_region.py --port /dev/ttyUSB0` asks and decodes; not tried on a radio yet. ⚠ `1A D0` is an all reset without a question.
+**Reading them without opening the radio:** CI-V `1A D5` returns the three bytes, in E and J firmware (0x2001b7cc, J 0x2001b824) ✅ (code). `python3 tools/ic9700_region.py --port /dev/ttyUSB0` asks and decodes; ✅ on a radio. If only the request comes back, the radio has another CI-V address: `--address 00` (needs CI-V Transceive ON). ⚠ `1A D0` is an all reset without a question.
 
 Other region differences (P): EUR and ITA have 22 Ω parts R306–R309 and R8140–R8144, extra shielding, and front panel (B) instead of (A).
 
