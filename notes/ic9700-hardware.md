@@ -130,7 +130,7 @@ So the receiver and its filter pass DMR without harm. What is left for a DMR mod
 
 ### `DX_IF`: the receiver's IF at the main CPU (firmware 1.50)
 
-Read from the listing of 1.50 on 2026-12-31. Icom-emu had marked it as a guess; OpenHamShack's `icom-docs` (`ic9700/signal-chain.md`) reached the same result separately and measured it on a radio.
+Read from the listing of E 1.50 on 2026-12-31 (J 1.50: [ic9700-firmware.md](ic9700-firmware.md#a-japanese-radio-and-other-peoples-firmware)). Icom-emu had marked it as a guess; OpenHamShack's `icom-docs` (`ic9700/signal-chain.md`) reached the same result separately and measured it on a radio.
 
 - **Wire** (N): FPGA ball E10 → R8127 → CPU ball G19, P4_14. The pin set-up at 0x200e5a3c selects its function 6, which is `SSIRxD3` in the RZ/A1H manual ✅.
 - **Transfer** ✅: DMA channel 8 (set up at 0x200e5e38) fills two buffers in turn, 0x204ac640 and 0x204ac880, 0x240 bytes each = 36 samples = 0.75 ms. Four 32-bit words per 48 kHz sample; the firmware uses the top 16 bits of the first two.
