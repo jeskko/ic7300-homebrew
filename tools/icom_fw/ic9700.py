@@ -3,6 +3,8 @@
 
     python3 tools/icom_fw/ic9700.py FILE.dat ...            check only
     python3 tools/icom_fw/ic9700.py FILE.dat --out DIR      also write bootstrap.bin, main.bin, graphics.bin and the other parts (those still packed)
+    python3 tools/icom_fw/ic9700.py FILE.dat --plain OUT    the same file with the byte transform removed, as ic_cfw_apps wants it
+    python3 tools/icom_fw/ic9700.py PLAIN.dat --pack OUT    the way back: transform and MD5s. Refuses files with a signature field
 
 Layout, key and packing: notes/ic9700-container-format.md. The byte transform and the LZSS settings were first published by
 SQ6EMM (github.com/sq6emm/ic705-ic9700-ic905-bring-your-own-firmware, MIT); this is a separate implementation.
@@ -82,6 +84,27 @@ def plain(data: bytes, version: bytes) -> bytes:
     return bytes(out)
 
 
+def hidden(data: bytes, version: bytes) -> bytes:
+    """The transform itself, the inverse of plain()."""
+    out, prev = bytearray(len(data)), sum(version) & 0xFF
+    for i, b in enumerate(data):
+        out[i], prev = b ^ ((prev + i + 13) & 0xFF), b
+    return bytes(out)
+
+
+def convert(raw: bytes, pack: bool) -> bytes:
+    """Every part with the transform removed (MD5s left as they are) or put back (MD5s written anew)."""
+    if raw[-FOOTER:-FOOTER + 4] >= b"5.50" or signature(raw):
+        raise SystemExit("a signed file (1.60 or later): not converted")
+    out = bytearray(raw)
+    for _, o, n, version in parts(raw):
+        if n:
+            out[o:o + n] = part = (hidden if pack else plain)(raw[o:o + n], version)
+            if pack:
+                out[o + n:o + n + 16] = hashlib.md5(part).digest()
+    return bytes(out)
+
+
 def lzss(src: bytes, n: int) -> bytes:
     ring, r, out, i, flags = bytearray(4096), 0xFEE, bytearray(), 0, 0
     while len(out) < n:
@@ -123,7 +146,16 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("files", nargs="+", type=Path)
     ap.add_argument("--out", type=Path)
+    ap.add_argument("--plain", type=Path)
+    ap.add_argument("--pack", type=Path)
     args = ap.parse_args()
+    if args.plain or args.pack:
+        if len(args.files) != 1 or bool(args.plain) == bool(args.pack):
+            ap.error("--plain and --pack take one file, and not both")
+        new = args.plain or args.pack
+        new.write_bytes(convert(args.files[0].read_bytes(), bool(args.pack)))
+        print(f"{new} written")
+        return 0
     ok = True
     for path in args.files:
         raw = path.read_bytes()

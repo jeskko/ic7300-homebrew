@@ -95,6 +95,8 @@ UI thread, so blocking calls like `ui_message_box()` work without freezing the r
 building the loader and the full end-to-end test. Worked examples are under `sdk/examples/`
 (`hello-gui`, `about-box`, `cube`, `minesweeper`, `sstv-rx`).
 
+For the IC-9700 there is one experiment, built on JJ1BBY's framework instead of this SDK: a [DMR receiver](ic9700/dmr-rx/README.md), so far only run in an emulator.
+
 ## Built with this project
 
 | Project | What it is | On a real radio, by the author |

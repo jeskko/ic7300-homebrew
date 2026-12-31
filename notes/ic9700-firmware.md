@@ -87,10 +87,11 @@ State of 2026-12-31. The user's own radio is a Japanese one with J 1.50.
 |---|---|
 | SQ6EMM's firmware and ICAP apps (`icom-custom-firmware`, v14) | no: the IC-9700 patch takes only `9700E150.dat` (checks its MD5). There is a J version for the IC-705 |
 | DF4MC's patcher (`m6c7l/icom-ic-9700-custom-firmware`) | no: "Only for the European version (E)" |
-| JJ1BBY's apps (`ic_cfw_apps`) | **yes, J 1.50 only.** A trial build ran on the author's IC-9700 (installing, switching sides, FT8 receive screen); what the public repository builds was not tried on a radio |
+| JJ1BBY's apps (`ic_cfw_apps`) | **yes, J 1.50 only.** A trial build ran on the author's IC-9700 (installing, switching sides, FT8 receive screen); what the public repository builds was not tried on a radio. Our [dmr-rx](../ic9700/dmr-rx/README.md) is built with it |
 | Icom-emu, OpenHamShack documents | addresses are for E 1.50 |
 
 - **Porting E → J is mechanical** ✅: same code, moved by a few bytes; `python3 tools/fw_diff.py E/main.bin J/main.bin 0xADDR` gives the J address. Checked for the `DX_IF` path: handler 0x200e721c → 0x200e722c, its call stays at 0x20005cf0, pin set-up 0x200e5a3c → 0x200e5a4c; the DMA buffers and the settings block are at the same RAM addresses.
+- **Way back from JJ1BBY's side** ✅ in the emulator (2026-12-31): modified firmware in slot B, stock in slot A, POWER held at switch-on; the marker is erased, the radio restarts in stock, slot A unchanged. Do it with an SD card in: without one the marker is erased just the same, but the restart waits for the log file, 30 tries 2 s apart (from the code; not restarted after 36 s in the emulator). On a real IC-9700 nobody has reported it. The pin it reads, P1_5, is `PWRK` in the schematic (N).
 - **An E file doesn't install on a J radio** (identity text, see the update sequence).
 - ⚠ **Don't force E firmware onto a J radio** by changing the identity text. The E program expects sub CPU version `2.10-E00` (0x20069b28), the J program `2.10-J00` (0x20069b38), and E files carry a sub CPU program, J files none. The update would presumably replace the sub CPU's program, and
   no J file could bring the old one back; the J program would then report a wrong version at every start (from the code, not tried).

@@ -65,7 +65,7 @@ tools/
   icom_fw/
     lzss.py        LZSS decompressor + compressor (see /notes/decompression-lzss.md)
     container.py   container parser + packer (see /notes/container-format.md)
-    ic9700.py      the IC-9700's files: parts, MD5s, signature, unpack (see /notes/ic9700-container-format.md)
+    ic9700.py      the IC-9700's files: parts, MD5s, signature, unpack, to a plain file and back (see /notes/ic9700-container-format.md)
     cli.py          unpack one file -> component files + manifest.json; pack a modified body back in
   verify_all.py     cross-check the unpacker against all 11 releases + existing refs
   verify_pack.py    cross-check the compressor+packer round-trip against all 11 releases

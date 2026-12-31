@@ -1,0 +1,30 @@
+--- a/core/profiles/9700-1.50.toml
++++ b/core/profiles/9700-1.50.toml
+@@ -402,6 +402,20 @@
+ description = "36 receive-audio samples of the MAIN band (48 kHz, signed 16-bit, IC_AUDIO_RX_BLOCK) from an interrupt handler. Copy them and return: no waiting, no long work."
+ permissions = ["audio.read"]
+ 
++# Receiver IF: the timer interrupt's next call after the receive audio's, 0x200E722C (DMA channel 8, SSIF3
++# receive, DX_IF). It clears the "half ready" bit, so the handler runs before it and reads the buffer itself.
++[sites.if_rx]
++at = 0x20005CF0
++original = 0x200E722C
++context = "irq"
++
++[hooks."if.rx"]
++site = "if_rx"
++kind = "before"
++signature = "void (void)"
++description = "Every 0.25 ms in the timer interrupt, before the firmware takes a finished half of the receiver IF buffer. Copy and return."
++permissions = ["audio.read"]
++
+ [sites.preset_read]
+ at = 0x200AE854
+ original = 0x20051D28
+--- a/sdk/abi/hooks.txt
++++ b/sdk/abi/hooks.txt
+@@ -14,3 +14,4 @@
+ 11 gps.nmea
+ 12 dv.slowdata
+ 13 dial.hide
++14 if.rx

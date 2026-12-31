@@ -118,7 +118,7 @@ Debug UART pads: CP7603 `DB_TXD` (ball B11), CP7604 `DB_RXD` (A12) (N).
 `tools/dmr/dmr_if.py`: 447 of 447 frame syncs in step, colour code the same in all 403 data frames, call headers readable, and 783 voice frames without one bit error through mbelib. Outer deviation 1947 Hz (standard: 1944), frequency
 offset 10 Hz, symbol error 13 % of what a wrong decision takes. The FIL1 filter is flat over 12 kHz ± 8.5 kHz. Left channel = MAIN, right = SUB.
 
-So the receiver and its filter pass DMR without harm. What is left for a DMR mode *inside* the radio:
+So the receiver and its filter pass DMR without harm. A receive-only app for inside the radio exists since the same day, without voice and so far only run in an emulator: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). The pieces of a whole DMR mode:
 
 | Piece | State |
 |---|---|
@@ -138,10 +138,11 @@ Read from the listing of E 1.50 on 2026-12-31 (J 1.50: [ic9700-firmware.md](ic97
 - **What the stock firmware does with it** ✅: only "LAN Output Select" (byte 0x20481235, CI-V `1A 05 0110`). AF = the handler of `DX_AF` (0x200e6d60) feeds the LAN sender, IF = this one does. With IF the LAN squelch setting is skipped (0x20054fc0).
 - **The setting stays in the CPU** ✅ (code): it is copied to the parameter block (0x20479f1f), but no reader was found there. The USB and ACC selections are read and become bits 9 and 4 of an FPGA register for each receiver (0x200fe950, 0x200fe764). So `DX_IF` doesn't depend on the menu.
 - **Content**: a real IF around 12 kHz. OpenHamShack recorded it over the LAN on their radio and decoded 4-level FSK (C4FM) without errors. Not measured on ours; our recording is the USB output, which is chosen inside the FPGA.
-- 🟡 **Which word is MAIN**: the stock code treats the first as MAIN. OpenHamShack's own DMA set-up on a radio found MAIN in the second. An app must find out for itself, for example with SUB switched off.
+- 🟡 **Which word is MAIN**: the stock code treats the first as MAIN. OpenHamShack's own DMA set-up on a radio found MAIN in the second. An app must find out for itself; ours listens to both.
 - `DX_FMT` (SSIF5) is no substitute: OpenHamShack measured it as cut off at about 300 Hz in FM, and `DX_REC` at about 3 kHz.
 
-**For an app:** replace the call at 0x20005cf0 with a wrapper. It reads channel 8's status (0xe8200424: bit 6 = a half is ready, bit 7 = which one) before calling the stock handler, which clears bit 6, and then copies that half into a queue for a task. Not tried.
+**For an app:** replace the call at 0x20005cf0 with a wrapper. It reads channel 8's status (0xe8200424: bit 6 = a half is ready, bit 7 = which one) before calling the stock handler, which clears bit 6, and copies that half into a queue for a task.
+[ic9700/dmr-rx](../ic9700/dmr-rx/README.md) does this for J 1.50 and decodes DMR from our recording: ✅ in JJ1BBY's emulator (2026-12-31), 48,000 samples a second, none lost. Not tried on a radio. The same interrupt calls the receive audio's handler (0x20005cec) just before, so the stack and the rules are those of a receive audio hook.
 
 ## Sub CPU IC311
 
