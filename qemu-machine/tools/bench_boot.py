@@ -3,8 +3,7 @@
 
 Built 2026-09-24 for the emulation-speed work. Launches QEMU like screenshot.py (PWRK-hold boot
 by default), then polls over QMP every --poll wall seconds:
-  - emulated time = OSTM0 CNT (32 MHz, counts emulated time since the guest started it; the
-    32-bit wrap at ~134 s is unwrapped here), giving the emulated/wall speed ratio per interval;
+  - emulated time = the machine's vclock-ms property, giving the emulated/wall speed ratio per interval;
   - the LCD plane GR2 framebuffer, compared with the reference main-screen screenshot.
 Reports wall and emulated time of the first exact match ("time to main screen").
 
@@ -32,9 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qemu_launch import QEMU, FLASH, HERE, DEFAULT_ICOUNT  # noqa: E402
 from vdc5_framebuffer_peek import GPIO_PATH  # noqa: E402
 
-OSTM0_CNT = 0xFCFEC004
-OSTM_HZ = 32_000_000
-REF = HERE / "screenshots" / "2026-12-31-main-screen-calibrated.png"  # factory-default EEPROM with a calibration
+REF = HERE / "screenshots" / "2026-12-31-main-screen-all-reset.png"  # EEPROM from a real All Reset, with a calibration
 CLOCK = (slice(0, 20), slice(360, 416))      # the time of day, not compared
 FB_ADDR, FB_STRIDE, W, H = 0x20974FE0, 960, 480, 272
 
@@ -60,6 +57,9 @@ class Qmp:
 
     def u32(self, addr: int) -> int:
         return int(self.hmp(f"xp /1wx 0x{addr:x}").split()[1], 16)
+
+    def emulated(self) -> float:
+        return self.cmd("qom-get", path="/machine", property="vclock-ms")["return"] / 1000
 
     def pc(self) -> int:
         for tok in self.hmp("info registers").split():
@@ -104,15 +104,13 @@ def main():
             while time.time() - t0 < 30 and q.pc() != 0x20029B18:
                 time.sleep(0.05)
             q.cmd("qom-set", path=GPIO_PATH, property="pwrk-pressed", value=True)
-        last_cnt, emu_s, last_t = q.u32(OSTM0_CNT), 0.0, time.time()
+        first, emu_s, last_t = q.emulated(), 0.0, time.time()
         samples = []
         while time.time() - t0 < args.timeout:
             time.sleep(args.poll)
-            cnt, now = q.u32(OSTM0_CNT), time.time()
-            d = (cnt - last_cnt) & 0xFFFFFFFF
-            emu_s += d / OSTM_HZ
-            ratio = (d / OSTM_HZ) / (now - last_t)
-            last_cnt, last_t = cnt, now
+            emu, now = q.emulated() - first, time.time()
+            ratio = (emu - emu_s) / (now - last_t)
+            emu_s, last_t = emu, now
             raw = tmp / "fb.bin"
             q.cmd("pmemsave", val=FB_ADDR, size=FB_STRIDE * H, filename=str(raw))
             fb = np.frombuffer(raw.read_bytes(), dtype="<u2").reshape(H, W)

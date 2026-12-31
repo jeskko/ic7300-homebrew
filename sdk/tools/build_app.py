@@ -35,7 +35,7 @@ CFLAGS = [
     f"-I{INCLUDE}",
 ]
 RUNTIME_SOURCES = ["crt0.S", "runtime.c", "ui_dialog.c", "gfx.c", "font.c", "heap.c", "input.c", "math.c", "libc.c",
-                   "audio.c"]
+                   "audio.c", "clock.c"]
 
 
 def build(sources: list[Path], out: Path, keep_dir: Path | None = None) -> bytes:

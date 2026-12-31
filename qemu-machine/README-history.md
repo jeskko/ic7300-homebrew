@@ -8692,3 +8692,24 @@ Check: `riic2_eeprom_cal.img` came about another way (the factory adjustment mod
 capture, byte for byte. Two captures in a row are identical too. A reset doesn't write the calibration, so the base image has zeros there and `build_riic_eeprom_image.py` fills it in.
 
 Tests with the new image: loader 79 of 79 (card, apps and flash built together), wide SSB filter all passed, both images boot.
+
+## OSTM0 counts down; the "lost audio blocks" were the host's (2026-12-31)
+
+**The bug.** `ostm.c` let CNT run up for ever in both modes. In the manual (table 11.6) interval mode, which the firmware uses for the RTOS tick on OSTM0, counts down from CMP and starts over: 32001 counts
+at 32 MHz. The model's old choice came from OSTM1, the busy-wait timer, which is free-running and does count up. The SDK's `audio.c` relied on the model and read OSTM0 as an endless clock, so on a radio
+it would never have noticed a lost block. The OpenHamShack fork (GM4BRI) had found and fixed both.
+
+**The fix.** Interval mode returns the ptimer's count; TT keeps the last value; TE is the real state. The SDK got the fork's `hb_clock32()`: RTOS ticks times 32001 plus the part of the tick, corrected
+for a tick that has started but isn't counted yet. New read-only machine property `vclock-ms` for scripts that had used OSTM0 as emulated time (SSTV test, `bench_boot.py`).
+
+**Checks.**
+- `sdk/loader/test_clock.py`: 2.0 million readings in the main loop and 6,684 in the 250 us interrupt within 5 s: never backwards, each inside its tick; 5013.00 ms against QEMU's 5013.00 ms.
+- Old `audio.c` on the new model: 0 blocks filled, 11,904 samples per second, the test fails. New `audio.c`, same conditions: 10 filled, 11,995.
+- Loader test: all passed, with freshly built apps. Boot benchmark: main screen after 3.82 s emulated.
+
+**A second finding on the way.** The clock test first lost 12 ms in 10 s, but only while the computer was busy. Pausing QEMU ten times for 20 ms (SIGSTOP) made it lose 20 ms per step; with
+`-icount shift=1,sleep=off` nothing. With sleep on, an idle guest's clock follows real time, so after a late wake-up it jumps over several ticks, and they arrive as one interrupt. The same jumps overwrite audio blocks:
+noise test on a loaded computer, sleep on: 57 blocks lost in 1.9 s; `sleep=off`: 0, no discontinuity in 182 chunks, and twice as fast. The SSTV picture went from 22.5 dB (28.1 at best before) to 34.5 dB.
+So the 0.1–0.4 % lost blocks were never the firmware's. The SSTV and decoder tests now use `sleep=off`.
+
+The benchmark's reference picture was replaced: since the EEPROM image from a real All Reset the radio shows `BLANK` for the empty memory channel.

@@ -58,7 +58,7 @@ int main(void)
 |---|---|
 | `hb/app.h` | `main()` conventions, `hb_yield()`, `hb_wait_until()`, `ui_message_box()` (firmware popup, up to 6 lines + OK) |
 | `hb/gfx.h` | A full-screen 480×272 RGB565 double-buffered canvas over the radio's UI: `hb_gfx_open/present/close`, `hb_clear`, `hb_fill_rect`, `hb_line`, `hb_fill_triangle`, `hb_text` (built-in 5×7 font, any integer scale) |
-| `hb/input.h` | Touch in screen pixels (`hb_touch_read`), front-panel keys (`hb_key_down`), a ms clock |
+| `hb/input.h` | Touch in screen pixels (`hb_touch_read`), front-panel keys (`hb_key_down`), a ms clock (`hb_millis`), a 32 MHz clock (`hb_clock32`) |
 | `hb/heap.h` | `hb_malloc` / `hb_calloc` / `hb_realloc` / `hb_free` |
 | `hb/audio.h` | Receive audio, 12 kHz mono int16, gap-filled (`hb_audio_open/read/close`) |
 | `hb/math.h` | `hb_sinf`, `hb_cosf` (there is no libm) |

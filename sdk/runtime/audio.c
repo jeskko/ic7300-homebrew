@@ -1,14 +1,13 @@
 /* RX audio capture (hb/audio.h): the loader's audio_hook runs in the tick ISR and fills a
  * single-producer/single-consumer ring; the app drains it from its coroutine. */
 #include "hb/audio.h"
+#include "hb/input.h"
 #include "runtime_internal.h"
 
 #define RING 16384u                     /* power of two */
 
-/* OSTM0 CNT: free-running up-counter at P0phi = 32 MHz (qemu-machine/src/ostm.c). A block
- * normally arrives every 0.75 ms = 24000 counts; the pump polls from the 250 us tick, so the
- * spacing jitters by up to 8000 counts either way. */
-#define OSTM0_CNT       (*(volatile uint32_t *)0xFCFEC004u)
+/* Times are hb_clock32() counts (32 MHz). A block normally arrives every 0.75 ms = 24000 counts;
+ * the pump polls from the 250 us tick, so the spacing jitters by up to 8000 counts either way. */
 #define BLOCK_COUNTS    24000u
 #define MAX_FILL        4u              /* longer gaps: a restart, not lost blocks */
 
@@ -32,7 +31,7 @@ static void put(uint32_t *w, int16_t v)
 /* 36 samples at 48 kHz -> 9 at 12 kHz. ISR context: no firmware calls, no floating point.
  *
  * Blocks the firmware's pump never saw (its DMA ping-pong was overwritten before it ran;
- * the emulator loses ~0.1-0.4% this way) would shift everything after them by 9 samples.
+ * the emulator loses some this way unless run with -icount sleep=off) would shift everything after them by 9 samples.
  * So the ISR tracks when each block can arrive at the earliest: arrivals come 0..0.75 ms
  * after that (the pump polls, and interrupts can be late); a block that was never seen pushes
  * the next arrival a whole block later. Every missing block is filled with 9 samples
@@ -40,7 +39,7 @@ static void put(uint32_t *w, int16_t v)
  * previous arrival instead gives false fills (an early pump run followed by a late one). */
 static void audio_isr(const int16_t *s, uint32_t n)
 {
-    uint32_t w = g_w, now = OSTM0_CNT;
+    uint32_t w = g_w, now = hb_clock32();
     int16_t first = (int16_t)(((int32_t)s[0] + s[1] + s[2] + s[3]) >> 2);
     if (!g_have_last) {
         g_expect = now;

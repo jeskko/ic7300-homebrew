@@ -69,12 +69,8 @@ Measured with `tools/bench_boot.py`.
     - the FM TSQL CTCSS detector flags 88.5 Hz and rejects 85.4/91.5/100 Hz.
 
     Paths: `notes/dsp-protocol.md`, "DX_FMT consumers and the RTTY receive path".
-  - **Known issue: the firmware's audio pump misses DMA blocks** (found 2026-09-25 by the SSTV
-    app). Even under `-icount shift=1` the emulated firmware leaves about 0.1–0.4% of the
-    0.75 ms SSIF blocks untaken before the next one lands (`RZA1H_DEBUG=dmac` counts them as
-    overruns), from boot on, with or without an app. Without `-icount` it's about 19%.
-    Whether real hardware drops any is unknown. The SDK's audio runtime detects and fills the
-    lost blocks (`sdk/runtime/audio.c`); anything else reading the rings sees the gaps.
+  - **Audio work needs `-icount shift=1,sleep=off`.** With plain `shift=1` an idle guest's clock follows real time and jumps when the computer is late; 0.1–20 % of the 0.75 ms audio blocks are then
+    overwritten before the firmware takes them (`RZA1H_DEBUG=dmac` counts overruns), and RTOS ticks are lost too. With `sleep=off` none are (2026-12-31). Without `-icount` it's about 19 %.
 - **The SD card slot works** (`src/sdhi.c`, 2026-09-25): `body.bin` drives the card through
   **SDHI0** (`0xE804E000`, Renesas' SD driver library), not MMCIF — that's why the old `mmc.c`
   was never touched. The card is upstream QEMU's `sd-card` on the SDHI's SD bus
@@ -131,7 +127,7 @@ Older status entries and the full session-by-session narrative: [README-history.
 | Device | File | Status |
 |---|---|---|
 | GIC (Distributor + CPU I/F) | `rz_a1h.c` (QEMU's own `arm_gic`) | Real, working |
-| OSTM0 / OSTM1 | `ostm.c` | Real timer + real IRQ. OSTM0 is `body.bin`'s real tick source (GIC 134, `CMP`=32000) |
+| OSTM0 / OSTM1 | `ostm.c` | Real timer + real IRQ. OSTM0 is `body.bin`'s real tick source (GIC 134, `CMP`=32000) and counts down, starting over at every tick; OSTM1 (busy-wait) counts up. For emulated time in scripts read the machine property `vclock-ms` |
 | SPI boot status | `spi_boot.c` | Real — the one register `base.dat`'s SPI-ready poll needs |
 | GPIO/port registers | `gpio.c` | Real masked set/clear, `PNOT` toggle, live `PPR` pin levels; also hosts the 74AHC595 band-switch shift-register model (`RZA1H_DEBUG=sr595`, decoded to schematic names MSTB1/2, DSTB, PSTB). `RZA1H_DEBUG=gpio8` logs the DSP/FPGA link pins and names every frame pulse |
 | L2C (PL310 cache controller) | `l2c.c` | Real (`CACHE_ID`/`CACHE_TYPE`/`REG7` self-clear semantics) |
@@ -224,7 +220,7 @@ emu/.venv/bin/python3 qemu-machine/tools/build_riic_eeprom_image.py  # produces 
 qemu-machine/qemu-src/build/qemu-system-arm -M rz-a1h -nographic \
     -kernel qemu-machine/flash.bin -serial none -monitor none \
     -global rza1h-riic.image=qemu-machine/riic2_eeprom.img \
-    -icount shift=1 \   # or shift=1,sleep=off: same determinism, ~4x faster boot
+    -icount shift=1 \   # or shift=1,sleep=off: ~4x faster boot, and no lost ticks or audio on a busy computer
     -qmp unix:/tmp/qemu.sock,server,nowait   # or -s -S for GDB
 ```
 

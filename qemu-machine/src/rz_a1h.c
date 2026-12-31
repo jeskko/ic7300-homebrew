@@ -26,6 +26,8 @@
 #include "qemu/osdep.h"
 #include "chardev/char.h"
 #include "qapi/error.h"
+#include "qemu/timer.h"
+#include "qapi/visitor.h"
 #include "qemu/error-report.h"
 #include "hw/core/boards.h"
 #include "hw/core/cpu.h"
@@ -106,6 +108,14 @@ static void rza1h_cpu_reset(void *opaque)
      * ground truth, see notes/base-loader.md and RZA1H_FLASH_BASE's own
      * comment in rz_a1h.h. */
     cpu_set_pc(cs, RZA1H_FLASH_BASE);
+}
+
+/* The guest's virtual time in ms, read-only: a reference for tests (sdk/loader/test_clock.py). */
+static void rza1h_get_vclock_ms(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+{
+    int64_t ms = qemu_clock_get_ms(QEMU_CLOCK_VIRTUAL);
+
+    visit_type_int(v, name, &ms, errp);
 }
 
 static void rza1h_init(MachineState *machine)
@@ -512,6 +522,7 @@ static void rza1h_init(MachineState *machine)
      * "io-e8000000" unimplemented-device catch-all above. */
     adc = qdev_new(TYPE_RZA1H_ADC);
     object_property_add_child(OBJECT(machine), "adc", OBJECT(adc));
+    object_property_add(OBJECT(machine), "vclock-ms", "int", rza1h_get_vclock_ms, NULL, NULL, NULL);
     sysbus_realize_and_unref(SYS_BUS_DEVICE(adc), &error_fatal);
     sysbus_mmio_map_overlap(SYS_BUS_DEVICE(adc), 0, RZA1H_ADC_BASE, 1);
 

@@ -52,4 +52,10 @@ bool hb_key_down(int key);
 /* Milliseconds since the radio started (the RTOS tick; wraps after ~49 days). */
 uint32_t hb_millis(void);
 
+/* A 32 MHz clock for times under a millisecond: never runs backwards, wraps after 134 s, so take
+ * differences as uint32_t. May be called from the audio hook (interrupt). Costs about a
+ * microsecond. Don't read OSTM0's counter yourself: it starts over at every RTOS tick. */
+#define HB_CLOCK32_HZ   32000000u
+uint32_t hb_clock32(void);
+
 #endif

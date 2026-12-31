@@ -17,32 +17,11 @@
  * (not an offset needing +32) by cross-checking that same header's own
  * ICDICFR-table comments against the real GIC register layout.
  *
- * Deliberately not a faithful OSTM, and this module's CNT semantics changed
- * once against a real, concrete counter-example: `CNT` is *not* modeled as
- * bounded by `CMP` (an "elapsed fraction of the current period" reading, the
- * first version of this file's approach) -- found the hard way, 2026-09-08,
- * booting real firmware on this exact machine: `body.bin`'s own GPIO-pin-
- * settle routine (the same `FUN_2002b878` already traced on the Unicorn
- * side, see emu/peripherals/gpio.py's docstring) starts OSTM1 without ever
- * writing `CMP` (so it stayed at its reset value, 0) and then polls `CNT`
- * against a large, unrelated software threshold (~22.3M, `0x0155cc00`) as a
- * plain timeout guard -- a bounded-by-CMP `CNT` can never grow past that
- * small limit, so the poll span forever (confirmed via GDB single-stepping:
- * PC cycled through the same 6 instructions indefinitely). `CNT` here is
- * instead a genuinely unbounded, monotonically increasing count of elapsed
- * virtual nanoseconds since the last `TS` write, scaled to `OSTM_FREQ_HZ` --
- * matching what this call site actually needs, and structurally the same
- * choice `emu/peripherals/ostm.py`'s own Python model already made (a
- * counter that only ever goes up, not tied to `CMP` at all).
- *
- * The real GIC IRQ this device raises (the actual point of this file) is
- * kept as a *separate* concern: a `ptimer` with period `CMP`, auto-reload,
- * started by the same `TS` write -- real hardware almost certainly ties
- * both to the same underlying counter more tightly than this does, but
- * decoupling them is enough to validate this project's actual open
- * question (does a real, correctly-delivered periodic IRQ work at all)
- * without needing to resolve OSTM's real interval-vs-free-running mode
- * semantics (selected via CTL, not disambiguated here) first.
+ * CNT follows the manual (R01UH0403 11.2.2.2 and 11.3): in interval mode (CTL.MD1 = 0, the RTOS
+ * tick on OSTM0) it counts down from CMP and starts over at the bottom, so a period is CMP + 1
+ * counts; in free-running mode (MD1 = 1, the firmware's busy-wait timer on OSTM1) it counts up from 0
+ * without regard to CMP. TT stops it and leaves the last value. Until 2026-12-31 CNT counted up in both
+ * modes, which hid a bug in the SDK's audio code (qemu-machine/README-history.md).
  */
 
 #include "qemu/osdep.h"
@@ -69,7 +48,9 @@ struct RZA1HOstmState {
 
     uint32_t cmp;
     uint32_t ctl;
-    int64_t start_ns; /* QEMU_CLOCK_VIRTUAL time of the last TS write */
+    int64_t start_ns;      /* QEMU_CLOCK_VIRTUAL time of the last TS write */
+    uint32_t stopped_cnt;  /* CNT while not running */
+    bool running;          /* TE */
 };
 
 /* EXPERIMENT, 2026-09-09 -- was 500MHz (chosen only so a large software
@@ -98,6 +79,13 @@ static uint32_t rza1h_ostm_cnt(RZA1HOstmState *s)
 {
     int64_t elapsed_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->start_ns;
 
+    if (!s->running) {
+        return s->stopped_cnt;
+    }
+    if (!(s->ctl & OSTM_CTL_MD1)) {
+        return ptimer_get_count(s->timer);
+    }
+
     return (uint32_t)muldiv64(elapsed_ns, OSTM_FREQ_HZ, NANOSECONDS_PER_SECOND);
 }
 
@@ -108,11 +96,10 @@ static uint64_t rza1h_ostm_read(void *opaque, hwaddr offset, unsigned size)
     switch (offset) {
     case 0x00: /* CMP */
         return s->cmp;
-    case 0x04: /* CNT -- see file comment for why this is unbounded, not
-                * "elapsed fraction of the current period towards CMP". */
+    case 0x04: /* CNT */
         return rza1h_ostm_cnt(s);
     case 0x10: /* TE -- bit 0: timer running */
-        return ptimer_get_limit(s->timer) != 0 ? 1 : 0;
+        return s->running;
     case 0x20: /* CTL */
         return s->ctl;
     default:
@@ -134,6 +121,7 @@ static void rza1h_ostm_write(void *opaque, hwaddr offset, uint64_t value,
                    "see rza1h_debug.h's own \"boundary events, not noise\" design)",
                    s->cmp, s->ctl);
         s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        s->running = true;
         ptimer_transaction_begin(s->timer);
         if (s->ctl & OSTM_CTL_MD1) {
             /* Free-running compare mode: CNT counts up from 0 and matches CMP once per 2^32
@@ -150,6 +138,8 @@ static void rza1h_ostm_write(void *opaque, hwaddr offset, uint64_t value,
         break;
     case 0x18: /* TT -- stop */
         rza1h_debug("ostm", "TT: stopped");
+        s->stopped_cnt = rza1h_ostm_cnt(s);
+        s->running = false;
         ptimer_transaction_begin(s->timer);
         ptimer_stop(s->timer);
         ptimer_transaction_commit(s->timer);
@@ -191,6 +181,8 @@ static void rza1h_ostm_reset(DeviceState *dev)
 
     s->cmp = 0;
     s->ctl = 0;
+    s->running = false;
+    s->stopped_cnt = UINT32_MAX;
     s->start_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     ptimer_transaction_begin(s->timer);
     ptimer_stop(s->timer);

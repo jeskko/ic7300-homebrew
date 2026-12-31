@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from bench_boot import Qmp  # noqa: E402
 from civ import Civ  # noqa: E402
 from fp import FrontPanel  # noqa: E402
-from qemu_launch import QEMU, FLASH, HERE, DEFAULT_ICOUNT  # noqa: E402
+from qemu_launch import QEMU, FLASH, HERE  # noqa: E402
 from vdc5_framebuffer_peek import GPIO_PATH  # noqa: E402
 
 SSIF = "/machine/ssif"
@@ -106,6 +106,7 @@ def main():
     ap.add_argument("rtty_file", type=Path)
     ap.add_argument("--expect", help="text the RTTY recording carries (checked as a substring)")
     ap.add_argument("--out", type=Path, default=None, help="directory for screenshots")
+    ap.add_argument("--icount", default="shift=1,sleep=off", help="with sleep on, a busy computer costs audio blocks")
     args = ap.parse_args()
 
     tmp = Path(tempfile.mkdtemp(prefix="decodetest"))
@@ -121,7 +122,7 @@ def main():
            "-qmp", f"unix:{qsock},server,nowait",
            "-chardev", f"socket,id=fpctl,path={fsock},server=on,wait=off",
            "-chardev", f"socket,id=civ,path={csock},server=on,wait=off", "-serial", "chardev:civ",
-           "-icount", DEFAULT_ICOUNT]
+           "-icount", args.icount]
     env = dict(os.environ, RZA1H_AF_TONE="none")
     proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)

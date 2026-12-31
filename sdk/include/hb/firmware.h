@@ -85,7 +85,8 @@ struct fw_dirent {                      /* 0x34 bytes */
 #define fw_ssif_rx0L_ring_push36 FW_FN(0x2005fb28, void, (const int16_t *block))
 
 /* ---- Time ------------------------------------------------------------------------------ */
-/* +1 per RTOS tick in rtos_tick_handler (0x20188084); measured 1 kHz. */
+/* +1 per RTOS tick in rtos_tick_handler (0x20188084): every CMP + 1 = 32001 counts of OSTM0 at
+ * 32 MHz, 1.00003 ms. sdk/runtime/clock.c builds hb_clock32() on it. */
 #define fw_tick_ms              (*(volatile uint32_t *)0x20390a78)
 
 /* ---- VDC5 channel 0 graphics planes (sdk/runtime/gfx.c; RZ/A1H HW manual ch. 35) -------

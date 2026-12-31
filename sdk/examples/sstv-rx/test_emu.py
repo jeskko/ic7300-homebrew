@@ -70,8 +70,10 @@ def main() -> None:
     ap.add_argument("--shots", type=Path, default=SCRATCH / "shots")
     ap.add_argument("--boot-wait", type=float, default=30.0)
     ap.add_argument("--timeout", type=float, default=600.0, help="wall s for the whole image")
-    ap.add_argument("--icount", default="shift=1",
-                    help="-icount SPEC, or 'off'. Without it the guest can fall behind the "
+    ap.add_argument("--icount", default="shift=1,sleep=off",
+                    help="-icount SPEC, or 'off'. With plain shift=1 a late computer makes the "
+                         "guest's clock jump and costs audio blocks (use it to test the gap "
+                         "filling). Without -icount the guest can fall behind the "
                          "virtual clock and the tick ISR misses audio DMA buffers (~19%% of "
                          "blocks lost: 9.7 k instead of 12 k samples per emulated second)")
     ap.add_argument("--continuity", action="store_true",
@@ -133,20 +135,21 @@ def main() -> None:
         time.sleep(3)
         s1 = u32("g_samples")
         check(s1 > s0, f"audio flowing: {s1 - s0} samples in 3 s wall")
-        def paused_sample():            # both counters at one guest instant (one QMP client)
+        def paused_sample():            # both at one guest instant (one QMP client)
             q = lt.qmp_open(lt.QMP)
             rd = lambda a: int(lt.qmp_cmd(q, "human-monitor-command",
                                           **{"command-line": f"xp /1wx {a:#x}"})["return"]
                                .split()[-1], 16)
             lt.qmp_cmd(q, "stop")
-            v = (rd(app["g_w"]), rd(0xFCFEC004), rd(app["g_gaps"]))   # produced; OSTM0 CNT
+            v = (rd(app["g_w"]), lt.qmp_cmd(q, "qom-get", path="/machine", property="vclock-ms")["return"],
+                 rd(app["g_gaps"]))     # samples produced; emulated time
             lt.qmp_cmd(q, "cont")
             q.close()
             return v
         c0, e0, g0 = paused_sample()
         time.sleep(8)
         c1, e1, g1 = paused_sample()
-        secs = ((e1 - e0) & 0xffffffff) / 32e6
+        secs = (e1 - e0) / 1000
         rate = (c1 - c0) / secs
         check(abs(rate - 12000) < 60, f"  ...at {rate:.0f} samples per emulated second (12000), "
               f"{g1 - g0} lost blocks filled in {secs:.1f} s")
@@ -169,7 +172,7 @@ def main() -> None:
             check("error" not in r, f"playing {sample.name} into DX_REC L")
         play()
 
-        # The emulator loses a few audio blocks, and one inside the start bit spoils the VIS
+        # With --icount shift=1 audio blocks get lost, and one inside the start bit spoils the VIS
         # code: about a third of them (measured 2026-12-31, 87 of 127 caught). So play it again.
         t0, last, mid_done = time.time(), None, False
         plays, played = 1, t0
