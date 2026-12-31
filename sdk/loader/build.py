@@ -4,7 +4,7 @@ and wired in. Flash the result once (SET > SD Card > Firmware Update); after tha
 .BIN files in \\homebrew\\ on the SD card (sdk/tools/build_app.py), picked from SD Card > Homebrew Apps.
 
 Usage:
-    python3 sdk/loader/build.py [--wide-ssb] [container.dat] [output.dat]
+    python3 sdk/loader/build.py [--wide-ssb] [--diodes WHICH] [container.dat] [output.dat]
 
 Defaults to $ICOM_FW_DIR/7300_142.dat (default firmware/7300_142.dat) -> scratch/hb_loader_142.dat (repo-relative);
 for 1.43 give its container, e.g. firmware/7300_143.dat -> scratch/hb_loader_143.dat. The version is read from the program.
@@ -27,6 +27,12 @@ With --wide-ssb (off by default; without it the output is unchanged), three more
   - the maximum filter width index for SSB and SSB data (0x2018d250): 40 (3.6 kHz) -> 49 (4.5 kHz)
   - the filter centre's SSB case (0x2002796c) -> `b hb_filter_centre`
   - the filter shape lookup in the DSP parameters (0x20052a34) -> `bl hb_filter_params`
+
+With --diodes (off by default), three:
+  - the region diode scan (0x2003bb88) -> code that stores the given value, as if those diodes were fitted
+  - both port setups (0x200b43cc, 0x200b4728): the matrix columns P5_0-P5_7 become inputs, so all 11 pins are free
+WHICH is a list (401,403,405), the firmware's own number (0x40e5), or a radio's answer to CI-V 1A D5
+(civ:0A0B0C0D0E0F, the 12 digits after 1A D5). See README.md: it decides where the radio may transmit.
 """
 
 from __future__ import annotations
@@ -72,6 +78,18 @@ CENTRE_ORIG = bytes.fromhex("dc0500e31080bde8")    # movw r0, #1500; pop {r4, pc
 SHAPE_SITE = 0x20052a34
 SHAPE_ORIG = 0x20027dec                            # bl
 
+# --diodes. D401 + 3 * column + row is bit 8 * row + column (notes/diode-matrix.md).
+DIODE_BITS = {401 + 3 * col + row: 8 * row + col for col in range(8) for row in range(3)}
+DIODE_NUMBERS = {bit: d for d, bit in DIODE_BITS.items() if d <= 423}
+SCAN_SITE = 0x2003bb88
+SCAN_ORIG = bytes.fromhex("f84f2de90000a0e300008de50140a0e3")      # push; mov r0, #0; str r0, [sp]; mov r4, #1
+SCAN_END = 0x2003bc44
+SCAN_END_ORIG = bytes.fromhex("b4a1c7e1a81b9fe500009de5000081e5f88fbde8")  # ...; str r0, [r1]; pop
+SCAN_RESULT_PTR = 0x2003c7f8                       # literal
+SCAN_RESULT = 0x20390214
+PORT_SETUPS = ((0x200b43cc, "07cca0e3", "ffc700e3"),   # mov ip, #0x700 -> movw ip, #0x7ff (PM5)
+               (0x200b4728, "071ca0e3", "ff1700e3"))   # mov r1, #0x700 -> movw r1, #0x7ff (PM5 and PIBC5)
+
 REGISTRY_SD_CARD = 0x20199500
 REGISTRY_ORIG_COUNT = 8
 REGISTRY_ORIG_LIST = 0x201990bc
@@ -115,7 +133,45 @@ def arm_b(site: int, target: int) -> bytes:
     return arm_bl(site, target, 0xea000000)
 
 
-def build(container_in: Path, container_out: Path, wide_ssb: bool = False) -> None:
+def parse_diodes(text: str) -> int:
+    """The word that the firmware's diode scan would give, from any of the three ways to write it."""
+    if text.lower().startswith("civ:"):
+        d = re.sub(r"[\s:]", "", text[4:])
+        if not re.fullmatch(r"(0[0-9a-fA-F]){6}", d):
+            raise argparse.ArgumentTypeError("civ: needs the 12 digits after 1A D5, like 0A0B0C0D0E0F")
+        rows = bytes.fromhex(d[1::2])              # each half byte comes as 0x; bits of a row in reverse order
+        value = sum(int(f"{b:08b}"[::-1], 2) << (8 * i) for i, b in enumerate(rows))
+    elif text.lower().startswith("0x"):
+        try:
+            value = int(text, 16)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"not a number: {text}") from None
+    else:
+        value = 0
+        for t in text.upper().split(","):
+            n = t.strip().removeprefix("D")
+            if not n.isdigit() or int(n) not in DIODE_NUMBERS.values():
+                raise argparse.ArgumentTypeError(f"no such diode: {t.strip() or text!r} (D401 to D423)")
+            value |= 1 << DIODE_BITS[int(n)]
+    if value & ~sum(1 << b for b in DIODE_NUMBERS):
+        raise argparse.ArgumentTypeError(f"{value:#x} has bits that are no diode")
+    return value
+
+
+def fixed_diodes(value: int, site: int, pointer: int) -> bytes:
+    """Replaces the scan: *pointer = value, and only the rows' input buffers on (PIBC5 = 0x700)."""
+    movw = lambda rd, v: 0xe3000000 | (v >> 12) << 16 | rd << 12 | v & 0xfff  # noqa: E731
+    movt = lambda rd, v: movw(rd, v) | 0x400000                               # noqa: E731
+    return struct.pack("<9I", movw(0, value & 0xffff), movt(0, value >> 16),
+                       0xe59f1000 | (pointer - (site + 16)),   # ldr r1, [pc, #...]
+                       0xe5810000,                             # str r0, [r1]
+                       movw(1, 0x7000), movt(1, 0xfcfe),
+                       0xe3a00c07,                             # mov r0, #0x700
+                       0xe1c101b4,                             # strh r0, [r1, #0x14]
+                       0xe12fff1e)                             # bx lr
+
+
+def build(container_in: Path, container_out: Path, wide_ssb: bool = False, diodes: int | None = None) -> None:
     body = bytearray(parse(container_in.read_bytes()).body.decompressed)
     version = fwaddr.detect(bytes(body))
     work = HERE / "build" / f"{version:x}{'_wide' if wide_ssb else ''}"
@@ -167,6 +223,21 @@ def build(container_in: Path, container_out: Path, wide_ssb: bool = False) -> No
         put(shape, arm_bl(shape, syms["hb_filter_params"]))
         print("SSB filter widths up to 4.5 kHz")
 
+    if diodes is not None:
+        scan, end, pointer = here(SCAN_SITE), here(SCAN_END), here(SCAN_RESULT_PTR)
+        assert at(scan, 16) == SCAN_ORIG and at(end, 20) == SCAN_END_ORIG, "diode scan mismatch"
+        assert word(pointer) == SCAN_RESULT, "diode scan result pointer mismatch"
+        put(scan, fixed_diodes(diodes, scan, pointer))
+        for site, old, new in PORT_SETUPS:
+            assert at(here(site), 4) == bytes.fromhex(old), "port 5 setup mismatch"
+            put(here(site), bytes.fromhex(new))
+        names = " ".join(f"D{DIODE_NUMBERS[b]}" for b in sorted(DIODE_NUMBERS, key=DIODE_NUMBERS.get) if diodes >> b & 1)
+        print(f"region diodes fixed to {diodes:#x}: {names or 'none'}; P5_0-P5_10 are free")
+        if not diodes >> DIODE_BITS[401] & 1:
+            print("WARNING: without D401 the radio neither receives nor transmits above 30 MHz; every version has it")
+        if not (diodes >> DIODE_BITS[419] & 1 and diodes >> DIODE_BITS[422] & 1):
+            print("WARNING: without D419 and D422 transmit is not limited to your region's bands; every version has both")
+
     new_list = at(here(REGISTRY_ORIG_LIST), 4 * REGISTRY_ORIG_COUNT) + struct.pack("<I", 3 | (NEW_CATALOG_INDEX << 16))
     put(new_list_addr, new_list)
     put(new_label, LABEL)
@@ -184,10 +255,12 @@ def build(container_in: Path, container_out: Path, wide_ssb: bool = False) -> No
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Build the homebrew loader firmware.")
     ap.add_argument("--wide-ssb", action="store_true", help="allow SSB filter widths up to 4.5 kHz")
+    ap.add_argument("--diodes", type=parse_diodes, metavar="WHICH", help="don't read the region diodes, use these: a list "
+                    "like 401,403,405, a number like 0x40e5, or civ: and a radio's answer to CI-V 1A D5")
     ap.add_argument("container", nargs="?", type=Path, default=FW_DIR / "7300_142.dat")
     ap.add_argument("output", nargs="?", type=Path)
     args = ap.parse_args()
     ver = re.sub(r".*?(\d+)$", r"\1", args.container.stem)             # 7300_143.dat -> 143
-    dst = args.output or REPO / "scratch" / f"hb_loader_{ver}{'_wide' if args.wide_ssb else ''}.dat"
+    dst = args.output or REPO / "scratch" / f"hb_loader_{ver}{'_wide' if args.wide_ssb else ''}{'_diodes' if args.diodes is not None else ''}.dat"
     dst.parent.mkdir(parents=True, exist_ok=True)
-    build(args.container, dst, args.wide_ssb)
+    build(args.container, dst, args.wide_ssb, args.diodes)

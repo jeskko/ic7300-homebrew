@@ -91,6 +91,7 @@ struct RZA1HGpioState {
     uint16_t pm[NUM_PORTS];        /* PM: direction, reset all-input (0xffff) */
     uint16_t pmc[NUM_PORTS];       /* PMC: GPIO vs. alternate function */
     bool remote_shorted;
+    uint32_t diodes;               /* region diodes that are fitted, bits as in the firmware's word at 0x20390214 */
     uint16_t pin_level[NUM_PORTS]; /* PPR: simulated real pin level, read-only */
     /* Fallback plain storage for every other register (PFC/PFCE/PFCAE/
      * PBDC/PIPC/SNCR) -- keyed by raw offset within this device, like
@@ -304,6 +305,16 @@ static uint64_t rza1h_gpio_read(void *opaque, hwaddr offset, unsigned size)
          * forward power gives. The calibration raises IREFV until it flips (0x200081c8). */
         if (port == 7 && txs_high && dac_value[3] < rza1h_irefv_threshold()) {
             level |= 0x200;
+        }
+        /* Diode matrix: a high column (P5_0-7, output) pulls row P5_8/9/10 high through its diode. */
+        if (port == 5) {
+            uint8_t high = s->p[5] & ~s->pm[5] & 0xff;
+
+            for (int row = 0; row < 3; row++) {
+                if (high & (s->diodes >> (8 * row))) {
+                    level |= 0x100 << row;
+                }
+            }
         }
         return level;
     }
@@ -667,6 +678,8 @@ static void rza1h_gpio_init(Object *obj)
                              rza1h_gpio_set_remote_shorted);
     object_property_add_bool(obj, "civ-bus-busy", rza1h_gpio_get_civ_bus_busy,
                              rza1h_gpio_set_civ_bus_busy);
+    /* -global rza1h-gpio.diodes=0x...: bit = 8 * row + column, D401 = bit 0 (notes/diode-matrix.md) */
+    object_property_add_uint32_ptr(obj, "diodes", &s->diodes, OBJ_PROP_FLAG_READWRITE);
 }
 
 static void rza1h_gpio_class_init(ObjectClass *oc, const void *data)

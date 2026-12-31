@@ -29,7 +29,7 @@ Bit numbering per the confirmed scan-result layout: row-bottom bit =
 
 | Diode | Position | Bit | Status | Function |
 |---|---|---|---|---|
-| D401 | bottom, col8 | 0 | ✅ confirmed | Enables the region-restriction check itself (gate for D404/407/410/413's region code taking effect). When D401 is absent, the entire RX+TX range-restriction mechanism degenerates to "every frequency is valid" |
+| D401 | bottom, col8 | 0 | ✅ confirmed, live | **Allows everything above 30 MHz.** Without it both range builders (`rx_band_table_build` 0x2003bd80, `tx_band_table_build` 0x2003be94) leave out every segment that starts at 30-74.8 MHz, so no receive or transmit there; the bands below 30 MHz stay as the other diodes say. **Corrected 2026-12-31**: this row said that every frequency becomes valid (see the history file). Found by the OpenHamShack fork of this project; checked here by running 0x13ee9 with and without the diode: 11 transmit bands against 9, only 50 and 70 MHz gone |
 | D402 | middle, col8 | 8 | ✅ confirmed | **Forces the region 5/6 (export/general-coverage) variant's 40m upper band edge to the full 7.300 MHz.** Their raw stored tables have a narrower 40m allocation (region 5: 7.000-7.100 MHz; region 6: 7.000-7.200 MHz) — any edge strictly between 7.000000 and 7.300000 MHz gets snapped to 7.000/7.300 MHz by `FUN_2003bd80`/`FUN_2003be94`'s shared clamp logic. D402 **absent** (its state on every currently-documented shipping variant) → clamp active → both regions get the full 7.0-7.3 MHz 40m allocation on real hardware. D402 present (never seen on real hardware) would disable the clamp, restricting 40m to the narrower stored value instead |
 | D403 | top, col8 | 16 | ✅ confirmed | Selects Type 1 (present) vs Type 2 (absent) market designation (`FUN_200134b4`/`get_type1_type2_designation` returns ASCII `'1'`/`'2'`); also gates a 51st, non-standard CTCSS tone (150.0 Hz). **Ruled out** for 60m/5MHz via the one consumer traced — that path is CTCSS, not band access. **Fully traced, 9th session**: `get_type1_type2_designation` has exactly 3 real callers (`FUN_2000b98c`, `FUN_200189e8`, `FUN_20065dec`), all 3 use its return purely as the 49-vs-50-tone CTCSS-cycle bound passed to the same generic "select item N with wraparound" helpers (`FUN_20017c50`/`FUN_20006398`) — no other distinct consumer exists anywhere |
 | D404 | bottom, col7 | 1 | ✅ confirmed | Region-code bit, weight 8 (see region table below) |
@@ -401,9 +401,12 @@ is in its record (0x2018B8F0, 16 bytes each, at +6) and is not the dialog number
 
 - `CLEAR` and `V/M` held at power-on, as the manual says (`boot_all_reset_keys_are_held` 0x2002AEB4).
 - CI-V `1A D0` ([civ-hidden-commands.md](civ-hidden-commands.md)).
-- **At power-on after a diode change that changes the receive range.** `diode_matrix_cold_boot_init` compares the receive band table for the diodes stored
-  in EEPROM 0x3E44 with the one for the diodes found. Tried: a stored value that differs in bit 0, and one with all bits set, gave the reset; bits 6, 17 and 21 alone didn't.
-  So save the settings to the SD card before changing diodes.
+- **At power-on after a diode change that makes the receive range smaller.** `rx_band_table_has_mismatch` (0x2003c174) builds the receive table for the diodes stored in
+  EEPROM 0x3E44 and asks whether each of its ranges still fits inside one range of the new table. A wider or equal range doesn't reset. ✅ live: matrix now empty (receive ends at
+  30 MHz) and stored 0x13ee9, 0x1 or 0xffffffff gives the reset; stored 0 or 0xffffffff with matrix 0x13ee9 doesn't. So in practice: losing D401 erases the settings, the usual changes
+  between countries shouldn't. Save the settings to the SD card before changing diodes anyway.
+
+**A fixed value instead of the diodes**: `sdk/loader/build.py --diodes`, see [sdk/loader/README.md](../sdk/loader/README.md). In the emulator, `-global rza1h-gpio.diodes=0x13ee9` fits the diodes of a European radio.
 
 **The defaults table**: `factory_reset_apply_defaults` calls `FUN_2003ddd4(reset_type)`, which loops all 326 item codes
 (`0`–`0x145`) calling `FUN_2003dcc0(item_code, reset_type)`. `FUN_2003dcc0` indexes a **64-byte-stride,

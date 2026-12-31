@@ -385,7 +385,7 @@ to be cross-checked against the block diagrams. Read the **MAIN UNIT block diagr
 in the gaps. One new hardware fact up front, confirmed directly from the block diagram's own labels (the
 main CPU's part number, `IC301`/`R7S721000VCFP`, was already on record in [[ic7300-hardware]] — this block
 diagram just independently re-confirms it, not a new find):
-- **Two separate `NJU7704F3` voltage detectors**, not one: `IC373` drives a net simply labeled `RESET`
+- **Two separate `NJU7704F3` voltage detectors**, not one: `IC371` drives a net simply labeled `RESET`
   (plausibly a wider system reset, not yet traced to a specific pin), and `IC361` drives `VDET`/`PDV` into
   the main CPU's `P1_6` — the one already confirmed as the power-fail/brownout input in
   [[firmware-update]]'s restart-mechanism section. Added to [[ic7300-hardware]]'s BOM table.

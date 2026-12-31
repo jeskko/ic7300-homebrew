@@ -95,6 +95,35 @@ words, in about a minute. On 2026-12-30 it passed, and so did `test_emu.py` with
 sweeps of both builds (`qemu-machine/tools/civ_dsp_sweep.py --flash`) differed only in SSB widths above 3.6 kHz and
 in when the CW key bit flips, which varies between runs anyway.
 
+## Optional: fixed region diodes (`build.py --diodes`)
+
+At every start the firmware reads a dozen small diodes on the main board that tell which country's version the radio is. With `--diodes` it uses a value you give instead, and never touches
+the diodes' 11 CPU pins (`P5_0`–`P5_10`, all inputs then), so they are free for something else once the diodes are out
+([notes/digital-interfaces.md](../../notes/digital-interfaces.md)). Off by default. **Tested in the emulator only, never on a radio.**
+
+> **This value decides where the radio may transmit.** Use the one your radio has now. You are responsible for staying inside your licence.
+
+1. **Read your radio's value** with CI-V `1A D5`, on stock firmware, before touching any diode. Keep it. The answer is `1A D5` and six bytes, for example `09 07 07 0C 08 00` on a European radio.
+2. **Save your settings** to the SD card.
+3. **Build** with that value, in any of three forms. These are the same European radio:
+
+   ```
+   python3 sdk/loader/build.py --diodes civ:0907070C0800
+   python3 sdk/loader/build.py --diodes 0x13ee9
+   python3 sdk/loader/build.py --diodes 401,403,405,408,410,411,414,416,417,419,422
+   ```
+
+   It writes `scratch/hb_loader_142_diodes.dat` and lists the diodes. It warns if D401 is missing (nothing above 30 MHz then) or D419 or D422 (transmit then isn't limited to the bands).
+4. **Flash it and check** that `1A D5` still gives the same answer. Only then take diodes out.
+
+**Once the diodes are out, never install Icom's own firmware or a build without `--diodes`.** It would erase all settings at the first start, not work above 30 MHz, and transmit anywhere from 1.6 to 30 MHz.
+
+**Patches**, checked against the stock bytes like the rest: the scan (`0x2003bb88`) becomes nine instructions that store the value and turn on the input buffers of the three row pins, as the stock
+scan does; both port setups (`0x200b43cc`, `0x200b4728`) make the eight column pins inputs instead of outputs.
+
+**Test** (2026-12-31): this build with an empty matrix against the normal build with the European diodes fitted. Same value, same `1A D5`, same transmit band edges (CI-V `1E 01`), on 1.42 and
+1.43, and no reset. `test_emu.py` passed on it.
+
 ## The app picker
 
 Tapping Homebrew Apps (`hb_menu_action`):

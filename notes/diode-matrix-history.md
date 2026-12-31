@@ -3540,3 +3540,21 @@ identified by name so far.
   (`0x2000de64`) reads the pending 0/1 value, writes it to `0x2039021d`/`e` (the live checkbox-state
   bytes), and calls `FUN_2002b818(4)` — the same "system mode request" mechanism Partial/All Reset use
   with values 3/5 — which sets mode-request value 4.
+
+
+## D401 was read backwards (corrected 2026-12-31)
+
+The 5th session's reading ("D401 absent - traced precisely", above) took the filter in the range builders as "(D401 present) or (start >= about 74.906 MHz)" and concluded that no entry survives
+without D401, which leaves one range from 0 to 0xFFFFFFFF. The test is `0x2ab9801 <= start - 30000000`, unsigned: a start below 30 MHz wraps around to a large number and passes. Only starts from 30 to
+74.8 MHz are dropped. The OpenHamShack fork (icom-emu) had it right since 2026-11-23, from its emulator. Our emulator had shown it all along: with an empty matrix, CI-V `1E 01` gives one
+transmit band, 1.6-29.999999 MHz (the D419/D422 table without its 50-54 MHz part).
+
+The rows as they were:
+
+| D401 | bottom, col8 | 0 | ✅ confirmed | Enables the region-restriction check itself (gate for D404/407/410/413's region code taking effect). When D401 is absent, the entire RX+TX range-restriction mechanism degenerates to "every frequency is valid" |
+
+(band-plans.md)
+| **D401** | present, all variants | Master switch for the whole region-restriction mechanism. If ever absent, every frequency becomes valid (no restriction at all) |
+
+The reset rule was too wide as well: "a diode change that changes the receive range" is really one that makes it smaller. Four runs of the fixed-value patch that should have reset by the old
+wording didn't.

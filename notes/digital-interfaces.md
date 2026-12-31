@@ -197,7 +197,7 @@ plain lines on `P5_9`/`P5_10`, and one PWM output on `P5_5`. CAN needs a transce
 reference pin `LVDSREFRIN` (222) isn't connected.
 
 - The diode pads are the soldering points. All fitted diodes must come out: one left in joins a column to a row.
-- **Icom's firmware must not run on a radio like that.** Without D401 it drops all region limits, for transmit too, and changing the diodes can cause an All Reset
-  ([diode-matrix.md](diode-matrix.md)). It also drives the eight columns at every start.
-- A smaller step 🟡: the scan (0x2003BB88) has one caller, at start-up. A patch in the loader could put a fixed value there, so the diodes could go with Icom's firmware otherwise unchanged. The
-  transmit limits then depend on that value being right for the country. Not written yet.
+- **Icom's own firmware must not run on a radio like that.** With an empty matrix it doesn't receive or transmit above 30 MHz, transmits anywhere from 1.6 to 30 MHz, not only in the amateur
+  bands, and erases all settings at the first start ([diode-matrix.md](diode-matrix.md)). It also drives the eight columns at every start.
+- **A smaller step, done** (2026-12-31, emulator only): `sdk/loader/build.py --diodes` puts a fixed value in place of the scan (0x2003BB88) and leaves all 11 pins as inputs, with Icom's firmware
+  otherwise unchanged ([sdk/loader/README.md](../sdk/loader/README.md)).

@@ -126,7 +126,7 @@ derivations live in `notes/diode-matrix.md`; summarized here for a single refere
 
 | Diode | Real-hardware state | Effect |
 |---|---|---|
-| **D401** | present, all variants | Master switch for the whole region-restriction mechanism. If ever absent, every frequency becomes valid (no restriction at all) |
+| **D401** | present, all variants | Allows everything above 30 MHz. If absent, no receive or transmit there; the bands below 30 MHz don't change (corrected 2026-12-31, live; it said that every frequency becomes valid) |
 | **D402** | **absent**, all documented variants | With D402 absent (the real shipping state), any 40m upper edge strictly between 7.000000-7.300000 MHz gets clamped up to the full 7.300000 MHz — so **region 5 (TPE)'s raw 7.0-7.1 and region 6 (KOR)'s raw 7.0-7.2 both actually ship as 7.0-7.3 MHz**, same as everyone else. The raw-table 7.1/7.2 values above are the pre-clamp numbers, not what real units transmit |
 | **D405** | present, all documented variants | Gates a specific ~5.255 MHz point in the RX range table (`FUN_2003bd80`) — a narrow RX-side edge-inclusion nuance, not a whole-band exclusion (60m 5.255-5.405 MHz TX is confirmed present in every region's raw table above). Exact real-hardware effect on the single 5.255 MHz point not fully pinned down; see `notes/diode-matrix.md` |
 | **D416** | present, all documented variants | With D416 present, RX for region_code 5/6 (TPE/KOR) switches from their own restrictive/channelized table to the same unrestricted 0.03-74.8 MHz general-coverage table everyone else gets — **so real TPE/KOR units get full general-coverage RX despite their narrower, channelized TX allocations shown above** |
