@@ -112,12 +112,18 @@ Debug UART pads: CP7603 `DB_TXD` (ball B11), CP7604 `DB_RXD` (A12) (N).
 - In 1.60 these tables aren't in the DSP program any more, nor in plain form (16-bit, 32-bit or float) in the main program. Where the codec went is open.
 - IC502 also does the GMSK modem, according to icom-emu's reading of the link; the main CPU only gets headers and voice frames. The wiring fits: two serial sample links to the FPGA (N).
 
-### Could it do DMR? (an idea, nothing tried)
+### Could it do DMR? Receive works on a PC
+
+✅ **Tried on the user's own IC-9700, stock firmware, 2026-12-31.** 20 seconds of a DMR repeater, recorded from the radio's USB sound card with "USB AF/IF Output" set to IF (FM, FIL1), decode with
+`tools/dmr/dmr_if.py`: 447 of 447 frame syncs in step, colour code the same in all 403 data frames, call headers readable, and 783 voice frames without one bit error through mbelib. Outer deviation 1947 Hz (standard: 1944), frequency
+offset 10 Hz, symbol error 13 % of what a wrong decision takes. The FIL1 filter is flat over 12 kHz ± 8.5 kHz. Left channel = MAIN, right = SUB.
+
+So the receiver and its filter pass DMR without harm. What is left for a DMR mode *inside* the radio:
 
 | Piece | State |
 |---|---|
 | 4-level FSK, 4800 symbols/s, 12.5 kHz | the radio path is wide enough for FM and DV. Own code on the main CPU or in IC502 |
-| Samples for the main CPU | received audio at 48 kHz arrives there and transmit audio leaves from there (icom-emu's `audio-path.md`; SQ6EMM's ICAP uses both). Whether they are flat and unfiltered enough for 4FSK is not known |
+| Samples for the main CPU | received audio at 48 kHz arrives there and transmit audio leaves from there (icom-emu's `audio-path.md`; SQ6EMM's ICAP uses both). On the PC side the IF is clean enough ✅; which of the CPU's inputs carries the IF (icom-emu lists an unassigned `DX_IF`) and whether the transmit path is flat are not known |
 | AMBE+2 | needs other software: mbelib decodes. Encoding is harder; patents and licences need checking |
 | Transmitting in time slots, 27.5 ms on, 32.5 ms off | the open question: how fast the FPGA and the power stages switch. Continuous transmission, as a repeater or hotspot does, avoids it |
 
