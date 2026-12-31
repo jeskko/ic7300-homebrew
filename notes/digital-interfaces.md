@@ -161,3 +161,18 @@ An FPGA that is reloaded later (JTAG) has missed step 5, so it needs the setting
 
 **Tools** (from memory, not tried): the FPGA family is supported by Intel's free but closed Quartus Lite, and there is no open-source flow for it, so the design's source can be
 open but not the tool chain. For the DSP, GCC has a C6000 port besides TI's free compiler.
+
+## Network connection: what the CPU pins allow (2026-12-31)
+
+From the netlist, the board copper and the CPU manual (R01UH0403 Rev. 7.00). Nothing tried on a board.
+
+- **Ethernet PHY: no.** The CPU has MII only, no RMII. Every pin that can be `ET_TXCLK` is in use: `P2_0` (`MDAT`), `P3_0` (LCD clock), `P7_1` (`TSTB1`, tuner). The rest of the three groups
+  is taken too: P2 receiver/transmitter control and audio, P3 display and audio, P7 tuner and CI-V.
+- **USB host: fine rework.** Both ports are wired as the manual says for unused ones: `DM1`, `DP1`, `VBUS1` = pins 89, 90, 91 and `DM0`, `DP0`, `VBUS0` = 96, 97, 98 on ground, `REFRIN` (101) through R314 to 3.3 V.
+  ✅ copper: pins 88–91 are joined by a thin bar about 0.2 mm inside the edge of the chip body, 95–102 by a wide area. So lift legs 89–91 (0.4 mm pitch), move R314 to ground (5.6 kΩ, 1 %) and
+  give `VBUS1` 5 V, which host mode needs. Clock (X301, 48 MHz) and supplies are there.
+- **SPI on the diode matrix: ordinary soldering** 🟡. `P5_0`–`P5_3` = columns 8–5 are also `RSPCK3`, `SSL30`, `MOSI3`, `MISO3` (RSPI channel 3), and `P5_6` (column 2) is `IRQ6`. Pads: D401–403, D404–406, D407–409, D410/411,
+  on the top side 11–16 mm from the CPU. The module (e.g. W5500) must be held in reset during the diode scan at start-up, with a series resistor in MISO. Supply current of the 3.3 V rail isn't checked.
+- **SPI in the SD slot: no soldering** 🟡. `P4_11`, `P4_12`, `P4_13` are also `SCK1`, `TxD1`, `RxD1` (SCIF1, clock synchronous, least significant bit first), `P4_10` is `IRQ2`. No SD card meanwhile, and no USB CI-V, which
+  uses SCIF1 too; driving the pins in software avoids that but is slow.
+- The free hub port on J1411 belongs to the PC's side; the radio can't be host there.
