@@ -144,7 +144,7 @@ An FPGA that is reloaded later (JTAG) has missed step 5, so it needs the setting
 | Status table in the low byte: entries besides version (0–6) and overflow (15) | log `DFR_MOD` |
 | When `FTXS`/`FRXS` switch against word `00` bits 23/22/4 | log with `DSPR`, `FPSR`; **before any transmit test** |
 | What sets `PGA`, and does IP+ drive `DITH` | meter on R1308 and R1321 while switching IP+ |
-| `MCLK` and `DCCLK` frequency | counter at R971 and R221 |
+| `MCLK` and `DCCLK` frequency | counter at R971 and R221. `DCCLK` matters for reception: on the IC-705 a still sync line cost 30 dB of SINAD |
 | Scope: window, averaging, scale | known level at the antenna, sweep data from CI-V |
 | IC1401: what is stored | log at its pins; it may not be needed |
 | `00` bit 9 | compare the RF output and scope with and without it |
@@ -154,10 +154,12 @@ An FPGA that is reloaded later (JTAG) has missed step 5, so it needs the setting
 1. On a table: write the FPGA design against test benches. The stock DSP code (`tools/dsp/c6xsim`) can be the other end for all DSP lanes, the emulator for the CPU links.
 2. On the radio, listen only: take the measurements above with stock firmware.
 3. Own DSP code in RAM, over the command link or J902, with the stock FPGA.
-4. Own bitstream through **J1411's JTAG** (needs the unfitted parts or wires to L1, L2, L4, L5). It is lost at power-off, so the stock one comes back by itself. Clocks first,
+4. First a bitstream that only listens and counts edges on every ball, then the own design, both through **J1411's JTAG** (needs the unfitted parts or wires to L1, L2, L4, L5). It is lost at power-off, so the stock one comes back by itself. Clocks first,
    then receive, then scope.
 5. Transmit last, into a dummy load at low power, after the T/R timing is known.
 6. Only then anything in flash, with the safe start-up from [dsp-firmware.md](dsp-firmware.md) in place.
+
+**It has been done on the IC-705**: open705 has own code in the FPGA and every processor, on real radios. What went wrong there and what that means here: [related-projects.md](related-projects.md).
 
 **Tools** (from memory, not tried): the FPGA family is supported by Intel's free but closed Quartus Lite, and there is no open-source flow for it, so the design's source can be
 open but not the tool chain. For the DSP, GCC has a C6000 port besides TI's free compiler.
