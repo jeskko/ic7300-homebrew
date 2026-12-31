@@ -242,7 +242,7 @@ python3 qemu-machine/tools/run_gui.py --no-pwrk --flash $D/flash.bin --sd $D/sdc
 ```
 
 The default scenario and `--grab` (only these checks) also cover the ways an app could lock the user out: a touch tag that
-stays 0 without a position, a finger that never lifts, and TRANSMIT during a transmission started over CI-V. All pass on 1.42 and 1.43
+stays 0 without a position, a finger that never lifts (the radio's own keys must work after the app has let go), and TRANSMIT during a transmission started over CI-V. All pass on 1.42 and 1.43
 (2026-12-31), and fail with the loader and SDK from before that day.
 
 Every scenario also presses QUICK on Save Form (offers Default), on Homebrew Apps and on each
@@ -279,7 +279,10 @@ firmware leaves GR3 configured but set to "show the lower layer". So:
   front and back buffers swap.
 - **`hb_gfx_close()`**, which also runs automatically when `main()` returns, puts GR3 back to
   LOWER with its read off (the stock state). It keeps the input grab until the finger lifts
-  and EXIT is released, for 2 s at most.
+  and EXIT is released, for 2 s at most. If the panel still reports a touch then, it writes "no
+  position" (9999, 9999) over X and Y: while the radio's `touch_input_poll` sees a touch,
+  `ui_input_poll_tick` skips the key scanner, so the keys would stay dead. The next position the
+  panel sends overwrites it.
 - There are two framebuffers, `HB_FB0/1` at `0x20710000` and `0x20750000` (ABI v3; they were
   at `0x20640000`/`0x20680000` in v2).
 - The drawing is software: clear, rectangle, line and filled triangle, all clipped.

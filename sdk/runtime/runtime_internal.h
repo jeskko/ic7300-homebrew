@@ -11,4 +11,7 @@ struct hb_loader_api *hb__runtime_api(void);
  * hb_gfx_close, so an app that forgets to close still gives the screen back. */
 extern void (*hb__cleanup)(void);
 
+/* Makes the radio see no finger until the panel reports a new position. */
+void hb__touch_forget(void);
+
 #endif

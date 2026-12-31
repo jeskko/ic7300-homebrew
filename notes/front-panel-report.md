@@ -127,6 +127,9 @@ Chain: buffer offsets 0x13–0x17 → `FUN_200640c8` → `touch_input_poll` (sta
 `touch_code_from_coords` (0x20064884)/`touch_area_list_hit_test` (0x20064120) against rects `{u16 id, x0, x1, y0, y1}` in screen pixels → key
 codes 0x1d/0x1e. Pressed is a level, sampled every tick, not an edge.
 
+**While a touch lasts, the keys are dead** ✅ (listing of 0x2002fca8, and live 2026-12-31): the key scanner only runs when `touch_input_poll`
+returns 0. "Touched" means tag 0 and a position other than 9999/9999, so tag 0 at 0/0 counts as a touch too.
+
 Calibration is done by the RL78, not the main CPU 🟢: the calibration screen (0x20041e18) reads
 raw coordinates (tag 1), accepts 4 points inside windows at 0x20199ae8 (pt0 X 3449–4095
 Y 3053–4095; pt1 X 0–697 Y 3053–4095; pt2 X 3449–4095 Y 0–917; pt3 X 0–697 Y 0–917), writes them

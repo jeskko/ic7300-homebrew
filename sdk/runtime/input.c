@@ -1,6 +1,7 @@
 /* Touch and time (see hb/input.h). */
 #include "hb/firmware.h"
 #include "hb/input.h"
+#include "runtime_internal.h"
 
 #define NO_POSITION 9999        /* X and Y while nothing touches: stock's touch_input_poll (0x20064944) checks it */
 
@@ -14,6 +15,16 @@ void hb_touch_read(hb_touch *t)
     /* The tag alone isn't enough: it can say "touching" without a position. All zero is what the main CPU
      * fills in at power-on (scif3_rx_buffer_reset_defaults, 0x2002aeec), until the panel first reports. */
     t->down = r[FW_FP_TOUCH_TAG] == 0 && t->x != NO_POSITION && t->y != NO_POSITION && (t->x | t->y) != 0;
+}
+
+/* The radio's own test for a touch is only "tag 0 and not 9999/9999" (0x200640c8, 0x20064944), and while it sees
+ * one it skips its key scanner (0x2002fca8). So a touch that never ends, or tag 0 at 0/0, would leave the radio
+ * without keys. Say "no position" instead. The tag stays: a panel that never changes it wouldn't send it again,
+ * but any new position overwrites this. One store, so the SCIF3 interrupt can't get in between. */
+void hb__touch_forget(void)
+{
+    if (fw_fp_regs[FW_FP_TOUCH_TAG] == 0)
+        *(volatile uint32_t *)&fw_fp_regs[FW_FP_TOUCH_X] = 0x0f270f27;      /* 9999, 9999 big-endian */
 }
 
 bool hb_key_down(int key)

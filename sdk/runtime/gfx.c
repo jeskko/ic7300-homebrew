@@ -104,6 +104,7 @@ void hb_gfx_close(void)
      * Not for ever, though: while it lasts the radio has neither touchscreen nor keys. */
     uint32_t start = hb_millis();
     hb_wait_until(all_released, &start);
+    hb__touch_forget();                                 /* still "touched"? The radio would ignore its keys */
     hb__runtime_api()->input_grab = 0;
 }
 
