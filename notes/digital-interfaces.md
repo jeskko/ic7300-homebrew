@@ -176,3 +176,28 @@ From the netlist, the board copper and the CPU manual (R01UH0403 Rev. 7.00). Not
 - **SPI in the SD slot: no soldering** 🟡. `P4_11`, `P4_12`, `P4_13` are also `SCK1`, `TxD1`, `RxD1` (SCIF1, clock synchronous, least significant bit first), `P4_10` is `IRQ2`. No SD card meanwhile, and no USB CI-V, which
   uses SCIF1 too; driving the pins in software avoids that but is slow.
 - The free hub port on J1411 belongs to the PC's side; the radio can't be host there.
+
+## Free pins when the diodes aren't needed (2026-12-31)
+
+With fully own firmware the region setup can sit in the firmware or in the EEPROM, so the diode matrix can go. That gives 11 CPU pins, all at 3.3 V. The netlist shows nothing on them
+but the diodes, and the 47 kΩ array R401 to ground on the rows ✅. Alternate functions from the CPU manual (table of the 256-pin package) ✅; not tried on a board.
+
+| Pins (CPU leg) | Matrix line | Could be |
+|---|---|---|
+| `P5_0` (224), `P5_1` (226) | columns 8, 7 | SPI clock and select (RSPI 3), or UART 4 TX/RX, or timer |
+| `P5_2` (227), `P5_3` (229) | columns 6, 5 | SPI MOSI and MISO, or timer; `P5_3` also UART 3 TX |
+| `P5_4` (230) | column 4 | UART 3 RX, or timer |
+| `P5_5` (232) | column 3 | timer (PWM), `AUDIO_XOUT` |
+| `P5_6` (233), `P5_7` (235) | columns 2, 1 | **S/PDIF in and out**, or UART 6 TX/RX; `P5_6` also `IRQ6`, `P5_7` also timer |
+| `P5_8` (240) | bottom row | `IRQ0` |
+| `P5_9` (241), `P5_10` (242) | middle, top row | **CAN 1** RX/TX, or `IRQ2` on `P5_9` |
+
+These fit together at the same time: SPI on `P5_0`–`P5_3` with `IRQ0` on `P5_8` and a reset line on `P5_4` (for example an Ethernet chip), S/PDIF or a UART on `P5_6`/`P5_7`, CAN or two
+plain lines on `P5_9`/`P5_10`, and one PWM output on `P5_5`. CAN needs a transceiver, S/PDIF an optical part or a level converter. The LVDS display outputs on `P5_0`–`P5_7` aren't usable: their
+reference pin `LVDSREFRIN` (222) isn't connected.
+
+- The diode pads are the soldering points. All fitted diodes must come out: one left in joins a column to a row.
+- **Icom's firmware must not run on a radio like that.** Without D401 it drops all region limits, for transmit too, and changing the diodes can cause an All Reset
+  ([diode-matrix.md](diode-matrix.md)). It also drives the eight columns at every start.
+- A smaller step 🟡: the scan (0x2003BB88) has one caller, at start-up. A patch in the loader could put a fixed value there, so the diodes could go with Icom's firmware otherwise unchanged. The
+  transmit limits then depend on that value being right for the country. Not written yet.

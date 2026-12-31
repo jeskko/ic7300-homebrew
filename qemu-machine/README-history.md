@@ -8682,3 +8682,13 @@ audio blocks, as in the SSTV test on a busy computer, are the first suspect.
 
 SSTV test: passes, after it first stayed at LISTENING. A file with 60 start codes in a row, played for 70 s in four emulators each, showed no difference: 40 of 64 caught before the fixes, 47 of 63 after.
 The test had only one try, so it failed about every third time by chance; it now plays the file again. (Four runs each with one try had looked like a clear regression, 4 of 4 against 0 of 4.)
+
+## EEPROM image made again, now with a real All Reset (2026-12-31)
+
+`capture_factory_eeprom.py` had requested mode 5, which turned out to be the Partial Reset ([diode-matrix.md](../notes/diode-matrix.md)). It now requests 3. The new base has about 4,000 more
+bytes of defaults: keyer memories ("CQ TEST CQ TEST DE ICOM …"), blank memory channels, presets, MY CALL as spaces. The old image had zeros there, so the radio showed memory channels at 0 Hz.
+
+Check: `riic2_eeprom_cal.img` came about another way (the factory adjustment mode loads the All Reset defaults itself). Outside the calibration block at 0x3EC0 it is identical to the new
+capture, byte for byte. Two captures in a row are identical too. A reset doesn't write the calibration, so the base image has zeros there and `build_riic_eeprom_image.py` fills it in.
+
+Tests with the new image: loader 79 of 79 (card, apps and flash built together), wide SSB filter all passed, both images boot.

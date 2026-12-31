@@ -46,8 +46,8 @@ calibration at 0x3ec0 is valid. An image with the signature and zeros there boot
 radio (no receive gain, S-meter at 0), so the builder fills the block: with the firmware's own
 default from your unpacked body.bin, or with --cal from an image that adjust_mode.py has calibrated.
 Registers: notes/calibration.md. The same goes for the user's transmit band edges at 0x1798 (pairs of
-u32 Hz, 0 = unused): the factory base image has none, and then the firmware blocks transmit on every
-frequency. The builder copies the default list that a first power-on writes.
+u32 Hz, 0 = unused): without them the firmware blocks transmit on every frequency. The builder writes
+the default list, the same that the All Reset in the factory base image has written.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ FACTORY_BASE = Path(__file__).resolve().parent / "eeprom_factory_defaults.bin"
 def build(output_path: Path, size: int = DEFAULT_SIZE, pwrk_hold: bool = False,
           cal_image: Path | None = None) -> None:
     # 2026-09-24: start from the firmware's own factory defaults (captured by
-    # tools/capture_factory_eeprom.py via a real Partial Reset, without memories and band edges), so every setting -- CI-V address
+    # tools/capture_factory_eeprom.py via a real All Reset), so every setting -- CI-V address
     # 0x94, etc. -- has its real default instead of 0. ENTRIES then only pin what the boot
     # path needs (they already agree with the factory image; kept for documentation).
     data = bytearray(FACTORY_BASE.read_bytes()[:size]) if FACTORY_BASE.exists() else bytearray(size)

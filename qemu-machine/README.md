@@ -171,7 +171,8 @@ Older status entries and the full session-by-session narrative: [README-history.
     captured factory-default dump; run before any boot test that needs to reach real
     `cold_boot_hw_init`-era code. Adds the default calibration and transmit band edges from your unpacked 1.42
     `body.bin`; `--cal IMAGE` takes the calibration from another image. Rebuild images made before 2026-12-31:
-    they had neither, so no S-meter and no transmit.
+    they had neither, so no S-meter and no transmit, and the base was a Partial Reset without keyer and channel memories.
+  - `capture_factory_eeprom.py` — makes that dump by running the firmware's own All Reset (about 35 s).
   - `adjust_mode.py` — plays through the factory adjustment mode by touch and dial and saves the calibrated
     EEPROM (`--out`); `--menus` runs a part of it ([../notes/calibration.md](../notes/calibration.md)).
     QOM `/machine/gpio remote-shorted` stands for the grounded [REMOTE] jack that the mode needs.
