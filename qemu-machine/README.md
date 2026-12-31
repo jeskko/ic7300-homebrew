@@ -168,7 +168,7 @@ Older status entries and the full session-by-session narrative: [README-history.
   - `adjust_mode.py` — plays through the factory adjustment mode by touch and dial and saves the calibrated
     EEPROM (`--out`); `--menus` runs a part of it ([../notes/calibration.md](../notes/calibration.md)).
     QOM `/machine/gpio remote-shorted` stands for the grounded [REMOTE] jack that the mode needs.
-    `-global rza1h-gpio.diodes=0x13ee9` fits the region diodes of a European radio; by default there are none
+    `-global rza1h-gpio.diodes=0x13fe9` fits the region diodes of a European radio; by default there are none
     ([../notes/diode-matrix.md](../notes/diode-matrix.md)).
   - `run_gui.py` — the live GTK front-panel window (`--display gtk/sdl/none`, plus the flags
     listed in the Status section's history: `--fast`, `--icount`, `--no-pwrk`, `--civ`, `--tone`,

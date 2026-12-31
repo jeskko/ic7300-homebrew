@@ -204,10 +204,17 @@ Existing names and comments stay; there the new name becomes a second label. Onl
 in the fourth column. Running it again changes nothing. What is still unnamed:
 [code-coverage.md](../notes/code-coverage.md).
 
+## Region diodes
+
+`diodes.py` tells what a radio does with a given set of region diodes: region code, receive and transmit ranges, and the rest. It takes a version (`eur`), a number (`0x13fe9`), a radio's answer to CI-V
+`1A D5` (`civ:09070F0C0800`), a list (`401,402`), and changes (`eur -422`). It needs no firmware.
+
+`diodes_check.py` runs the 1.42 firmware's own table code (needs `unicorn` and an unpacked `body.bin`) for 1,280 combinations and compares: all agree. Results: [diode-matrix.md](../notes/diode-matrix.md).
+
 ## Shift-JIS / bilingual-string sweep tooling
 
 Built 2026-09-08 after a real, previously-unknown JP-only firmware feature (the "4630 kHz Emergency
-Communication Mode" — see `notes/diode-matrix.md`) was found by hand, by noticing one Shift-JIS status
+Communication Mode" — see `notes/reset-emergency.md`) was found by hand, by noticing one Shift-JIS status
 string had no adjacent English translation unlike every sibling row in the same small table. This tool
 turns that technique into a repeatable whole-image sweep instead of a one-table manual check.
 
@@ -249,7 +256,7 @@ the in-range candidates, most of the very longest ones turned out to be a Shift-
 enumeration table (`~0x20336000`-`0x20341000`), not UI strings. **Practical upshot**: treat an "unpaired"
 flag as a real signal worth chasing only inside a small, fixed-stride, structurally-obvious table like
 `0x2032a000`; outside that, cross-check via `references_to` and the record structure directly (as
-`notes/diode-matrix.md`'s 12th session did) before trusting it. Full sweep narrative, the two false-positive
+`notes/diode-matrix-history.md`'s 12th session did) before trusting it. Full sweep narrative, the two false-positive
 clusters chased and ruled out, and the real correction this tool's calibration step caught (an overturn of an
 earlier session's own by-hand "no English counterpart" claim) are in `notes/diode-matrix-history.md`'s
 12th-session entry.

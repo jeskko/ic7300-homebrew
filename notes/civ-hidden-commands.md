@@ -16,7 +16,7 @@ read, 9–13 shortest and 14–20 longest data of a set. A command with a wrong 
 | `1A D0` | **All Reset, at once, without asking: erases all settings, MY CALL, memory channels, keyer memories and User Band Edges.** Until 2026-12-31 this table wrongly said partial reset | ✅ |
 | `1A D1 0n` | sets the 4630 kHz option and restarts; only if diode D420 is fitted | 🟢 |
 | `1A D3` | clears the internal tuner's memory | 🟢, accepted ✅ |
-| `1A D5` | reads the diode matrix (region diodes), 3 bytes as 6 half bytes | ✅ |
+| `1A D5` | reads the diode matrix (region diodes), 3 bytes as 6 half bytes, decoded by `tools/diodes.py civ:…` ([diode-matrix.md](diode-matrix.md)) | ✅ |
 | `1A D6` | reads the PA temperature input, 0–255 | ✅ |
 | `1A E0` + `SX-3765 Adjust` | enters the factory adjustment mode (exact text, 14 characters) | ✅ |
 | `1A E1` | leaves it | ✅ |

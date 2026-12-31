@@ -1,227 +1,72 @@
-# IC-7300 regional band plans / channel lists — consolidated reference
+# IC-7300 band plans by country
 
-Single place for the actual RX/TX frequency tables the firmware selects per hardware variant, and how the
-diode matrix ([notes/diode-matrix.md](diode-matrix.md), the mechanism-level reference — read that first for
-*how* any of this is computed) picks between them. Everything in the tables below is a direct, hand-decoded
-byte dump from ROM (`body.bin`), independently cross-checked address-by-address — not inference. Frequencies
-are in MHz unless noted; ROM stores them as plain 32-bit Hz integers, little-endian, in `{min, max}` pairs
-per band, terminated by an `0xffffffff` sentinel.
+What each version of the radio may transmit and receive on, from the tables in main firmware 1.42. How the diodes pick these tables: [diode-matrix.md](diode-matrix.md). `python3 tools/diodes.py eur` prints the result for a
+version or any other set of diodes. Frequencies in MHz. In the firmware they are 32-bit numbers in Hz, low and high in pairs, ending with 0xffffffff; "2.0", "4.0" and "30" are 1 Hz less there (1.999999).
 
-## The 8 official Icom variants
+Older text: [band-plans-history.md](band-plans-history.md). Marks: ✅ confirmed, 🟢 very likely, 🟡 a guess.
 
-Per the service manual's own `MODEL/VERSION/VERSION NUMBER/OPERATABLE BANDS` table (§ Introduction, page 1
-— re-extracted directly from the source PDF this session, `pdftotext -layout` on
-`IC-7300_Servicio.pdf`) plus the §5 Parts List diode-population tags — see `notes/diode-matrix.md`'s
-"Official per-version population data" section for the parts-list sourcing.
+## What a factory radio does
 
-**Important caveat on the country names**: the manual's own table prints **only the 3-letter codes**
-(`USA`/`EUR`/`ITR`/`ESP`/`TPE`/`KOR`/`EXP`) — it never spells out full country names anywhere. The full
-names below (Italy, Spain, Taiwan, Korea) are this project's own inference, not manual text. `ESP`=Spain
-and `KOR`=Korea are essentially unambiguous (standard abbreviations). `TPE`=Taiwan (Taipei) is very likely
-right but unconfirmed. `ITR`=Italy was the least certain of the set — **now strongly corroborated
-externally, see "External verification" below**, but still technically an inference, not a manual-stated
-fact.
+With its own diodes fitted ✅ (firmware code run for every version; Europe, USA, Japan and Taiwan also live in the emulator):
 
-| Version # | Country/market | Manual's stated band access |
-|---|---|---|
-| `#01` | JAP (Japan) | not in this manual's table (JP-specific diodes D420/D423 layer JP-only features separately — see below) |
-| `#02` | USA | HF/50 MHz |
-| `#03` | EUR | **HF/50/70 MHz** |
-| `#05` | ITR (Italy — inferred, see caveat above) | **HF/50/70 MHz** |
-| `#06` | ESP (Spain) | **HF/50/70 MHz** |
-| `#07` | TPE (Taiwan — inferred) | HF/50 MHz |
-| `#08` | KOR (Korea) | HF/50 MHz |
-| `#12` | EXP (export/general coverage) | HF/50 MHz |
-
-## The region_code mapping — fully resolved this session
-
-`region_code` (0-7) is computed by `diode_region_code_lookup` (`FUN_2003bca8`, called from
-`region_band_tables_build` `0x2003c0ec`) from 4 diodes only — **D404** (weight 8), **D407** (weight 4), **D410** (weight 2), **D413**
-(weight 1), 1 = diode present:
-
-```c
-index = 8*D404 + 4*D407 + 2*D410 + 1*D413;           // 0-15
-region_code = *(byte*)(DAT_2003c7fc_pointer + index); // table at 0x20198a40, confirmed by direct read
-```
-
-The lookup table at **`0x20198a40`** (confirmed by direct memory read this session: bytes
-`00 01 02 00 03 04 05 06 00 07 00 00 00 00 00 00`):
-
-| index | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10-15 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| region_code | 0 | 1 | 2 | 0 | 3 | 4 | 5 | 6 | 0 | 7 | 0 |
-
-**This resolves the two oldest open questions in `notes/diode-matrix.md`** (Open Questions 1 and 2, open
-since early sessions). The old "derived region-code hypothesis" was computing the **raw 4-bit `index`**
-(the weighted sum, 0-15) and mislabeling it as `region_code` directly, skipping the lookup-table step
-entirely — that's why it produced out-of-range values (`USA`=0 valid but `EXP`=9 invalid) and never
-reconciled. Redone correctly, cross-referencing each of the 8 variants' actual D404/D407/D410/D413
-population tags (from `notes/diode-matrix.md`'s parts-list table) against this exact lookup, **every one of
-the 8 named variants resolves cleanly to a valid `region_code` 0-7, with zero leftover wrinkle**:
-
-| Variant | D404 | D407 | D410 | D413 | index | **region_code** |
-|---|---|---|---|---|---|---|
-| USA (#02) | – | – | – | – | 0 | **0** |
-| JAP (#01) | – | – | – | – | 0 | **0** (shares USA's table/code — see note below) |
-| EUR (#03) | – | – | ✓ | – | 2 | **2** |
-| ITR (#05) | – | ✓ | – | – | 4 | **3** |
-| ESP (#06) | – | ✓ | – | ✓ | 5 | **4** |
-| TPE (#07) | – | ✓ | ✓ | – | 6 | **5** |
-| KOR (#08) | – | ✓ | ✓ | ✓ | 7 | **6** |
-| EXP (#12) | ✓ | – | – | ✓ | 9 | **7** |
-
-(✓ = populated per the parts-list tags: D404 only-EXP; D407 on ITR/ESP/TPE/KOR; D410 on EUR/TPE/KOR; D413
-on ESP/KOR/EXP — see `notes/diode-matrix.md`.) **`region_code` 1 is not claimed by any of the 8 documented
-variants** — no combination of these 4 diodes' known population tags produces index 1 (D413-only, all
-others absent). Either an undocumented 9th variant exists (Icom's public numbering goes to at least `#12`
-with gaps at `#04`/`#09`/`#10`/`#11`), or region_code 1 is simply unused in practice. Open.
-
-**JAP note**: Japan (`#01`) isn't in the manual's HF/50/70MHz table and has no D404/D407/D410/D413 tag at
-all in the parts list, so by this formula it lands on `region_code` 0 — the same code/table as USA. That's
-a real, structural finding, not a guess: Japan's actual distinguishing features (the 4630kHz Emergency mode,
-factory-reset display-language default, etc.) are handled entirely by the separate JP-only diodes **D420**
-and **D423** layered on top of this same base region_code=0 table, not by a unique region_code of their own
-— consistent with everything found tracing D420/D423 in `notes/diode-matrix.md`.
-
-## Per-region_code band tables (raw ROM, before diode overlays)
-
-TX table selector: `tx_band_table_ptrs_by_region_code` (`0x20198a20`, 8 pointers, one per `region_code`).
-RX table selector: `rx_band_table_ptrs_by_region_code` (`0x20198a00`). Selection logic: `tx_band_table_build` (0x2003be94)
-(TX)/`rx_band_table_build` (0x2003bd80) (RX), confirmed to index purely by `region_code` — see `notes/diode-matrix.md`'s
-17th-session section for the full trace. All values below hand-decoded directly from ROM bytes, independently
-cross-checked (not taken from any single tool's summary).
-
-| Band | region 0 (USA/JAP) | region 1 (unclaimed) | region 2 (EUR) | region 3 (ITR) | region 4 (ESP) | region 5 (**TPE**) | region 6 (**KOR**) | region 7 (EXP) |
+| Band | Japan | USA | Europe | Italy | Spain | Taiwan | Korea | export |
 |---|---|---|---|---|---|---|---|---|
-| 160m | 1.800-2.000 | 1.800-2.000 | 1.810-2.000 | 1.830-2.000 | 1.810-1.850 | 1.800-1.900 | 1.800-1.825 | 1.810-2.000 |
-| 80m | 3.500-4.000 | 3.500-4.000 | 3.500-3.800 | 3.500-3.800 | 3.500-3.800 | 3.500-3.5125 & 3.550-3.5625 | 3.500-3.550 & 3.790-3.800 | 3.500-4.000 |
-| 60m | 5.255-5.405 | 5.255-5.405 | 5.255-5.405 | 5.255-5.405 | 5.255-5.405 | 5.255-5.405 | 5.255-5.405 | 5.255-5.405 |
-| 40m | 7.000-7.300 | 7.000-7.300 | 7.000-7.200 | 7.000-7.200 | 7.000-7.200 | 7.000-7.100 | 7.000-7.200 | 7.000-7.300 |
-| 30m | 10.100-10.150 | 10.100-10.150 | 10.100-10.150 | 10.100-10.150 | 10.100-10.150 | 10.130-10.150 | 10.100-10.150 | 10.100-10.150 |
-| 20m | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 | 14.000-14.350 |
-| 17m | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 | 18.068-18.168 |
-| 15m | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 | 21.000-21.450 |
-| 12m | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 | 24.890-24.990 |
-| 10m | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 | 28.000-29.700 |
-| 6m | 50.000-54.000 | 50.000-54.000 | 50.000-52.000 | 50.000-52.000 | 50.000-52.000 | 50.000-50.0125 & 50.110-50.1225 | 50.000-54.000 | 50.000-54.000 |
-| **4m (70MHz)** | none | none | **70.000-70.500** | **70.000-70.500** | **70.150-70.250** | none | none | none |
+| Region code | 0 🟢 | 1 🟢 | 2 | 3 | 4 | 5 | 6 | 7 |
+| 160 m | 1.8–2.0 | 1.8–2.0 | 1.81–2.0 | **1.83**–2.0 | 1.81–**1.85** | 1.8–**1.9** | 1.8–**1.825** | 1.81–2.0 |
+| 80 m | 3.5–4.0 | 3.5–4.0 | 3.5–3.8 | 3.5–3.8 | 3.5–3.8 | 3.5–3.5125, 3.55–3.5625 | 3.5–3.55, 3.79–3.8 | 3.5–4.0 |
+| 60 m | – | **5.255–5.405** | – | – | – | – | – | – |
+| 40 m | 7.0–7.3 | 7.0–7.3 | 7.0–7.2 | 7.0–7.2 | 7.0–7.2 | 7.0–**7.1** | 7.0–7.2 | 7.0–7.3 |
+| 30 m | 10.1–10.15 | 10.1–10.15 | 10.1–10.15 | 10.1–10.15 | 10.1–10.15 | **10.13**–10.15 | 10.1–10.15 | 10.1–10.15 |
+| 20 m | 14.0–14.35 | same | same | same | same | same | same | same |
+| 17 m | 18.068–18.168 | same | same | same | same | same | same | same |
+| 15 m | 21.0–21.45 | same | same | same | same | same | same | same |
+| 12 m | 24.89–24.99 | same | same | same | same | same | same | same |
+| 10 m | 28.0–29.7 | same | same | same | same | same | same | same |
+| 6 m | 50–54 | 50–54 | 50–52 | 50–52 | 50–52 | 50–50.0125, 50.11–50.1225 | 50–54 | 50–54 |
+| 4 m | – | – | 70–70.5 | 70–70.5 | 70.15–70.25 | – | – | – |
+| **Receive** | 0.03–74.8 | 0.03–74.8 | 0.03–74.8 | 0.03–74.8 | 0.03–74.8 | only the bands above | only the bands above | 0.03–74.8 |
 
-Table addresses (TX): region0 `0x20198ad0`, region1 `0x20198b2c` (byte-identical duplicate of region0's —
-not a shared pointer, a separate copy), region2 `0x20198b88`, region3 `0x20198bec`, region4 `0x20198c50`,
-region5 `0x20198cb4`, region6 `0x20198d20`, region7 `0x20198d84` (byte-identical to region0 except the
-160m lower edge, 1.81 vs 1.80 — the one previously-known region7 quirk, reconfirmed this session). RX table
-addresses are identical to TX for regions 5/6 only (`0x20198cb4`/`0x20198d20` again — same restrictive table
-used for both directions); every other region's RX is the unrestricted general-coverage table below,
-regardless of TX restrictions.
+- **Japan** is narrower in practice: see below.
+- **USA**: in USB, five channel frequencies count as in band by themselves: 5.3305, 5.3465, 5.3665, 5.3715 and 5.4035 (0x20198e34, 0x200133d8). That the USA is code 1 is an inference, see [diode-matrix.md](diode-matrix.md#1-region-code-d404-d407-d410-d413).
+- The service manual gives codes, not countries: JAP, USA, EUR, ITR, ESP, TPE, KOR, EXP. Taiwan for TPE (Taipei) is a reading of the code 🟢.
+- The manual's "HF/50/70 MHz" for EUR, ITR and ESP and "HF/50 MHz" for the others match the 4 m row ✅.
 
-**General-coverage RX table** (`0x2019892c`, used by region_code 0/1/2/3/4/7's RX, and by 5/6's RX too once
-D416 unlocks it — see overlays below): `0.030000-29.999999 MHz` + `30.000000-74.800000 MHz` (split into two
-segments at the 30MHz boundary, presumably to avoid an exact-equality edge case — otherwise one continuous
-0.03-74.8MHz range).
+## The tables in the firmware
 
-## Diode overlays that turn the raw tables above into as-shipped reality
+Every table also has 60 m (5.255–5.405). D405, fitted in every radio, takes it out again, except with region code 1.
 
-The raw tables are only half the picture — several diodes adjust or override them at runtime. Full
-derivations live in `notes/diode-matrix.md`; summarized here for a single reference:
-
-| Diode | Real-hardware state | Effect |
+| Region code | Transmit (pointers at 0x20198a20) | Receive (pointers at 0x20198a00) |
 |---|---|---|
-| **D401** | present, all variants | Allows everything above 30 MHz. If absent, no receive or transmit there; the bands below 30 MHz don't change (corrected 2026-12-31, live; it said that every frequency becomes valid) |
-| **D402** | **absent**, all documented variants | With D402 absent (the real shipping state), any 40m upper edge strictly between 7.000000-7.300000 MHz gets clamped up to the full 7.300000 MHz — so **region 5 (TPE)'s raw 7.0-7.1 and region 6 (KOR)'s raw 7.0-7.2 both actually ship as 7.0-7.3 MHz**, same as everyone else. The raw-table 7.1/7.2 values above are the pre-clamp numbers, not what real units transmit |
-| **D405** | present, all documented variants | Gates a specific ~5.255 MHz point in the RX range table (`rx_band_table_build`) — a narrow RX-side edge-inclusion nuance, not a whole-band exclusion (60m 5.255-5.405 MHz TX is confirmed present in every region's raw table above). Exact real-hardware effect on the single 5.255 MHz point not fully pinned down; see `notes/diode-matrix.md` |
-| **D416** | present, all documented variants | With D416 present, RX for region_code 5/6 (TPE/KOR) switches from their own restrictive/channelized table to the same unrestricted 0.03-74.8 MHz general-coverage table everyone else gets — **so real TPE/KOR units get full general-coverage RX despite their narrower, channelized TX allocations shown above** |
-| **D419** / **D422** | **both present**, all documented variants | `region_tx_coverage_override_get` (0x2003bd34) selects a *third*, separate "continuous coverage" TX range depending on which of these two is present: D419-only → continuous TX 0.1-74.8 MHz; D422-only → continuous TX 1.6-54 MHz. **On real hardware both are always present together**, so neither override fires and the normal per-region_code table above applies — this pair is very likely the mechanism behind the well-known "open TX" hardware mod (physically removing D422 to leave only D419, unlocking continuous 0.1-74.8 MHz TX) |
-| **D420** | JP-only (`#01`) | Gates visibility of the JP-exclusive "4630kHz" Emergency-mode checkbox (forces CW-only TX on 4630 kHz) — checked directly (20th session) against the band-edge/table-selection chain below: no test of this diode exists anywhere in it |
-| **D423** | JP-only (`#01`) | Master gatekeeper for a large set of region-conditional menu items/features (`is_feature_enabled_for_region`) plus the factory-reset display-language default — also checked directly (20th session) against the band-edge chain: no test of this diode there either |
-| **D417** | EUR/ITR/ESP only (`#03`/`#05`/`#06`) | **Checked directly this session and ruled out as a band-table gate of any kind** (see below) — its actual function is still unknown |
+| 0 Japan | 0x20198ad0 | 0x2019892c |
+| 1 USA | 0x20198b2c, same content as code 0 | 0x2019892c |
+| 2 Europe | 0x20198b88 | 0x2019892c |
+| 3 Italy | 0x20198bec | 0x2019892c |
+| 4 Spain | 0x20198c50 | 0x2019892c |
+| 5 Taiwan | 0x20198cb4 | 0x20198cb4; without D416 0x2019892c |
+| 6 Korea | 0x20198d20 | 0x20198d20; without D416 0x2019892c |
+| 7 export | 0x20198d84 | 0x2019892c |
+| Without D419 or D422 | 0x201989c4, 0x201989d8, 0x201989ec | |
 
-## Region 5/6 identity: TPE (Taiwan) and KOR (Korea)
+0x2019892c is 0.03–29.999999 and 30.0–74.8. The tables that the running firmware uses are built from these at 0x203d9f88 (receive) and 0x203d9ff4 (transmit) at every start.
 
-Derived purely from the diode-presence intersection above (region_code 5 = TPE, region_code 6 = KOR — see
-the mapping table), independently supported by the two tables' real content being clearly distinguishable
-and each internally consistent:
+## Japan's own band plan
 
-- **Region 5 (TPE)** is the more restrictive of the two: narrow ~12.5 kHz slices on 80m (two of them) and
-  6m (two of them), and 30m trimmed to just its top 20 kHz (10.130-10.150 instead of 10.100-10.150). This
-  is a "channelized" shape, not a simple truncated continuous band — the kind of allocation pattern seen
-  where amateur use shares spectrum with other licensed services in narrow permitted windows.
-- **Region 6 (KOR)** restricts only 160m/80m/40m (160m to a 25 kHz sliver, 80m to two segments — one 50 kHz,
-  one 10 kHz — 40m to 7.0-7.2 pre-clamp) but leaves 30m, 6m, and everything above fully open — a
-  meaningfully different, less-restrictive shape than region 5's.
+The transmit table of code 0 is wide, but a second table (0x20198940) has the Japanese (JARL) plan. It is the default content of the User Band Edge list (0x203de24c) when the region code is 0 ✅:
 
-**KOR externally confirmed** (see "External verification" below) — Korea's real, published amateur band
-plan is 160m `1.800-1.825 MHz` and 80m `3.500-3.550 kHz`, an **exact** match to region 6's 160m row and to
-the first of its two 80m segments. **TPE still unconfirmed** — web search turned up no specific, citable
-Taiwanese national allocation table for 80m/40m/6m to check the channelized slices against; the diode-
-presence derivation (TPE is the only variant with D407+D410 but not D413) is exhaustive and unambiguous, so
-confidence stays high, but this one specific piece is not independently verified the way KOR/ITR/ESP now are.
+| Band | Japanese plan |
+|---|---|
+| 160 m | 1.8–1.875, 1.9075–1.9125 |
+| 80 m | 3.5–3.58, 3.599–3.612, 3.662–3.687, 3.702–3.716, 3.745–3.77, 3.791–3.805 |
+| 40 m | 7.0–7.2 |
+| other bands | as in the table above, without 60 m |
 
-## D417 and the 70 MHz question — ruled out, still unexplained
+With code 0 a reset also sets "Band Edge Beep" (item 0x22) to "ON (User) & TX Limit", so transmit is limited to this list ✅ live: 3.55 MHz transmits, 3.59 and 7.25 MHz don't. The owner can change both the
+setting and the list. On other versions the list starts as a copy of the transmit table and the setting is "ON (Default)".
 
-D417 (populated only on EUR/ITR/ESP — exactly the three 70MHz-unlocked variants) does **not** gate the
-4m band, or any other band-table row found so far. `region_code` alone (computed only from D404/407/410/413,
-with zero D417 involvement in that computation) fully determines the 70MHz row's presence and content —
-confirmed directly against the ROM tables above. The D417/70MHz-country correlation looks coincidental:
-Icom populates D417 on the same 3 PCBs that happen to get region_code 2/3/4, not because D417 itself drives
-that behavior. D417's real function remains unknown — see `notes/diode-matrix.md`'s 17th session for the
-full negative trace and open leads.
+Code: `freq_is_out_of_band` (0x200132f0) and `classify_frequency_to_band` (0x20013218) choose between the transmit table and the user list; `tx_band_table_working_load` (0x2003c20c) fills the list; the beep is
+`band_edge_beep_check_and_fire` (0x20017830).
 
-## Japan's real band plan exists in ROM — reachable, but through Band Edge Beep, not D420/D423
-
-Japan (`#01`) shares `region_code` 0's raw TX/RX tables with USA (`#02`) — neither diode-populates
-D404/D407/D410/D413 — yet Icom's engineers did encode Japan's real, narrower JARL-matching band plan
-separately in ROM: **`tx_band_table_jp_narrow_region0_override`** (`0x20198940`, not part of the
-region_code-indexed array):
-
-| Band | This table (JP) | region0 (USA/JAP shared table) |
-|---|---|---|
-| 160m | 1.800-1.875 & 1.9075-1.9125 | 1.800-2.000 |
-| 80m | 3.500-3.580, 3.599-3.612, 3.662-3.687, 3.702-3.716, 3.745-3.770, 3.791-3.805 (6 segments) | 3.500-4.000 |
-| 60m | *(no entry at all)* | 5.255-5.405 |
-| 40m | 7.000-7.200 | 7.000-7.300 |
-| 30m–6m | identical to region0 | identical to region0 |
-
-Cross-checked against JARL's own published band plan: 4 of 5 checked 80m segment edges match exactly;
-one (`3.662-3.687` here vs. JARL's currently published `3.680-3.687`) differs on the low edge only
-(possibly an older JARL revision or an Icom-internal margin, not independently dated). The missing 60m
-band and the 7.0-7.2 MHz 40m cap both match Japan's real allocations too.
-
-**Not gated by D420/D423 at the table-selection layer**: `tx_band_table_working_load` (0x2003c20c) (loads this table) branches
-purely on `is_region_code_zero()`; `region_band_tables_build` (0x2003c0ec) (builds the "live" TX/RX tables) uses only
-`region_code` plus D401/D402/D405/D416 — no D420/D423 test anywhere. The table loads into a *separate*
-scratch buffer (`DAT_2003c840`, `0x203de24c`), identically for USA and JAP, whenever `region_code==0`.
-**That buffer is the User Band Edge list** (found 2026-12-31): "Band Edge Beep" set to "ON (User)" or "ON (User) & TX Limit"
-makes the firmware classify against it, the second also for permission to transmit (`freq_is_out_of_band`, `0x200132f0`). "Reset All Edges" reloads it.
-So the narrow Japanese table is only the default content of the user's own list ✅ code.
-
-**The real enforcement path, and the real consumer, both fully traced**:
-- **`classify_frequency_to_band`** (`0x20013218`) is a single, widely-used classifier (21 call sites via
-  `references_to`, including the user-band-edge setter and a general frequency-validity checker) that
-  underlies real, broad frequency validation everywhere in the firmware — its default mode classifies
-  against the live TX-table buffer `region_band_tables_build` builds (`0x203d9ff4`); a second mode classifies against
-  the User Band Edge buffer (`0x203de24c`, the JP-narrow default) instead. That mode is also used by the
-  transmit check `freq_is_out_of_band` (`0x200132f0`) when Band Edge Beep is "ON (User) & TX Limit" 🟢.
-- In the beep path, the buffer mode is used by **`band_edge_beep_check_and_fire`** (`0x20017830`,
-  called from a per-tuning-tick VFO-frequency-change handler), Icom's real **"Band Edge Beep"** menu
-  feature (confirmed via two "Band Edge" ROM strings) — it beeps (`FUN_2000a17c(6)`/`(7)`, a confirmed
-  beep-pattern player) when the current frequency's classification changes across two successive calls.
-  It only uses the JP-buffer mode when a flag byte (`*(0x203de4cc + 0x22)`) is `> 1`.
-- **That flag's trigger is Band Edge Beep's own factory-reset default.** It's the 326-item factory-reset
-  defaults table's item code `0x22` (`0x2019174c`, confirmed via its `"Band Edge Beep"` name-field
-  string, option strings `"OFF"`/`"ON (Default)"`/`"ON (User)"`/`"ON (User) & TX Limit"`, and
-  `reset_apply_item_default`'s literal `if (item_code == 0x22) { *(byte*)puVar3 = 3; }` inside the
-  `is_region_code_zero()` branch) — **forced to value `3` whenever `region_code == 0`**, i.e. for both
-  USA and JAP hardware alike, not just JAP.
-
-**Closed**: by factory default, Band Edge Beep on any `region_code=0` unit — USA or JAP, undifferentiated
-— beeps against Japan's real JARL-matching narrow band segments rather than the plain contiguous
-USA-shaped table, and blocks transmit outside them ✅ ([calibration.md](calibration.md)), because both the beep-mode default and the JP-table selection key off the identical
-`region_code == 0` test. **D420 and D423 play no role anywhere in this chain.** The user can change the
-setting away from mode 3 via the normal settings UI like any other item — this is a factory default, not
-a hard-coded permanent state. Full narrative (the multi-session search for the flag's writer, including a
-ruled-out "50+ literal-pool copies" brute-force approach) in the history file.
-
-## External verification (19th session)
+## Checked against published band plans
 
 Checked the diode-derived region_code↔country assignments against real, independently-published national
 amateur band plans via web search. Three separate, exact matches found — strong, independent evidence the
@@ -251,18 +96,7 @@ reads or the service-manual PDF text itself. Worth pulling the actual Italian (A
 
 Sources: [ARRL: Spain Extends Amateur Privileges on 70 MHz](https://www.arrl.org/news/spain-extends-amateur-privileges-on-70-mhz), [Tourist Ham Radio in Italy — IW5EDI](https://www.iw5edi.com/ham-radio-reference/tourist-ham-radio-in-italy), [KARL Band Plan 1.8 MHz (160M)](https://myerseng.com/Publico/Korea-Band-Plan-2004.pdf), [Band Plan in Korea — karl.or.kr](https://www.karl.or.kr/bbs/board.php?bo_table=info&wr_id=15).
 
-## Open questions
+## Open
 
-1. **Region_code 1's owner is unknown** — no documented variant's diode tags produce it. Undocumented 9th
-   variant, or genuinely unused? The gap in Icom's public Version# numbering (`#04`/`#09`/`#10`/`#11` never
-   seen) is suggestive but unconfirmed.
-2. ~~Region 4 (ESP)'s exact band-plan fingerprint hasn't been cross-checked~~ — **resolved, 19th session**,
-   see "External verification" above: exact match to Spain's real, current 70.150-70.250 MHz allocation.
-   `region2`=EUR/`region3`=ITR is also now resolved the same way (Italy's real 1.830 MHz 160m edge is an
-   exact match to region 3, and is the *only* difference between region2/region3's tables).
-3. **Region 5 (TPE) identification** — solid by diode-presence derivation, region 6 (KOR) now externally
-   confirmed on two bands (see above), but TPE itself still has no independent national-band-plan check —
-   the one piece of this file's identifications still resting on derivation alone.
-4. **D405's exact real-hardware effect** on the single ~5.255 MHz RX edge point is still a narrow,
-   unresolved nuance (see `notes/diode-matrix.md`) — doesn't affect anything in this file's tables, which
-   are all TX-side or the unrestricted general-coverage RX range, but worth closing for completeness.
+- `1A D5` from a US radio, to confirm region code 1.
+- No published Taiwanese band plan has been found to compare with code 5.

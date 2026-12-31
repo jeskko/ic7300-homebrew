@@ -375,7 +375,7 @@ specifically — `MY CALL`, `FILE NAME`, `MEMORY NAME`, `Fixed Edges`, and 7 oth
   real, direct link between this setting and the boot screen; the text-entry field descriptor table
   (`g_text_entry_field_table`, `0x201998cc`, 10 records × 44 bytes) has record 3 (MY CALL's field kind)
   pointing both its edit- and source-buffers here, length `10`; the 326-item factory-reset defaults
-  table (`0x20190ecc`, 64-byte stride, see `notes/diode-matrix.md`'s "Factory reset" section) has item
+  table (`0x20190ecc`, 64-byte stride, see [reset-emergency.md](reset-emergency.md)) has item
   `0x71`'s live-value pointer set to the same address, type byte `0x0a` (=10, length), category byte
   `0x03` (SET ▸ DISPLAY), default `0x2035962c` (ten literal `0x20` space bytes) — cross-checked against
   two other items from the same table (`0x73`="Display Language", `0x22`="Band Edge Beep").
@@ -407,7 +407,7 @@ specifically — `MY CALL`, `FILE NAME`, `MEMORY NAME`, `Fixed Edges`, and 7 oth
   cell, not sibling cells holding the identical value. A raw pointer-value byte search finds all
   aliases. Same class of gotcha as `notes/memory-map.md`'s SVD-xref caveat.
 - `reset_apply_item_default` (`0x2003dcc0`) leaves item `0x71` (MY CALL) alone in a Partial Reset (`reset_type` 1); an All Reset (0) erases it ✅ live
-  2026-12-31. The labels were swapped here before ([diode-matrix.md](diode-matrix.md)).
+  2026-12-31. The labels were swapped here before ([reset-emergency.md](reset-emergency.md)).
 
 Ghidra renames: `text_entry_session_init` (`0x2001acec`), `text_entry_session_open` (`0x2001ad80`),
 `text_entry_open_generic_field` (`0x20040de4`), `text_entry_commit_generic_field` (`0x20040e28`),

@@ -38,9 +38,8 @@ firmware runs in its own simulator, and every signal between CPU, DSP and FPGA i
 - UI icon/bitmap resource format fully solved (708 icons extracted/rendered, 150 individually
   identified, [bitmaps.md](bitmaps.md)); UI menu/touchscreen list-widget and physical-button dispatch
   chain traced end-to-end ([ui-menu.md](ui-menu.md)).
-- Diode-matrix regional gating: 15 of 19 positions confirmed in code plus official per-diode
-  version-population data; `region_code`→country mapping resolved ([diode-matrix.md](diode-matrix.md),
-  [band-plans.md](band-plans.md)). D408, D411, D414 and D417 have no known use.
+- Region diodes: every reader of the diode word is traced, with flow charts and tables ([diode-matrix.md](diode-matrix.md), [band-plans.md](band-plans.md)). `tools/diodes.py` predicts what any
+  set of diodes does and agrees with the firmware's own code. D408, D411 and D414 are fitted but no version reads them. Wanted: `1A D5` from real radios, above all a US one.
 - Full hardware BOM for the IC-7300 (all 5 boards) and, as a side investigation, the IC-9700
   ([ic7300-hardware.md](ic7300-hardware.md), [ic9700-hardware.md](ic9700-hardware.md)); hardware JTAG
   debug access identified and a connector confirmed populated, but not used yet
@@ -49,7 +48,7 @@ firmware runs in its own simulator, and every signal between CPU, DSP and FPGA i
 - Coverage, 2026-12-31: Icom's own code is 4,763 functions, and about 100 of them have no caller. The 1,000 functions missing in Ghidra were added.
   Of the 3,771 that ran in the emulator, all but 33 are named now; the other 992 never ran, and most of those have no name (745 names in the list are only likely), with 544 variables, in
   [main_142.tsv](../tools/symbols/main_142.tsv) ([code-coverage.md](code-coverage.md))
-- 79 % of Icom's functions have run in the emulator (3,771 of 4,763; 39 % before). Partial and All Reset were swapped in the notes until 2026-12-31, corrected and tried live ([diode-matrix.md](diode-matrix.md)). Hidden CI-V commands, among them reading and writing the
+- 79 % of Icom's functions have run in the emulator (3,771 of 4,763; 39 % before). Partial and All Reset were swapped in the notes until 2026-12-31, corrected and tried live ([reset-emergency.md](reset-emergency.md)). Hidden CI-V commands, among them reading and writing the
   calibration over USB, hidden power-on keys and the limit of the USB scope data: [civ-hidden-commands.md](civ-hidden-commands.md)
 
 ## Multi-CPU images
@@ -130,6 +129,6 @@ See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/lo
 - Waiting for a radio: the 4.5 kHz SSB filter, a comparison of the calibration data, the DSP safe startup, and the voltages and clocks
   listed in [digital-interfaces.md](digital-interfaces.md). Save the calibration first ([civ-hidden-commands.md](civ-hidden-commands.md)).
 - Fixed-mode (VFO-offset) scope behaviour is not yet checked against the fake FPGA.
-- Unknown: what D408, D411, D414 and D417 do, and where the front panel's own firmware is updated from.
+- Unknown: what D408, D411 and D414 were meant for, and where the front panel's own firmware is updated from.
 - A handful of emulator-only glitches noted in [../qemu-machine/README.md](../qemu-machine/README.md)
   (SD drop-out during Save + Load Setting; a one-off hang after a CI-V band change).

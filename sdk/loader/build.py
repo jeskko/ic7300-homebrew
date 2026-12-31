@@ -235,6 +235,8 @@ def build(container_in: Path, container_out: Path, wide_ssb: bool = False, diode
         print(f"region diodes fixed to {diodes:#x}: {names or 'none'}; P5_0-P5_10 are free")
         if not diodes >> DIODE_BITS[401] & 1:
             print("WARNING: without D401 the radio neither receives nor transmits above 30 MHz; every version has it")
+        if not diodes >> DIODE_BITS[402] & 1:
+            print("WARNING: without D402 transmit on 40 m goes up to 7.3 MHz in every region; every version has it")
         if not (diodes >> DIODE_BITS[419] & 1 and diodes >> DIODE_BITS[422] & 1):
             print("WARNING: without D419 and D422 transmit is not limited to your region's bands; every version has both")
 
@@ -256,7 +258,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Build the homebrew loader firmware.")
     ap.add_argument("--wide-ssb", action="store_true", help="allow SSB filter widths up to 4.5 kHz")
     ap.add_argument("--diodes", type=parse_diodes, metavar="WHICH", help="don't read the region diodes, use these: a list "
-                    "like 401,403,405, a number like 0x40e5, or civ: and a radio's answer to CI-V 1A D5")
+                    "like 401,402,403, a number like 0x13fe9, or civ: and a radio's answer to CI-V 1A D5")
     ap.add_argument("container", nargs="?", type=Path, default=FW_DIR / "7300_142.dat")
     ap.add_argument("output", nargs="?", type=Path)
     args = ap.parse_args()

@@ -155,7 +155,7 @@ and `explore_features.py` (directed scenarios), both in `qemu-machine/tools/`. S
 
 | Old | New | Why |
 |---|---|---|
-| `partial_reset_…` and `all_reset_…`, six functions | swapped, or `emergency_4630khz_…` | Partial and All Reset were the wrong way round, ✅ live ([diode-matrix.md](diode-matrix.md)) |
+| `partial_reset_…` and `all_reset_…`, six functions | swapped, or `emergency_4630khz_…` | Partial and All Reset were the wrong way round, ✅ live ([reset-emergency.md](reset-emergency.md)) |
 | `emergency_4630khz_…`, `emergency_tuner_…` | `emergency_tuner_…`, `emergency_restart_…` | the same list table, read one row off |
 | `operating_mode_change_dispatch` 0x2005807C | `screen_open` | its number is a screen, not an operating mode |
 | `digital_mode_log_file_io_states_22_37` and two related | `sd_ui_…` | SD card screens; the first saves the settings before a firmware update |

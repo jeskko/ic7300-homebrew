@@ -103,17 +103,20 @@ the diodes' 11 CPU pins (`P5_0`–`P5_10`, all inputs then), so they are free fo
 
 > **This value decides where the radio may transmit.** Use the one your radio has now. You are responsible for staying inside your licence.
 
-1. **Read your radio's value** with CI-V `1A D5`, on stock firmware, before touching any diode. Keep it. The answer is `1A D5` and six bytes, for example `09 07 07 0C 08 00` on a European radio.
+1. **Read your radio's value** with CI-V `1A D5`, on stock firmware, before touching any diode. Keep it. The answer is `1A D5` and six bytes, for example `09 07 0F 0C 08 00` on a European radio.
 2. **Save your settings** to the SD card.
 3. **Build** with that value, in any of three forms. These are the same European radio:
 
    ```
-   python3 sdk/loader/build.py --diodes civ:0907070C0800
-   python3 sdk/loader/build.py --diodes 0x13ee9
-   python3 sdk/loader/build.py --diodes 401,403,405,408,410,411,414,416,417,419,422
+   python3 sdk/loader/build.py --diodes civ:09070F0C0800
+   python3 sdk/loader/build.py --diodes 0x13fe9
+   python3 sdk/loader/build.py --diodes 401,402,403,405,408,410,411,414,416,417,419,422
    ```
 
-   It writes `scratch/hb_loader_142_diodes.dat` and lists the diodes. It warns if D401 is missing (nothing above 30 MHz then) or D419 or D422 (transmit then isn't limited to the bands).
+   It writes `scratch/hb_loader_142_diodes.dat` and lists the diodes. It warns if D401 is missing (nothing above 30 MHz then), D402 (40 m transmit then goes to 7.3 MHz in every country), or D419 or D422 (transmit then isn't limited to the bands).
+   `python3 tools/diodes.py civ:09070F0C0800` tells what a value means before you build.
+
+   Until 2026-12-31 this page gave `09 07 07 0C 08 00` (0x13ee9) as the European value. That was wrong: D402 was missing from it.
 4. **Flash it and check** that `1A D5` still gives the same answer. Only then take diodes out.
 
 **Once the diodes are out, never install Icom's own firmware or a build without `--diodes`.** It would erase all settings at the first start, not work above 30 MHz, and transmit anywhere from 1.6 to 30 MHz.
@@ -122,7 +125,8 @@ the diodes' 11 CPU pins (`P5_0`–`P5_10`, all inputs then), so they are free fo
 scan does; both port setups (`0x200b43cc`, `0x200b4728`) make the eight column pins inputs instead of outputs.
 
 **Test** (2026-12-31): this build with an empty matrix against the normal build with the European diodes fitted. Same value, same `1A D5`, same transmit band edges (CI-V `1E 01`), on 1.42 and
-1.43, and no reset. `test_emu.py` passed on it.
+1.43, and no reset. `test_emu.py` passed on it. That was with 0x13ee9. With 0x13fe9 and an empty matrix, on 1.42 and 1.43: right `1A D5`, 40 m ends at 7.2 MHz,
+70 MHz works, no reset.
 
 ## The app picker
 

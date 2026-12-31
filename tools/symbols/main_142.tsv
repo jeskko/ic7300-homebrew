@@ -510,7 +510,7 @@
 20013230	freq_rx_band_edge_wrap	likely: past a receive segment edge, jumps to next segment
 200132c4	freq_is_not_emergency_4630	0 only when 4630 kHz mode on and freq 4630000
 200132f0	freq_is_out_of_band	outside band edges and not the 4630 kHz exception
-20013348	tx_freq_is_out_of_band	likely: checks frequency, and with delta-TX offset added
+20013348	tx_freq_is_out_of_band	checks the frequency, and with diode D417 also the frequency with the delta-TX offset
 200133d8	tx_freq_is_not_60m_channel	0 if region 1, USB, frequency in 5 MHz channel list
 20013510	rtty_decode_settings_defaults_set	likely: writes {8,0,1} at +0x57 (RTTY screen values)
 2001352c	rtty_settings_defaults_apply	screen defaults plus eight RTTY memory default texts
@@ -1444,7 +1444,7 @@
 2003c4a4	rx_band_table_last_hf_segment_get	last segment starting below 30 MHz
 2003c4dc	memory_default_records_build	default channel and scan edges, clamped to RX range
 2003c5c4	region_diode_d403_get	returns bit 16 of 20390214 (diode D403)
-2003c5d4	region_diode_d416_table_value_get	likely: bit 5 gates per-region table 20198a50
+2003c5d4	region_diode_d416_table_value_get	1 if D416 is fitted and the region is 5 or 6: no general-coverage band stack
 2003c600	region_band_default_variant_get	likely: per-region index into three band default overrides
 2003c634	region_has_70mhz	likely
 2003c70c	diode_matrix_bits_reversed_get	bit-reverses diode word into three bytes
@@ -3385,7 +3385,7 @@
 20038450	ui_model_build_dialog_if_open	builds the dialog data if a dialog is open	ui_active_item_category_dispatch
 2003846c	ui_model_build_multi_menu_if_open	builds the MULTI menu data if it is open	ui_model_build_multi_menu
 20038d60	ui_model_build_popup	builds the data of the popup that is open, by popup id	settings_menu_item_data_builder
-2003c61c	region_code_is_1	region code equals 1, which no known version of the radio has; Japan and USA are 0	region_is_japan
+2003c61c	region_code_is_1	region code equals 1, very likely the USA (keeps 60 m, five channels)	region_is_japan
 20041c0c	reset_all_confirm_yes	YES of dialog 0x57 "Clears all settings and memories.": mode request 3, All Reset	partial_reset_confirm_callback
 20041c38	reset_all_caution_next	NEXT of dialog 0x56 "All Reset?": goes on to dialog 0x57	partial_reset_button_handler
 20041c70	emergency_4630khz_warning_ok	OK of dialog 0x59 "You can transmit on 4630 kHz for Emergencies.": ticks the 4630kHz box	all_reset_confirm_callback
@@ -3515,7 +3515,7 @@
 20390204	g_notice_lock_kind	likely: kind of LOCK notice
 20390206	g_notice	active, number (8 = LOCK), argument; live
 20390209	g_file_job_depth	+1 SD card was used
-20390210	g_region_data	+0 receive segments, +2 region code, +4 diode bits
+20390210	g_region_data	+0 receive segments, +1 power class (D406, D409), +2 region code, +4 diode bits
 20390218	g_settings_list_state	+8 item, +0xa cursor, +0xc page top, +0xe number of rows
 2039021b	g_fw_update_page	page of the firmware update text, +1 = number of pages
 2039022e	g_meter_state	+0xc S, +0x10 and +0x12 Po peak and held, +0x14 and +0x16 Id peak and held, +0x1c Vd
