@@ -79,9 +79,8 @@ live-tested in the emulator.
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced
   ([front-panel-firmware.md](front-panel-firmware.md)) — a real negative result, not an open thread.
-- IC-9700 (different radio, side investigation): container structure mapped across all 37 known
-  releases, but the compression/encryption scheme is **not yet cracked**
-  ([ic9700-container-format.md](ic9700-container-format.md)).
+- IC-9700 (different radio, side investigation): the container is solved ([ic9700-container-format.md](ic9700-container-format.md), tool `tools/icom_fw/ic9700.py`). 1.60 is signed (ECDSA P-384), but only
+  the updater inside 1.60 checks it, not the boot loader and not 1.50. J and E differ in identity text and band plans only ([ic9700-firmware.md](ic9700-firmware.md))
 
 ## Emulation
 
@@ -123,7 +122,7 @@ See [../sdk/README.md](../sdk/README.md) and [../sdk/loader/README.md](../sdk/lo
 - `-icount` stall on heavy SD mounts (use `--icount off` for SD work).
 - The CI-V `27 00` scope-waveform output and fixed-mode (VFO-offset) scope behaviour are not yet checked
   against the fake FPGA.
-- 6 diode-matrix positions remain unresolved; the IC-9700 compression scheme is uncracked; where real
+- 6 diode-matrix positions remain unresolved; where real
   front-panel firmware would live (if it exists at all) is unresolved.
 - A handful of emulator-only glitches noted in [../qemu-machine/README.md](../qemu-machine/README.md)
   (SD drop-out during Save + Load Setting; a one-off hang after a CI-V band change).
