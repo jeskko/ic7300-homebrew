@@ -22,7 +22,9 @@ int main(void);
 /* Give the firmware one UI loop pass, then continue. */
 void hb_yield(void);
 
-/* Yield until done(arg) returns true (checked once per UI loop pass). */
+/* Yield until done(arg) returns true (checked once per UI loop pass). There is no time limit: if
+ * what you wait for may never come (a key release, a finger lifting), let done() also return true
+ * after a while (hb_millis()), above all while the app has the touchscreen and keys (hb/gfx.h). */
 void hb_wait_until(bool (*done)(void *arg), void *arg);
 
 /* Show a popup with `text` and an OK button; returns once it has been dismissed. `text` may

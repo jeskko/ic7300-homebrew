@@ -46,13 +46,13 @@ static void gr3_update(uint32_t bits)
     hb_wait_until(gr3_applied, 0);
 }
 
-#define TOUCH_UP_MAX_MS 2000
+#define RELEASE_MAX_MS  2000
 
-static bool touch_up(void *arg)
+static bool all_released(void *arg)
 {
     hb_touch t;
     hb_touch_read(&t);
-    return !t.down || hb_millis() - *(uint32_t *)arg > TOUCH_UP_MAX_MS;
+    return (!t.down && !hb_key_down(HB_KEY_EXIT)) || hb_millis() - *(uint32_t *)arg > RELEASE_MAX_MS;
 }
 
 bool hb_gfx_open(void)
@@ -100,10 +100,10 @@ void hb_gfx_close(void)
     gr3_update(0x11);
     g_open = false;
     hb__cleanup = 0;
-    /* Hold the grab until the finger lifts, or the lift would land on the radio's UI. Not for
-     * ever, though: while it lasts the radio has neither touchscreen nor keys. */
+    /* Hold the grab until the finger lifts and EXIT is up, or the radio's UI would get the rest of them.
+     * Not for ever, though: while it lasts the radio has neither touchscreen nor keys. */
     uint32_t start = hb_millis();
-    hb_wait_until(touch_up, &start);
+    hb_wait_until(all_released, &start);
     hb__runtime_api()->input_grab = 0;
 }
 

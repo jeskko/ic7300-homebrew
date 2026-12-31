@@ -276,8 +276,8 @@ firmware leaves GR3 configured but set to "show the lower layer". So:
   flip happened at vsync. A 50 ms timeout covers the wait in case the bit never clears. Then the
   front and back buffers swap.
 - **`hb_gfx_close()`**, which also runs automatically when `main()` returns, puts GR3 back to
-  LOWER with its read off (the stock state). It keeps the input grab until the finger lifts,
-  for 2 s at most.
+  LOWER with its read off (the stock state). It keeps the input grab until the finger lifts
+  and EXIT is released, for 2 s at most.
 - There are two framebuffers, `HB_FB0/1` at `0x20710000` and `0x20750000` (ABI v3; they were
   at `0x20640000`/`0x20680000` in v2).
 - The drawing is software: clear, rectangle, line and filled triangle, all clipped.

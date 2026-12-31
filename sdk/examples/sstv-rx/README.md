@@ -54,6 +54,7 @@ computer, and can miss the picture's start code; the test then plays the file ag
 If the firmware's audio pump comes too late, a 0.75 ms DMA block is overwritten and lost. Each lost block shifts the rest of its line by 9 samples, about 3 pixels: speckles that a median filter
 can't remove, 19.6 dB. So the runtime's audio ISR (`sdk/runtime/audio.c`) tracks the earliest time each block can arrive, with `hb_clock32()`. A lost block shows up as a whole block of lateness and
 is filled with 9 interpolated samples. `hb_audio_gaps()` counts them, shown as GAPS on screen.
+More than 4 lost in a row aren't filled; `hb_audio_resyncs()` counts those stalls (not shown on screen).
 
 In the emulator the losses came from the computer, not from the firmware: with plain `-icount shift=1` an idle guest's clock follows real time and jumps when the computer is late. Such a jump also costs
 RTOS ticks, which `hb_clock32()` counts with, so there not every gap is filled (22.5 dB on a busy computer). To test the filling, use `--icount shift=1`.

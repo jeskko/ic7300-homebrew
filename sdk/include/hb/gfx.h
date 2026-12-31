@@ -5,7 +5,9 @@
  * touchscreen and keys, so the screen underneath never reacts to what the app gets. Draw into
  * hb_gfx_canvas(), then hb_gfx_present() shows it at the next vsync and hands you the other
  * buffer. hb_gfx_close() -- also done automatically when main() returns -- puts the radio's UI
- * back.
+ * back. It waits up to 2 s for the finger to lift and EXIT to be released, so don't wait for that
+ * yourself: until the canvas is closed, the radio has neither touchscreen nor keys, and a wait
+ * that never ends leaves only pulling the DC plug.
  *
  *     hb_gfx_open();
  *     while (running) {

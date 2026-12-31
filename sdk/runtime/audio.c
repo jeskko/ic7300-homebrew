@@ -13,7 +13,7 @@
 
 static int16_t g_ring[RING];
 static volatile uint32_t g_w, g_r;      /* free-running; g_w written only by the ISR */
-static volatile uint32_t g_overruns, g_gaps;
+static volatile uint32_t g_overruns, g_gaps, g_resyncs;
 static uint32_t g_expect;               /* earliest time the next block can arrive */
 static bool g_have_last;
 static int16_t g_last_sample;
@@ -60,6 +60,7 @@ static void audio_isr(const int16_t *s, uint32_t n)
                 g_expect += missing * BLOCK_COUNTS;
                 late -= (int32_t)(missing * BLOCK_COUNTS);
             } else {                    /* a long stall: resynchronise, don't invent audio */
+                g_resyncs++;
                 g_expect = now;
                 late = 0;
             }
@@ -82,6 +83,7 @@ bool hb_audio_open(void)
     g_r = g_w;
     g_overruns = 0;
     g_gaps = 0;
+    g_resyncs = 0;
     g_have_last = false;
     api->audio_hook = audio_isr;
     return true;
@@ -113,4 +115,9 @@ uint32_t hb_audio_overruns(void)
 uint32_t hb_audio_gaps(void)
 {
     return g_gaps;
+}
+
+uint32_t hb_audio_resyncs(void)
+{
+    return g_resyncs;
 }

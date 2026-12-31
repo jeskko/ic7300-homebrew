@@ -299,6 +299,18 @@ def run_grab_safety(emu: Emu, api: int, row: int, mines_row: int) -> None:
     emu.settle(1.5)
     check(emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "still on the picker")
 
+    emu.touch(150, ROW_Y[mines_row], 2.5)
+    check(emu.word(api + 12) == 1, "minesweeper started again, input grabbed")
+    off, bit = resolve_key("EXIT")                              # EXIT goes down and its release never arrives
+    emu.fp._bit(off, bit, 1)
+    took = grab_ends(emu, api, 5.0)
+    emu.settle(1.0)
+    held = emu.read(CURRENT_SCREEN, 1)[0]
+    emu.fp._bit(off, bit, 0)
+    check(took is not None and took > 1.0, f"EXIT never released: the app lets go after 2 s ({took})")
+    emu.settle(1.0)
+    check(held == 0x63 and emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "still on the picker, before and after the release")
+
 
 def run_transmit_key(emu: Emu, api: int, row: int) -> None:
     """TRANSMIT must be able to end a transmission while an app has the keys. Leaves the radio on its main screen."""

@@ -21,8 +21,10 @@
  * already low-passed the stream, so the plain 4-sample average is the only decimation filter.
  *
  * Blocks the firmware itself missed (its DMA buffer was overwritten before the tick got to it)
- * are detected from the time between blocks and filled with interpolated samples, so the
- * stream keeps its length and timing; hb_audio_gaps() counts them.
+ * are detected from the time between blocks. Up to 4 in a row are filled with interpolated samples,
+ * so the stream keeps its length and timing; hb_audio_gaps() counts them. A longer stall isn't
+ * filled: the stream gets shorter there, and hb_audio_resyncs() counts the stall. Only if both
+ * are 0 was nothing lost before the ring.
  */
 #ifndef HB_AUDIO_H
 #define HB_AUDIO_H
@@ -37,5 +39,6 @@ void hb_audio_close(void);
 int hb_audio_read(int16_t *buf, int max);
 uint32_t hb_audio_overruns(void);
 uint32_t hb_audio_gaps(void);           /* 0.75 ms blocks filled in (see above) */
+uint32_t hb_audio_resyncs(void);        /* longer stalls, not filled in (see above) */
 
 #endif

@@ -336,12 +336,6 @@ static int button_at(int x, int y)
     return NONE;
 }
 
-static bool exit_key_up(void *arg)
-{
-    (void)arg;
-    return !hb_key_down(HB_KEY_EXIT);
-}
-
 int main(void)
 {
     if (!hb_gfx_open())
@@ -356,10 +350,8 @@ int main(void)
     int last_secs = -1;
 
     for (;;) {
-        if (hb_key_down(HB_KEY_EXIT)) {
-            hb_wait_until(exit_key_up, 0);
-            break;
-        }
+        if (hb_key_down(HB_KEY_EXIT))
+            break;                      /* hb_gfx_close() waits for the release, with a time limit */
 
         hb_touch t;
         hb_touch_read(&t);
