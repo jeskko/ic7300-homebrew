@@ -406,6 +406,9 @@ is in its record (0x2018B8F0, 16 bytes each, at +6) and is not the dialog number
   30 MHz) and stored 0x13ee9, 0x1 or 0xffffffff gives the reset; stored 0 or 0xffffffff with matrix 0x13ee9 doesn't. So in practice: losing D401 erases the settings, the usual changes
   between countries shouldn't. Save the settings to the SD card before changing diodes anyway.
 
+**EI3HG's value 0x8040 (D419 and D423 only; issue #2)** ✅ live, 1.42 in the emulator, 2026-12-31: receive ends at 30 MHz (CI-V refuses 40, 50.1 and 70.2 MHz), transmit is one range 0.1-29.999999 MHz, `1A D5` gives
+`00 02 00 01 00 00`. With D401 added (0x8041) receive and transmit both go to 74.8 MHz. A European radio without D401 (0x13ee8) keeps its nine bands below 30 MHz and loses 50 and 70 MHz.
+
 **A fixed value instead of the diodes**: `sdk/loader/build.py --diodes`, see [sdk/loader/README.md](../sdk/loader/README.md). In the emulator, `-global rza1h-gpio.diodes=0x13ee9` fits the diodes of a European radio.
 
 **The defaults table**: `factory_reset_apply_defaults` calls `FUN_2003ddd4(reset_type)`, which loops all 326 item codes
