@@ -210,6 +210,8 @@ in the fourth column. Running it again changes nothing. What is still unnamed:
 `diodes.py` tells what a radio does with a given set of region diodes: region code, receive and transmit ranges, and the rest. It takes a version (`eur`), a number (`0x13fe9`), a radio's answer to CI-V
 `1A D5` (`civ:09070F0C0800`), a list (`401,402`), and changes (`eur -422`). It needs no firmware.
 
+`ic9700_region.py` does the same for the IC-9700: `--port /dev/ttyUSB0` asks the radio for its region diodes (CI-V `1A D5`, a read), or give it the three bytes or a list of diodes. Set USB SEND and USB Keying to OFF first, because opening the port raises DTR and RTS.
+
 `diodes_check.py` runs the 1.42 firmware's own table code (needs `unicorn` and an unpacked `body.bin`) for 1,280 combinations and compares: all agree. Results: [diode-matrix.md](../notes/diode-matrix.md).
 
 ## Shift-JIS / bilingual-string sweep tooling

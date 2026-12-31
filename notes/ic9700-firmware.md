@@ -94,4 +94,4 @@ State of 2026-12-31. The user's own radio is a Japanese one with J 1.50.
 - **An E file doesn't install on a J radio** (identity text, see the update sequence).
 - ⚠ **Don't force E firmware onto a J radio** by changing the identity text. The E program expects sub CPU version `2.10-E00` (0x20069b28), the J program `2.10-J00` (0x20069b38), and E files carry a sub CPU program, J files none. The update would presumably replace the sub CPU's program, and
   no J file could bring the old one back; the J program would then report a wrong version at every start (from the code, not tried).
-- Region diodes of a Japanese radio aren't known here, so neither is the band plan an E program would choose.
+- **Band plan of an E program on a J radio:** the diodes decide. J firmware ignores the four plan bits but still passes the diodes on, so CI-V `1A D5` reads them beforehand ([ic9700-hardware.md](ic9700-hardware.md#region-diodes)). Without D314, D317, D320 and D323 the result is plan 0, the Japanese bands.

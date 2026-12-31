@@ -169,7 +169,21 @@ Fitted per version (P). The manual covers USA, EUR, ITA, TPE, KOR and EXP; **the
 | 7 | D332 | |
 
 D319 and D322 are drawn but in no version's parts list; D333 and D334 are only in the board drawing's legend.
-Which diode is which region bit in the firmware is **not traced**. The main program gets four region bits ([ic9700-firmware.md](ic9700-firmware.md)); the sub CPU's firmware is the place to look.
+**Diode to bit** ✅ (2026-12-31): the sub CPU sends three bytes, one per return line `IMR0`–`IMR2`, bit n = row `IMS`n. The schematic's nets, the plan code in E 1.50 (0x20084530) and the parts list fit together for all six versions; OpenHamShack's emulator uses the same European value.
+
+| Version | Bytes | Plan in E firmware (MHz: [ic9700-firmware.md](ic9700-firmware.md#j-against-e)) |
+|---|---|---|
+| USA | F1 17 01 | 1 |
+| EUR | E9 5F 01 | 2 |
+| ITA | E5 5F 01 | 3 |
+| TPE | ED 17 01 | 5 |
+| KOR | FD 17 03 | 6 |
+| EXP | E3 17 01 | 7 |
+| Japan | not known | 0 if D314, D317, D320 and D323 are all missing |
+
+The plan comes from D314, D317, D320 and D323 (weights 8, 4, 2, 1; map at 0x20308728). Without D326 the transmit segments, without D332 the default band edges become 144–148, 430–450, 1240–1300.
+
+**Reading them without opening the radio:** CI-V `1A D5` returns the three bytes, in E and J firmware (0x2001b7cc, J 0x2001b824) ✅ (code). `python3 tools/ic9700_region.py --port /dev/ttyUSB0` asks and decodes; not tried on a radio yet. ⚠ `1A D0` is an all reset without a question.
 
 Other region differences (P): EUR and ITA have 22 Ω parts R306–R309 and R8140–R8144, extra shielding, and front panel (B) instead of (A).
 
