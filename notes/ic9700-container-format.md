@@ -43,11 +43,12 @@ This is also what the flash holds, see [ic9700-firmware.md](ic9700-firmware.md).
 ## Parts 3 and 4
 
 Unpacked, part 3 up to 1.50 and part 4 in 1.60 are 0x8d455c bytes for the second flash (`IC331`), starting with a TI C55x boot header (0x09AA): the DSP program, then what should be the FPGA configuration.
-1.60 differs from 1.50 in the first 0x3a000 bytes and one block at 0x3f000 only: a new DSP program and the same FPGA, as the version texts say. **Part 3 of 1.60 is just the first 64 KB of part 4.**
+1.60 differs from 1.50 in the first 0x3a000 bytes and one block at 0x3f000 only: a new DSP program and the same FPGA, as the version texts say. **Part 3 of 1.60 is just the first 64 KB of part 4**, which
+is all of the new DSP program in this flash: from there to 0x40000 part 4 is empty (in 1.50 the program is 0x39e64 bytes; why it shrank is open). So it is a DSP-only update for the updaters before 1.60, which don't know part 4.
 
 ## Component versions by release
 
-From Icom's support pages (2026-08-30), so without 1.60. Sub CPU, front CPU and FPGA data are 1.00 in all of these.
+From Icom's support pages (2026-08-30; 1.60: 2026-12-31). Sub CPU, front CPU and FPGA data are 1.00 in all of these.
 
 | Version | Date | FPGA Program | DV DSP |
 |---|---|---|---|
@@ -71,3 +72,4 @@ From Icom's support pages (2026-08-30), so without 1.60. Sub CPU, front CPU and 
 | 1.43 | 2023/07/21 | 1.08 | 1.10 |
 | 1.44 | 2023/09/15 | 1.08 | 1.10 |
 | 1.50 | 2025/08/21 | 1.08 | 1.10 |
+| 1.60 | 2026/12/25 | 1.08 | 1.11 |

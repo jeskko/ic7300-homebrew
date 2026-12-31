@@ -24,7 +24,8 @@ File format and tool: [ic9700-container-format.md](ic9700-container-format.md). 
 
 - **1.50 → own firmware:** as before. The SQ6EMM and DF4MC patches are for this.
 - **1.50 → a changed 1.60:** should install; 1.50 asks only for right MD5s. To accept unsigned files later, such a build must have the check taken out as well.
-- **Stock 1.60 → anything unsigned:** refused with "Illegal Data.", Icom's own 1.50 included. There is no comparison of versions; old files just have no signature. This is the "no way back" that DF4MC reports.
+- **Stock 1.60 → anything unsigned:** refused with "Illegal Data.", Icom's own 1.50 included. There is no comparison of versions; old files just have no signature. Icom says so too: "you will no longer be able to
+  revert to firmware Version 1.50 or earlier", the signature is for "cybersecurity requirements" ([Icom's 1.60 page](https://www.icomjapan.com/support/firmware_driver/4836/)).
 - **Way back from 1.60:** the update goes to the unused slot, so the earlier firmware is still in the other one. Changing the marker at flash 0xff0000 starts it. That needs access to the flash chip
   (`IC181`; SQ6EMM had to unsolder it, a clip didn't work), perhaps the JTAG connector ([hardware-debug-access.md](hardware-debug-access.md)), or own code that runs in the radio.
 - **SQ6EMM's boot loader**, which can start the other slot with a key, is replaced: an update writes the first 64 KB whenever they differ, and 1.60 brings the stock ones.
@@ -43,8 +44,10 @@ The DSP is new in 1.60, the FPGA is not. Three jobs, one after another: read the
 
 If the running firmware itself has the universal text, any file is accepted and the other slot is erased afterwards. No released file has it.
 
-**1.60 from 1.50:** the updater of 1.50 doesn't know part 4. It writes part 3, the first 64 KB of the DSP/FPGA flash, and nothing more. Presumably 1.60 then has to install the full part 4 itself, in a second update.
-Icom's instructions for 1.60 should say so; not found yet.
+**1.60 from older versions:** updaters before 1.60 don't know part 4 and write only part 3, the new DSP program. From 1.40 or later that is enough, the FPGA is the same. From 1.32 or earlier the old
+FPGA stays, 1.60 shows "FPGA firmware is wrong version. Retry updating the firmware.", and the second update, by 1.60 itself, writes part 4. Icom's page says the same about 1.32.
+
+**Online update** is on by default in 1.60 (MENU » SET > Online Update). It asks before it installs. A dialog for security updates comes even when it is off.
 
 ## J against E
 
