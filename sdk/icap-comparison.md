@@ -23,13 +23,15 @@ So a decoder or beacon with text output fits ICAP. A program with its own screen
 
 ## What is really split up: this loader's own interface
 
-Three projects have added fields to `struct hb_loader_api` after our version 4, at the same offsets:
+Four projects have added fields to `struct hb_loader_api` after our version 4, at the same offsets:
 
 | Offset | Cristiano, "5" and "6" | LA5VNA, "5" and "6" | walker6253, still "4" |
 |---|---|---|---|
 | +0x14 | `spectrum_decoder` | `tx` (pointer) | `exit_request` |
 | +0x18 | `show_window` (pointer) | `rx_mute` | `runtime_flags` |
 | +0x1c | `refresh_window` (pointer) | `ptt_claim` | |
+
+K9KJ's fields for a panel over part of the screen (`touch_top`, `touch`, `tap`) are at the same place too, but their decoder is built into the loader, so it doesn't meet other loaders.
 
 The version check doesn't catch this. By their code, Cristiano's and LA5VNA's loaders would each accept the other's version 6 apps, which can then call a wrong pointer or overwrite one. An app of walker6253's is accepted by our loader and writes 8 bytes past the end of its interface, into the loader's own memory. Not tried in the emulator.
 
