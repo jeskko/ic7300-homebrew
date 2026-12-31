@@ -416,8 +416,8 @@ uint32_t fake_dsp_next_word(FakeDsp *d)
 }
 
 /* RZA1H_DSP_SLOT="k=0xWORD[,k=0xWORD...]" sets slot k's initial word (class nibble forced to
- * the slot's own). RZA1H_DSP_SWEEP="k:lo:width" ramps bits lo..lo+width-1 of slot k by one every
- * 16 replies -- for finding which slot/field drives which on-screen meter. */
+ * the slot's own; slot 1 may keep bit 31, class 9 = ADC overflow). RZA1H_DSP_SWEEP="k:lo:width"
+ * ramps bits lo..lo+width-1 of slot k by one every 16 replies -- for finding which slot/field drives which on-screen meter. */
 static const uint32_t slot_class[FAKE_DSP_SLOTS] = {
     0x00000000, 0x10000000, 0x20000000, 0x70000000, 0x80000000, 0xE0000000, 0xF0000000,
 };
@@ -436,7 +436,7 @@ static void parse_env(FakeDsp *d)
             break;
         }
         v = strtoul(end + 1, &end, 0);
-        d->c_word[k] = slot_class[k] | (v & 0x0fffffff);
+        d->c_word[k] = slot_class[k] | (v & (k == 1 ? 0x8fffffff : 0x0fffffff));
         d->c_stamp[k]++;
         e = (*end == ',') ? end + 1 : end;
     }

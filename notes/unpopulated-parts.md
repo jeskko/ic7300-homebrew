@@ -19,7 +19,7 @@ pulled-up pads would be EMU0/EMU1 of the debug probe, which this package doesn't
 **Use**: loading and debugging DSP code without writing the DSP's flash, and a way back from a bad flash. Whether JTAG is usable on
 this board is untested.
 
-## J1411: expansion or development connector at the FPGA
+## J1411: FPGA JTAG, USB and SPI
 
 14 pads (2 × 7) between J1 and J21, all accounted for:
 
@@ -28,13 +28,14 @@ this board is untested.
 | 2 | USB D−/D+ of **port 3 of the USB hub** IC621 (pins 19, 20; the schematic says not connected) ✅ |
 | 4 | `SCPCK`, `SCPSS`, `SCPR`, `SCPX`: the SPI link between CPU and FPGA ✅ |
 | 2 | FPGA H1 and J1, each through an empty 0402 series position ✅ |
-| 3 | to FPGA L5, L1, L2 through empty buffers and an empty resistor array ✅ (direction from the pinout 🟢) |
-| 1 | from FPGA L4 through an empty buffer ✅ (direction 🟢) |
+| 3 | to FPGA L5 (**TDI**), L1 (**TMS**), L2 (**TCK**) through empty buffers and an empty resistor array ✅ (direction from the pinout 🟢) |
+| 1 | from FPGA L4 (**TDO**) through an empty buffer ✅ (direction 🟢) |
 | 2 | 3.3 V through an empty 0402, and GND ✅ |
 
-The buffers are two 6-pin parts wired like dual buffers (74LVC2G34 style: ground and supply on the middle pins) 🟢. So something with its own USB
-device, able to listen to or drive the CPU–FPGA SPI, plus six FPGA lines: a development board or a dropped option 🟡. The hub is full speed (12 Mbit/s).
-For a custom FPGA image these are six free lines and a USB port in one place.
+The buffers are two 6-pin parts wired like dual buffers (74LVC2G34 style: ground and supply on the middle pins) 🟢. The four L
+balls are the FPGA's JTAG port ✅ (pin names). So this looks like a plug for a small USB programmer and test board, able to load the FPGA and to listen to or drive
+the CPU–FPGA SPI 🟡. The hub is full speed (12 Mbit/s). **Use**: loading a custom FPGA image without touching the DSP's flash; it is gone at power-off. H1 and J1 are
+two spare FPGA lines. Untested.
 
 ## Switched network in front of the receive ADC
 

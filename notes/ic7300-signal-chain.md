@@ -113,15 +113,15 @@ drive" question.
 | `DSPCK` | P8_0 | `SSL00` | (was: RSPI ch.0) — **found: SCIF5, see history** | 162, `ACLKX1`/`EPWM0A`/`GP3[15]` (**McASP1** bit clock) | `Y1`, `DIFFIO_L29n` | ✅ **found, next session — SCIF5's port-mux (see history)** |
 | `DSPR` | P8_1 | `MOSI0` | (was: RSPI ch.0) — **found: SCIF5, see history** | 175, `AXR1[2]`/`GP4[2]` (McASP1 serializer 2) | `AA1`, `DIFFIO_L31n` | ✅ **found, next session — SCIF5's port-mux (see history)** |
 | `DSPX` | P8_2 | `MISO0` | (was: RSPI ch.0) — **found: SCIF5, see history** | 176, `AXR1[1]`/`GP4[1]` (McASP1 serializer 1) | — | ✅ **found, next session — SCIF5's port-mux (see history)** |
-| `DCSX` | P8_12 | — | (was: SPI Multi I/O ch.1) | 163, `AFSX1`/`EPWMSYNCI`/`EPWMSYNC0`/`GP4[10]` (McASP1 frame sync X) | — | ❌ no reference found |
-| `DCSR` | P8_13 | — | (was: SPI Multi I/O ch.1) | 166, `AFSR1`/`GP4[13]` (McASP1 frame sync R) | — | ❌ no reference found |
-| `HSK0` | P8_8 | — | (was: SPI Multi I/O ch.1) | 100, `EMB_A[3]`/`GP7[5]` (DSP **external memory bus address bit 3**) | — | ❌ no reference found |
+| `DCSX` | P8_12 | — | GPIO | 163, `AFSX1`/`EPWMSYNCI`/`EPWMSYNC0`/`GP4[10]` (McASP1 frame sync X) | — | ✅ frame pulse for a read from the DSP ([[digital-interfaces]]) |
+| `DCSR` | P8_13 | — | GPIO | 166, `AFSR1`/`GP4[13]` (McASP1 frame sync R) | — | ✅ frame pulse for a command, always together with `FPSR` ([[digital-interfaces]]) |
+| `HSK0` | P8_8 | — | GPIO | 100, `EMB_A[3]`/`GP7[5]` (DSP **external memory bus address bit 3**) | — | 🟡 input; the DSP never changes it ([[digital-interfaces]]) |
 | `HSK1` | P8_9 | — | (was: SPI Multi I/O ch.1) | 98, `EMB_A[4]`/`GP7[6]` (EMIF address bit 4) | — | ✅ **found, 27th session — see history** |
-| `FRWT` | P8_10 | — | (was: SPI Multi I/O ch.1) | 96, `EMB_A[6]`/`GP7[8]` (EMIF address bit 6) | — | ❌ no reference found |
+| `FRWT` | P8_10 | — | GPIO | 96, `EMB_A[6]`/`GP7[8]` (EMIF address bit 6) | — | ✅ output: allows the DSP to write its flash ([[digital-interfaces]]) |
 | `RTD` | P8_7 | — (GPIO input, PPR8 bit 7) | **RTTY RX data**: the DSP's demodulated FSK mark/space bit, sampled by the CPU at 1 kHz (MTU2 ch1 TGI1A) — see [dsp-protocol.md](dsp-protocol.md) "RTTY receive path" | 97, `EMB_A[5]`/`GP7[7]` (EMIF address bit 5) | — | ✅ **found 2026-09-25** (`rtty_rx_tgi1a_sample_rtd` 0x200b0ad8) |
-| `FPDX` | P8_11 | — | (was: SPI Multi I/O ch.1) | — (no DSP pin) | `W1`, `DIFFIO_L28n` | ❌ no reference found |
-| `FPSX` | P8_14 | — | (was: SPI Multi I/O ch.1) | — (no DSP pin) | `U1`, `DIFFIO_L24n` | ❌ no reference found |
-| `FPSR` | P8_15 | — | (was: SPI Multi I/O ch.1) | — (no DSP pin) | `V1`, `DIFFIO_L25n` | ❌ no reference found |
+| `FPDX` | P8_11 | — | GPIO | — (no DSP pin) | `W1`, `DIFFIO_L28n` | ✅ in the driver (alternative read input), never selected ([[digital-interfaces]]) |
+| `FPSX` | P8_14 | — | GPIO | — (no DSP pin) | `U1`, `DIFFIO_L24n` | ✅ in the driver (frame pulse for a read from the FPGA), never selected ([[digital-interfaces]]) |
+| `FPSR` | P8_15 | — | GPIO | — (no DSP pin) | `V1`, `DIFFIO_L25n` | ✅ frame pulse for a command, together with `DCSR`: the FPGA hears it too ([[digital-interfaces]]) |
 | `SCPCK` | P8_3 | `RSPCK2` | RSPI channel 2, base `0xE800D800` | — (no DSP pin) | `G1`, `DIFFCLK_0n` | ✅ **confirmed live driver, see below (22nd session)** |
 | `SCPSS` | P8_4 | `SSL20` | RSPI channel 2 | — (no DSP pin) | `F1`, `DIFFIO_L9n` | ✅ same driver |
 | `SCPX` | P8_6 | `MOSI2` | RSPI channel 2 | — (no DSP pin) | `C1`, `DIFFIO_L4n` | ✅ same driver |

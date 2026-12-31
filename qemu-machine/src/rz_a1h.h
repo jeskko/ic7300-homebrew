@@ -163,8 +163,9 @@
 #define RZA1H_SCIF_COUNT 8
 
 /* Channel 5's own virtual DSP-link responder (scif.c, 2026-09-09, sixth
- * pass) -- a genuine, previously-unmodeled hardware register
- * scif5_arm_retry_timer/scif5_bitrev_transmit_word both reprogram, reached
+ * pass). The address is PSR8, the set/clear
+ * register of port 8: the driver makes the link's frame pulses with it.
+ * scif5_arm_retry_timer/scif5_bitrev_transmit_word both write it, reached
  * two independent ways in the firmware (DAT_200b1c98+0x120 and
  * DAT_200b1c8c-0x2e0 -- same physical address, confirmed live). Mapped
  * only on the channel-5 SCIF instance (see rz_a1h.c); see scif.c's own

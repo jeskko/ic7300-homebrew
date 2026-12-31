@@ -133,7 +133,7 @@ Older status entries and the full session-by-session narrative: [README-history.
 | GIC (Distributor + CPU I/F) | `rz_a1h.c` (QEMU's own `arm_gic`) | Real, working |
 | OSTM0 / OSTM1 | `ostm.c` | Real timer + real IRQ. OSTM0 is `body.bin`'s real tick source (GIC 134, `CMP`=32000) |
 | SPI boot status | `spi_boot.c` | Real — the one register `base.dat`'s SPI-ready poll needs |
-| GPIO/port registers | `gpio.c` | Real masked set/clear, `PNOT` toggle, live `PPR` pin levels; also hosts the 74AHC595 band-switch shift-register model (`RZA1H_DEBUG=sr595`, decoded to schematic names MSTB1/2, DSTB, PSTB) |
+| GPIO/port registers | `gpio.c` | Real masked set/clear, `PNOT` toggle, live `PPR` pin levels; also hosts the 74AHC595 band-switch shift-register model (`RZA1H_DEBUG=sr595`, decoded to schematic names MSTB1/2, DSTB, PSTB). `RZA1H_DEBUG=gpio8` logs the DSP/FPGA link pins and names every frame pulse |
 | L2C (PL310 cache controller) | `l2c.c` | Real (`CACHE_ID`/`CACHE_TYPE`/`REG7` self-clear semantics) |
 | CPG | `rz_a1h.c`'s `add_plain_ram_region()` | Plain storage, no behavior — nothing traced needs more yet |
 | MTU2 | `mtu2.c` | Real: channel 3's `TGI3A` (the 500 µs system tick, GIC 154, live re-arm), channel 4's `TGI4A`/`TGI4C` (GIC 159/161), channel 1's `TGI1A` (the RTTY bit sampler, GIC 146, live TCNT_1 with TPSC prescaler), channel 0's four polled compare matches (short software pauses). Real 32 MHz clock. Every other channel/register plain storage |

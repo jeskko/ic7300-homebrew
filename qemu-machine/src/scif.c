@@ -1048,7 +1048,10 @@ static void rza1h_scif5_dsp_ack(RZA1HScifState *s)
     qemu_irq_raise(s->irq_rx);
 }
 
-/* MMIO handlers for the second, small region rza1h_scif_init maps at
+/* 2026-12-31: 0xFCFE3120 is simply PSR8, the set/clear register of port 8. The "arm sequence" is the driver clocking DSPCK
+ * by hand with a frame pulse on P8_12..15 (notes/digital-interfaces.md); the last write ends the pulse.
+ *
+ * MMIO handlers for the second, small region rza1h_scif_init maps at
  * 0xFCFE3120 on the channel-5 SCIF instance only -- see this file's own
  * comment (2026-09-09, sixth pass) for why this specific address and why
  * only these two sentinel values matter. Every other write that lands
@@ -1085,6 +1088,12 @@ static void rza1h_scif5_dsp_retry_arm_write(void *opaque, hwaddr offset,
 {
     RZA1HScifState *s = RZA1H_SCIF(opaque);
 
+    if (value & 0xf0000000) {
+        /* PSR8, high half = write enable: the frame pulses on P8_12..15. Commands pulse DCSR and FPSR together, so the
+         * FPGA gets every command word; a read pulses DCSX (DSP answers) or FPSX (FPGA answers, never used). */
+        rza1h_debug("gpio8", "PSR8 <- %08x (pulse%s%s%s%s)", (uint32_t)value, value & 0x1000 ? " DCSX" : "",
+                    value & 0x2000 ? " DCSR" : "", value & 0x4000 ? " FPSX" : "", value & 0x8000 ? " FPSR" : "");
+    }
     if (value == 0x10000000 || value == 0x40000000) {
         ptimer_transaction_begin(s->dsp_ack_timer);
         ptimer_set_count(s->dsp_ack_timer, DSP_ACK_DELAY_NS);

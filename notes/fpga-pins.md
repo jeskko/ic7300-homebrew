@@ -2,7 +2,7 @@
 
 What a custom bitstream would have to connect to. Made 2026-12-30 with `tools/schematic/` from the schematic PDF and the board
 drawings in the service manual (outer copper layers). ✅ = traced on the copper or in both sources, 🟢 = schematic only.
-Not measured on a radio.
+Not measured on a radio. What each signal is for, and what drives it: [[digital-interfaces]].
 
 The schematic shows the receive ADC as an empty box and leaves its lines and the transmit DAC's lines unnamed; the parts list
 calls IC1261 and IC1301 just "RF ADC". The copper shows the rest.
@@ -66,10 +66,12 @@ Control pins:
 | A19, A16 | BCLK through R1366, FRM through R1367 ✅ | | U1, V1 | FPSX (P8_14), FPSR (P8_15) ✅ |
 | B2, B1 | DCCLK, /DCCLK to the switching regulators ✅ | | H2, D2, F2, E2 | SRAM IC1401: FFCLK, FFCS, FFDI, FFDO 🟢 |
 | A7, A9, A8 | DFX_AGC, DFR_MOD, DFX_DET 🟢 | | A14, A15 | FPR_MOD, FPX_DET 🟢 |
-| A3, A4, A13 | /CAL, FPRES, /FPCAL 🟢 | | D13 | RSSI 🟢 |
+| A3, A4 | `/CAL` and `FPRES` (reset), from the DSP 🟢 | | D13 | RSSI from the DSP's pin 122, which its code never reads 🟢 |
+| A13 | `/FPCAL` to FSYNC of the microphone ADC IC1001 🟢 | | **B19** | `FPX_AGC` to the AGC DAC IC971 🟢 |
+| L1, L2, L4, L5 | JTAG: TMS, TCK, TDO, TDI, to the unfitted J1411 ✅ | | H1, J1 | spare, to J1411 ✅ |
 
-FTXS and FRXS (MAIN-5) arrive at two arrows without a name on MAIN-6. AB10 (to MAIN-5) would switch an unfitted network at the ADC input: [[unpopulated-parts]].
-Unnamed and still unknown: B19 (to MAIN-4). H1, J1, L1, L2, L4 and L5 go to the unfitted connector J1411.
+FTXS and FRXS (MAIN-5) arrive at two arrows without a name on MAIN-6; each switches 8 V for the T/R diodes on the main board. AB10 (to MAIN-5) would switch an unfitted network at the ADC input: [[unpopulated-parts]].
+No connected ball is left without a known destination.
 
 ## Where the schematic is wrong or silent
 

@@ -4,7 +4,7 @@ Where the reverse-engineering stands. The top-level [README.md](../README.md) is
 (emulator, SDK); this file is the RE scoreboard. Older status entries and the full narrative live in
 [../README-history.md](../README-history.md) and the per-topic `*-history.md` files.
 
-Last updated: 2026-09-25.
+Last updated: 2026-12-31.
 
 ## Summary
 
@@ -66,7 +66,9 @@ live-tested in the emulator.
   against a guessed PA board model ([calibration.md](calibration.md)). Not compared with a real radio's EEPROM.
 - FPGA pins: receive ADC, transmit DAC, clocks and CPU/DSP links are mapped ball by ball from schematic and board copper ([fpga-pins.md](fpga-pins.md)), not
   measured. The FPGA's own logic remains closed
-- Unfitted parts on all boards: a JTAG connector for the DSP (J902), an expansion connector at the FPGA (J1411, with USB), a transmit frequency
+- Every signal between CPU, DSP and FPGA has a known source and destination, and a job (some inferred, none measured), with a list of what an open replacement of each part still lacks
+  ([digital-interfaces.md](digital-interfaces.md)). The FPGA hears all DSP commands; frequency, IP+ and the calibration marker are only for it
+- Unfitted parts on all boards: a JTAG connector for the DSP (J902), one for the FPGA (J1411, with USB), a transmit frequency
   divider on the tuner unit and more, from board copper only ([unpopulated-parts.md](unpopulated-parts.md))
 - Front-panel MCU (RL78, `IC501`) firmware's own location is still unidentified, but the `SCIF3` link,
   the key-press path, the version handshake, and the update-progress dialogs are all fully traced

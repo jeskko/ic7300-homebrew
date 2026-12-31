@@ -11,7 +11,7 @@ from the code and unambiguous, 🟡 inferred. **Nothing here has been tried on a
   could not be evaluated).
 - 166 functions have names (`tools/dsp/symbols.tsv`). Of the 135 without, 112 have no caller: the compiler inlined
   them and left the original behind. The other 23 are library parts, constructor wrappers and the `62` handler.
-- Not understood: what GP7[0] drives, and the purpose of modes 0x0b, 0x0d–0x10.
+- Not understood: the purpose of modes 0x0b, 0x0d–0x10.
 
 | Tool (`tools/dsp/`) | Does |
 |---|---|
@@ -142,7 +142,8 @@ latch with a running clock is from TI's manual, not measured.
 ## FPGA (IC1351, EP4CE55F23I7N)
 
 **Configuration** 🟢 is passive serial. The DSP pulses nCONFIG (GP5[8]), checks nSTATUS (GP5[9]), then reads its own flash from
-0x100008 while the FPGA listens to the same clock and data lines, until CONF_DONE (GP5[5]). After that it sets GP5[10] high.
+0x100008 while the FPGA listens to the same clock and data lines, until CONF_DONE (GP5[5]). After that it sets GP5[10] high: `FPRES`, the FPGA's reset (A4).
+GP7[0] is `/CAL` (FPGA A3), low for the first 0.64 s of audio. All signals between the chips: [[digital-interfaces]].
 The image is an 8-byte tag plus a raw binary file with the bits of each byte reversed: undoing that gives 32 × FF and then `6A F7 F7…` ✅.
 It is about 859 KB, so it's probably compressed.
 
@@ -154,23 +155,22 @@ It is about 859 KB, so it's probably compressed.
 | ← DSP, AXR0[0] R | AGC word for the attenuator DAC; its low byte is the attenuation the DSP expects, in half dB (below) |
 | ← DSP, AXR0[2] L | transmit IF, 36 kHz; in CW only the keying envelope, so the FPGA must make the carrier 🟡; in FM also an equally strong 12 kHz image that the FPGA must remove ✅ |
 | ← DSP | detector audio and speaker audio, to the DACs |
-| clocks | **source of BCLK (6.144 MHz) and FRM (96 kHz)** 🟢, by elimination: CPU and DSP are set as listeners, the PCM1754 DACs IC971/IC991 can only listen, the PCM1802 ADC IC1001 has MODE0 = MODE1 = ground = listener, and X901 goes only to the DSP (wiring: user, schematic). Probably also the audio `MCLK` 🟡 |
-| ↔ CPU, RSPI2 | scope registers and sweeps ([fpga-link.md](fpga-link.md)); frequency, filters and TX control go over the other CPU lines |
+| clocks | **source of BCLK (6.144 MHz) and FRM (96 kHz)** 🟢, by elimination: CPU and DSP are set as listeners, the PCM1754 DACs IC971/IC991 can only listen, the PCM1802 ADC IC1001 has MODE0 = MODE1 = ground = listener, and X901 goes only to the DSP (wiring: user, schematic). The audio `MCLK` comes from it too (A18) |
+| ↔ CPU, RSPI2 | scope registers and sweeps ([fpga-link.md](fpga-link.md)); it also **hears every command word sent to the DSP** ✅ and takes frequency, IP+ and more from there ([[digital-interfaces]]) |
 | RF side | ADC, transmit DAC, clocks: every ball traced, [[fpga-pins]]. The FPGA also makes the 124.032 MHz sample clock of both. The ADC's output is scrambled (randomiser on), and its dither and input range are FPGA outputs |
 | → switching regulators | **DCCLK** on B2 (DIFFIO_L2p) → SYNC of IC221 (ADP2370) and IC251 (TPS62110); **/DCCLK** on B1 (DIFFIO_L2n), the inverse → IC201 and IC261 (both TPS62110), so the pairs switch half a period apart (user, schematic). Frequency unknown; datasheets allow 0.8–1.4 MHz for the TPS62110 and up to 1.2 or 1.6 MHz for the ADP2370 (text and table differ), so it must be within 0.8–1.4 MHz 🟢. Without a clock both types run on their own oscillator 🟢, which they must do anyway until the DSP has loaded the FPGA. A custom bitstream should make both, or the switching noise wanders through the receive range |
 
 **What this means for a custom bitstream.** Everything on the DSP side is now known. The FPGA's own logic isn't: the
 bitstream format is undocumented, so reading the design out of it as was done for the DSP isn't realistic. A custom bitstream is a
-new design (down- and up-conversion, AGC gain, scope FFT, clocks, DAC and ADC interfaces), and it needs the complete
-CPU↔FPGA command set and pin list first. **Custom DSP code is within reach; a custom FPGA is a much larger project.**
+new design (down- and up-conversion, AGC gain, scope FFT, clocks, DAC and ADC interfaces), and the
+CPU↔FPGA commands and pins it needs are in [[digital-interfaces]], with the list of what still has to be measured. **Custom DSP code is within reach; a custom FPGA is a much larger project.**
 
 ## Open
 
-- **JTAG**: the unfitted J902 brings out the DSP's JTAG pins ([[unpopulated-parts]]). Untested, but the safest way to try own code.
+- **JTAG**: the unfitted J902 brings out the DSP's JTAG pins ([[unpopulated-parts]]). Untested, but the safest way to try own code. J1411 does the same for the FPGA.
 - **Unpopulated clock circuit** near C257: solved, it is the alternative source of DCCLK and /DCCLK. [[unpopulated-parts]].
 - **DCCLK frequency**: measure at a SYNC pin.
 - Unused clock dividers in the firmware (both audio ports are listeners): DSP /2, /2 = 3.072 MHz (48 kHz × 64) from 12.288 MHz; CPU SSICR divider code 3
   (/8 in the SH7264 manual, same register layout; not checked for the RZ/A1H). Meaning unknown, no known link to the circuit above.
-- Which FPGA pin drives the audio `MCLK` net (SCKI of IC1001). Same name as the shift-register clock on CPU P2_1, which can't be the same signal: SCKI needs a steady clock.
 - Cache and bus stalls: the real CPU margin can only be measured on hardware.
 - How a CPU app would get at the command link to run the loader (the SCIF5 driver is known; no SDK call exists yet).

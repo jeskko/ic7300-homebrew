@@ -59,7 +59,8 @@ DP+0x604/0x608 McASP0 DATA 0x01D02000, DP+0x60c/0x610 McASP1 DATA 0x01D06000.
 ## Physical link
 
 The CPU's SCIF5 pins go to **McASP1** on the DSP (DSPCK→ACLKX1, DSPR→AXR1[2], DSPX→AXR1[1]; pin
-table in [[ic7300-signal-chain]]). The DSP **receives on serializer 2 (RBUF2, McASP1+0x288)**.
+table in [[ic7300-signal-chain]]). The CPU clocks each frame pulse by hand on port 8, and for a command it pulses the
+DSP's `DCSR` and the FPGA's `FPSR` together, so **the FPGA gets every command word too** ✅ ([[digital-interfaces]]). The DSP **receives on serializer 2 (RBUF2, McASP1+0x288)**.
 It **transmits via EDMA**: `0x11814ae8` is called from the EDMA setup at 0x11814664 with src =
 0x1183213c (the "TX word" global, DP+0x624), dst = McASP1 DATA, channel 3. The code never reads
 the TX word; only the EDMA does. McASP transmits MSB-first and the CPU bit-reverses in software,
@@ -96,7 +97,7 @@ whose class nibble it is waiting for.
 | Slot | Addr (word) | Class | What it carries |
 |---|---|---|---|
 | C0 | 0x11817ba8 | 0 | status flags, sent whenever they change. Bit 15 = keyed, TX ramp up ✅; bit 4 = the speaker has audio ✅ (off at AF gain 0); bit 25 set while the CW sidetone plays ✅. CPU also reads bits 8 and 5 |
-| C1 | 0x11817bb0 | 1 (9) | **bits 25..16 = received signal level → the S-meter** ✅; bit 31 = in-band flag from the FPGA (makes class 9); low 16 bits only used in RTTY (tuning), byte 3 bits 27..26 a 2-bit state |
+| C1 | 0x11817bb0 | 1 (9) | **bits 25..16 = received signal level → the S-meter** ✅; bit 31 = **receive ADC overflow**, reported by the FPGA 🟢 → red OVF on the screen ✅ (makes class 9); low 16 bits only used in RTTY (tuning), byte 3 bits 27..26 a 2-bit state |
 | C2 | 0x11817bb8 | 2 | sent instead of C1 while transmitting; **byte 2 = speech compression → COMP meter** ✅ DSP side (0 with the compressor off), 🟢 CPU side (state +0x9e) |
 | C3 | 0x11817bc0 | 7 | no writer seen running. CPU unpacks bit 15 and a signed 10-bit value |
 | C4 | 0x11817bc8 | 8 | sent instead of C1 while the receive gain calibration (`6b`) runs ✅. Bits 25..16 = the same level as C1; byte 1 bit 0 = busy, bit 1 = failed; byte 0 = the gain found. The CPU reads it only in adjustment mode (0x200b0ea8) |
@@ -135,9 +136,9 @@ The earlier table (subagent readings, several wrong) is in [[dsp-protocol-histor
 
 | Opcode | P slot | Fields |
 |---|---|---|
-| **0x00** control | b20 | **bit 23 transmit, bit 22 receive** ✅; bit 4 key / RF output on: ramps the TX IF ✅; bit 21 CW key: sidetone at the CW pitch, even with no input ✅; bit 14 NB ✅; bit 13 NR ✅; bit 12 auto notch ✅; bit 6 manual notch ✅; bit 11 RTTY 🟢; bit 18 TSQL 🟢; bit 8 AGC on (off: level field stays 0, audio runs at full gain) ✅; bit 10 squelch open 🟢; bits 2..1 = 3 in RX, 0 in TX (left at 3 they silence the TX audio) ✅; bit 9 one-shot trigger 🟡 |
-| **0x01** switches | b24 | **bit 0 = mute: IF input zeroed** ✅ (CPU flags 0x203906d4, a timed mute after setting changes, OR 0x203906f0); bit 1 enables one more filter (0x1180d9cc) 🟡; bits 4, 5, 6 = ACC/USB output is IF (item 0059), calibration marker (0057), beep/speech to ACC/USB (0062) ✅ from the sweep and the manual; bit 7 clear in TX 🟢; bit 8 IP+ 🟢; bit 3 follows the RX tone settings 🟡 |
-| **0x10** frequency | b28/b2c | two words: dial + 36 kHz + mode offset (CW pitch, RTTY mark; removed in TX, so TX is on the dial) ✅. The DSP uses it for one thing found so far: ×1.4 TX gain between 49.9 and 60.0 MHz |
+| **0x00** control | b20 | **bit 23 transmit, bit 22 receive** ✅; bit 4 key / RF output on: ramps the TX IF ✅; bit 21 CW key: sidetone at the CW pitch, even with no input ✅; bit 14 NB ✅; bit 13 NR ✅; bit 12 auto notch ✅; bit 6 manual notch ✅; bit 11 RTTY 🟢; bit 18 TSQL 🟢; bit 8 AGC on (off: level field stays 0, audio runs at full gain) ✅; bit 10 squelch open 🟢; bits 2..1 = 3 in RX, 0 in TX (left at 3 they silence the TX audio) ✅; bit 9 one-shot trigger, **ignored by the DSP** ✅, so for the FPGA; purpose unknown |
+| **0x01** switches | b24 | **bit 0 = mute: IF input zeroed** ✅ (CPU flags 0x203906d4, a timed mute after setting changes, OR 0x203906f0); bit 1 enables one more filter (0x1180d9cc) 🟡; bits 4, 5, 6 = ACC/USB output is IF (item 0059), calibration marker (0057), beep/speech to ACC/USB (0062) ✅ from the sweep and the manual; bit 7 clear in TX 🟢; bit 8 IP+ 🟢; **the DSP ignores bits 5 and 8** ✅, they are for the FPGA; bit 3 follows the RX tone settings 🟡 |
+| **0x10** frequency | b28/b2c | two words: dial + 36 kHz + mode offset (CW pitch, RTTY mark; removed in TX, so TX is on the dial) ✅. The DSP uses it only for ×1.4 TX gain between 49.9 and 60.0 MHz and ignores it in receive ✅. It is the FPGA's tuning word 🟢 |
 | **0x20** main filter | b30 | **bits 8..0 = upper edge / 25 Hz; bits 17..9 = 320 + lower edge / 25 Hz**; bit 23 soft shape; bit 22 sideband sense (1 = LSB, CW, RTTY) ✅. PBT only moves these edges. **Edges more than 3600 Hz apart** take a second path (test at 0x11808c28, code 0x118091ec) that builds each edge separately and **ignores bit 22** ✅. Stock only gets there in AM. LSB works there with mirrored edges: `20411800` = −4500..0 ✅ |
 | **0x21** narrow filter (≤ 500 Hz), FM | b34 | bits 23..12 = centre / 10 Hz, bit 9 sideband sense, bits 5..0 = width index: 1..10 = 50..500 Hz ✅; FM FIL1/2/3 = 0x27/0x1d/0x17. Bit 10 picks a second coefficient set 🟡 |
 | **0x22** mode | b38 | bytes 1 and 2 = mode: 00 USB, 01 LSB, 02 CW, 03 CW-R, 04 RTTY, 05 RTTY-R, 0a AM, 0c FM (0b = FM FIL2) ✅; bits 1..0 / 3..2 = TX bandwidth edges (item 0014) 🟢; bits 5..4 = item 0162 (CW rise time?) 🟡 |
@@ -276,8 +277,8 @@ C0..C6 / L slots, and picks the word with the ISR's priority. Its 0xE0 identity 
 the three version tags.
 
 **Link timing learned while building it (CPU side, confirmed):**
-- `scif5_arm_retry_timer` is "receive one word": a line turnaround via the P8_2/P8_11 pin mux, then a
-  one-word read. Each arm is one DSP frame.
+- `scif5_arm_retry_timer` is "receive one word": clock and frame pulse by hand (`DCSX`; the P8_2/P8_11 pin mux selects DSP or FPGA as the
+  sender), then a one-word read. Each arm is one DSP frame.
 - `dsp_identity_query_cmd0..5` transmit the query, **discard 2 reads**, then accept class F
   within 18 more. So the DSP must answer no earlier than the 3rd frame after the command. The
   model applies commands 2 frames after arrival (`FAKE_DSP_CMD_LATENCY_FRAMES`). An eager model,

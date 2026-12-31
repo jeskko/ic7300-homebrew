@@ -244,9 +244,10 @@ real text, so nothing is guessed from pixels. **The output is derived from Icom'
 
 ```
 cd tools/schematic
-python3 netlist.py build SCHEMATIC.pdf ../../scratch/netlist.json --all   # all boards: 2759 parts, 2229 nets (main unit only without --all)
+python3 netlist.py build SCHEMATIC.pdf ../../scratch/netlist.json --all   # all boards: 2759 parts, 2228 nets (main unit only without --all)
 python3 netlist.py part ../../scratch/netlist.json IC201 PA:IC751      # pins, and what each connects to
 python3 netlist.py net ../../scratch/netlist.json DCCLK
+python3 netlist.py trace ../../scratch/netlist.json IC1351 IC901       # each pin through series resistors, beads and coils to the next chip (--caps: capacitors too)
 python3 netlist.py cables ../../scratch/netlist.json                   # signal names at the two ends of every cable
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json            # schematic against the board's copper
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --show IC1301   # what the copper joins to a part
@@ -310,4 +311,4 @@ To look at a place, cut it out of the page: `pdftoppm -singlefile -png -r 720 -f
   board's coax socket J1231 "J8".
 - `empty.py` also lists through-hole pins and some pins of fitted parts, so check the picture.
 
-Results: [fpga-pins.md](../notes/fpga-pins.md), [unpopulated-parts.md](../notes/unpopulated-parts.md), [diode-matrix.md](../notes/diode-matrix.md).
+Results: [digital-interfaces.md](../notes/digital-interfaces.md), [fpga-pins.md](../notes/fpga-pins.md), [unpopulated-parts.md](../notes/unpopulated-parts.md), [diode-matrix.md](../notes/diode-matrix.md).

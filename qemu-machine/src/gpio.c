@@ -14,12 +14,14 @@
  */
 
 #include "qemu/osdep.h"
+#include "hw/core/cpu.h"
 #include "hw/core/irq.h"
 #include "hw/core/sysbus.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
 #include "qom/object.h"
 
+#include "target/arm/cpu.h"
 #include "rz_a1h.h"
 #include "rza1h_debug.h"
 #include "fake_dsp.h"
@@ -419,6 +421,12 @@ static void rza1h_gpio_write(void *opaque, hwaddr offset, uint64_t value,
         rza1h_debug("gpio2", "P2 %s <- %08x (P2 was %04x)",
                     group == G_P ? "P" : group == G_PSR ? "PSR" : "PNOT",
                     (uint32_t)value, s->p[2]);
+    }
+    if (port == 8 && group != G_PPR && rza1h_debug_enabled("gpio8")) {
+        /* The DSP/FPGA link pins. LR tells which driver function wrote. */
+        rza1h_debug("gpio8", "%" PRId64 " P8 +%03x <- %08x (P %04x PMC %04x) lr %08x",
+                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), (unsigned)offset, (uint32_t)value,
+                    s->p[8], s->pmc[8], current_cpu ? ARM_CPU(current_cpu)->env.regs[14] : 0);
     }
 
     switch (group) {

@@ -4,6 +4,7 @@
     netlist.py build PDF OUT.json [--all]            read the sheets, join them, write the netlist (default: MAIN unit)
     netlist.py part  OUT.json IC1351 PA:J301 [...]   a part's pins and what each one connects to
     netlist.py net   OUT.json DCCLK [...]            everything on a net (any of its names)
+    netlist.py trace OUT.json IC901 [...] [--caps]   where a part's signals end, through series resistors, beads and coils
 
 The same reference is used on several boards, so parts outside the main unit are written BOARD:REF (boards: FRONT,
 RF, TUNER, PA, and the small ones PHONE, MIC, PBT, RIT, VR, SD). Main unit parts have no prefix. Nets are joined
@@ -143,7 +144,7 @@ class Named(Sheet):
         self.ports = []
         for b in boxes:
             b.title = [t for t in self.texts if OTHER.match(t.t) and inside(t.c, b.box)]
-        rows = defaultdict(list)
+        rest = []
         for s in self.syms:
             if s.kind != 'arrow' or not s.pins:
                 continue
@@ -174,6 +175,14 @@ class Named(Sheet):
                 sum(near(p['at'], q, 0.07) for ln in s.lines for q in ln) >= 2
             s.port = dict(sheet=title, name=lab.t if lab else None, dir='in' if tip else 'out', node=p['node'], at=c)
             self.ports.append(s.port)
+            if home and not lab:
+                rest.append((s, home, c))
+        for s, home, c in rest:         # a name printed further off its line, and no other arrow took it
+            lab = [(gap(t.box, s.box) + abs(t.c[1] - c[1]), t) for t in self.texts
+                   if t.role is None and inside(t.c, home.box, 0.3) and gap(t.box, s.box) < 1.2 and abs(t.c[1] - c[1]) < 0.9]
+            if lab:
+                t = min(lab, key=lambda x: x[0])[1]
+                t.role, s.port['name'] = 'port', t.t
 
     def circles(self):
         """Small circles on the edge of a connector: its pins; number inside the box, name over the wire."""
@@ -599,6 +608,45 @@ def show(n, ref):
               + ' '.join(on[:8]) + (f' ... {len(on)}' if len(on) > 8 else ''))
 
 
+RAIL = 24       # a net with more pins than this is a supply
+
+
+def trace(n, ref, caps=False, depth=6):
+    """Follow each pin of a part through two-pin series parts to chips, transistors, plugs and test points.
+    Yields pin, own net, ends as (ref, pin, net, parts passed), parts to a supply as (part, supply)."""
+    other = {}                                  # (part, pin) -> (part name, net on its other side)
+    for r, p in n['parts'].items():
+        k = r.split(':')[-1]
+        if not re.match(r'(R|L|EP|CP)\d|\?res' + (r'|C\d' if caps else ''), k):
+            continue
+        legs = defaultdict(list)                # of a resistor pack, each resistor
+        for q in p['pins']:
+            legs[(q['name'] or '')[:-1]].append(q)
+        for leg, v in legs.items():
+            if len(v) == 2:
+                for a, b in (v, v[::-1]):
+                    other[r, a['no'] or a['name'] or '?'] = (r + (f'/{leg}' if leg else ''), b['net'])
+    supply = lambda t: t in ('GND', 'GND=') or len(n['nets'][t]['pins']) > RAIL
+    for q in n['parts'][ref]['pins']:
+        start = q['net']
+        if supply(start) or n['nets'][start]['nc'] and len(n['nets'][start]['pins']) < 2:
+            continue
+        ends, pulls, seen, todo = [], [], {start}, [(start, ())]
+        while todo:
+            t, via = todo.pop(0)
+            for r, x in n['nets'][t]['pins']:
+                if (r, x) in other:
+                    name, to = other[r, x]
+                    if supply(to):
+                        pulls.append((name, to))
+                    elif to not in seen and len(via) < depth:
+                        seen.add(to)
+                        todo.append((to, via + (name,)))
+                elif r != ref and not re.match(r'C\d|\?circle', r.split(':')[-1]):
+                    ends.append((r, x, t, via))
+        yield q, start, ends, pulls
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -610,10 +658,12 @@ def main():
         b.add_argument('--last', type=int, default=12)
         b.add_argument('--all', action='store_true', help='all units (sheets 6 to 17)')
         b.add_argument('--cache')
-    for c in ('part', 'net'):
+    for c in ('part', 'net', 'trace'):
         b = sub.add_parser(c)
         b.add_argument('file')
         b.add_argument('what', nargs='+')
+        if c == 'trace':
+            b.add_argument('--caps', action='store_true', help='also through series capacitors')
     b = sub.add_parser('cables', help='compare the signal names at the two ends of each cable')
     b.add_argument('file')
     a = ap.parse_args()
@@ -630,7 +680,15 @@ def main():
     if a.cmd == 'cables':
         return cables(n)
     for w in a.what:
-        if a.cmd == 'part':
+        if a.cmd == 'trace':
+            for q, t, ends, pulls in trace(n, w, a.caps):
+                print(f"{q['no'] or '':>4} {q['name'] or '':<22} {t}")
+                for r, x, net, via in ends:
+                    name = next((y['name'] for y in n['parts'][r]['pins'] if y['no'] == x), None) or ''
+                    print(f"{'':30}{r}.{x} {name}  [{net}]" + (f"  via {' '.join(via)}" if via else ''))
+                if pulls:
+                    print(f"{'':30}to supply: " + ', '.join(f'{r} {v}' for r, v in dict.fromkeys(pulls)))
+        elif a.cmd == 'part':
             for r in [w] + [r for r in n['parts'] if ':' not in w and r.endswith(':' + w)]:     # a bare name: all boards
                 if r in n['parts'] or r == w and not any(k.endswith(':' + w) for k in n['parts']):
                     show(n, r)
