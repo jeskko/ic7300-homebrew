@@ -8712,4 +8712,6 @@ for a tick that has started but isn't counted yet. New read-only machine propert
 noise test on a loaded computer, sleep on: 57 blocks lost in 1.9 s; `sleep=off`: 0, no discontinuity in 182 chunks, and twice as fast. The SSTV picture went from 22.5 dB (28.1 at best before) to 34.5 dB.
 So the 0.1–0.4 % lost blocks were never the firmware's. The SSTV and decoder tests now use `sleep=off`.
 
+`decode_stimulus_test.py`, which had failed at the 88.5 Hz tone since the CPU coverage work, passes completely this way (RTTY, RTTY-R, all six tone cases). That failure is closed.
+
 The benchmark's reference picture was replaced: since the EEPROM image from a real All Reset the radio shows `BLANK` for the empty memory channel.
