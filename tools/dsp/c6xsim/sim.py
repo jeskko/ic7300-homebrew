@@ -11,6 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '../../..'))
 sys.path.insert(0, os.path.join(HERE, '..'))
 from ais2elf import parse as ais_parse
+import images
 
 LINE = re.compile(r'^([0-9a-f]{8})\s+([0-9a-f]{4,8})\s+(\|\|)?(\^)?\s*(\[\s*!?[AB]\d+\]\s+)?(\S+)\s*(.*)$')
 TEXT_END = 0x11817b20
@@ -151,7 +152,7 @@ class SimError(Exception): pass
 
 class Sim:
     def __init__(self, ais=None, dis=None, hooks=False):
-        ais = ais or os.path.join(ROOT, 'scratch/unpacked/142/front_cpu.bin')
+        ais = ais or images.path('dsp_program')
         dis = dis or os.path.join(ROOT, 'scratch/dsp/dspprog.dis')
         # one private copy of the library per instance (its state is global)
         import shutil, tempfile
@@ -230,9 +231,9 @@ class Sim:
 
 
 def stock_flash():
-    u = os.path.join(ROOT, 'scratch/unpacked/142/'); fl = np.full(0x200000, 0xff, np.uint8)
-    for off, f in ((0, 'front_cpu.bin'), (0x50000, 'dsp_program.bin'), (0x100000, 'dsp_data.bin')):   # historical file names
-        d = np.fromfile(u + f, np.uint8); fl[off:off + len(d)] = d
+    fl = np.full(0x200000, 0xff, np.uint8)
+    for off, f in ((0, 'dsp_program'), (0x50000, 'dsp_data'), (0x100000, 'fpga')):
+        d = np.fromfile(images.path(f), np.uint8); fl[off:off + len(d)] = d
     return fl
 
 class Dsp(Sim):

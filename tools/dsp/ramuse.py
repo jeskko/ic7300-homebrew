@@ -8,12 +8,13 @@ import numpy as np  # noqa: E402
 import measure as Q  # noqa: E402
 import sim as S  # noqa: E402
 import profile as P  # noqa: E402
+import images  # noqa: E402
 L2, PAT, TOP, STK = 0x11800000, 0xA5, 0x118325a0, 0x1182f2f0
 loaded = np.zeros(0x40000, bool)
 _init = S.Sim.__init__
 def init(self, *a, **k):
     _init(self, *a, **k); w = np.zeros(0x40000, bool)
-    for a_, d, _n in S.ais_parse(open(os.path.join(S.ROOT, 'scratch/unpacked/142/front_cpu.bin'), 'rb').read())[0]: w[a_ - L2:a_ - L2 + len(d)] = True
+    for a_, d, _n in S.ais_parse(open(images.path('dsp_program'), 'rb').read())[0]: w[a_ - L2:a_ - L2 + len(d)] = True
     self.L2[~w] = PAT; loaded[:] = w; self.watch((TOP, L2 + 0x40000, 3))
 S.Sim.__init__ = init
 P.MODES['speech'] = ([0x48000d7f | 0x100], 'rx')

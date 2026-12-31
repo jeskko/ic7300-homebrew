@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Custom code for the IC-7300 DSP, tried in the simulator.  Needs TI's C6000 compiler (C6X_CGT, default ~/.local/ti-cgt-c6000/ti-cgt-c6000_8.3.1).
 
-  hook.py build     scratch/dsp/hook/front_cpu_hb.bin = stock DSP Program + safe startup (safestart.c) + RAM loader (loader.c); demo -> demo.bin
+  hook.py build     scratch/dsp/hook/dsp_program_hb.bin = stock DSP Program + safe startup (safestart.c) + RAM loader (loader.c); demo -> demo.bin
   hook.py safe      safe startup: FPGA faults, stock and patched image side by side, then a whole update with a dead FPGA
   hook.py replay F  the same with the words the radio's own updater sent in the emulator (recorded with RZA1H_DSP_REC=F)
   hook.py test      boot the patched image in the simulator, load the demo over the command link, measure what it does
@@ -17,9 +17,10 @@ HERE = os.path.dirname(os.path.abspath(__file__)); DSP = os.path.dirname(HERE); 
 sys.path[:0] = [DSP, os.path.join(DSP, 'c6xsim')]
 from ais2elf import parse as ais_parse, write_elf  # noqa: E402
 from cinit import records  # noqa: E402
+import images  # noqa: E402
 CGT = os.environ.get('C6X_CGT', os.path.expanduser('~/.local/ti-cgt-c6000/ti-cgt-c6000_8.3.1'))
-STOCK = os.environ.get('DSP_AIS', os.path.join(ROOT, 'scratch/unpacked/142/front_cpu.bin'))
-OUT = os.path.join(ROOT, 'scratch/dsp/hook'); IMG, LST = os.path.join(OUT, 'front_cpu_hb.bin'), os.path.join(OUT, 'all.dis')
+STOCK = os.environ.get('DSP_AIS') or images.path('dsp_program')
+OUT = os.path.join(ROOT, 'scratch/dsp/hook'); IMG, LST = os.path.join(OUT, 'dsp_program_hb.bin'), os.path.join(OUT, 'all.dis')
 CMD_TABLE, IGNORE, CINIT = 0x11818100, 0x1180a008, 0x1182f2f8
 PILOT = 2000                                                     # Hz: a steady tone that holds the AGC; the probe is 40 dB below it
 CALLS = {0x118135e0: (0x11815df4, 'hb_fpga_entry'), 0x1181360c: (0x11813d24, 'hb_mcasp_entry')}   # in init_all: fpga_configure, init_mcasp
@@ -153,7 +154,7 @@ def update(which):
     import sim as S
     d, _ = start(IMG, dict(flash=BLANK)); ref = S.stock_flash()
     if which == 'fpga':
-        n = os.path.getsize(os.path.join(ROOT, 'scratch/unpacked/142/dsp_data.bin')); send(d, 0x100000, ref[0x100000:0x100000 + n].tobytes())
+        n = os.path.getsize(images.path('fpga')); send(d, 0x100000, ref[0x100000:0x100000 + n].tobytes())
         ok = bytes(d._flash[0x100000:]) == bytes(ref[0x100000:]); own = bytes(d._flash[:0x28000]) == open(IMG, 'rb').read().ljust(0x28000, b'\xff')
         return f'FPGA image rewritten: flash {"identical to stock" if ok else "WRONG"}, DSP Program area {"untouched" if own else "CHANGED"}; next boot: ' + start(IMG, dict(flash=d._flash, need=FULL))[1]
     send(d, 0, open(STOCK, 'rb').read()); ok = bytes(d._flash[:0x28000]) == open(STOCK, 'rb').read().ljust(0x28000, b'\xff')

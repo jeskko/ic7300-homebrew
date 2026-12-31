@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run icom_fw against all 10 real firmware releases and sanity-check it.
+"""Run icom_fw against all 11 real firmware releases and sanity-check it.
 
 - Confirms the parser doesn't crash and reports zero unaccounted bytes for
   every version (see /notes/container-format.md's "known risk" section).
@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from icom_fw.container import parse  # noqa: E402
 
 SOURCE_DIR = Path(os.environ.get("ICOM_FW_DIR", Path(__file__).resolve().parent.parent / "firmware"))
-VERSIONS = ["111", "112", "113", "114", "120", "121", "130", "140", "141", "142"]
+VERSIONS = ["111", "112", "113", "114", "120", "121", "130", "140", "141", "142", "143"]
 OUT_DIR = Path(__file__).parent.parent / "scratch" / "unpacked"
 
 

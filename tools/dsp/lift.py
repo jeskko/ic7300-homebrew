@@ -21,10 +21,11 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.abspath(os.path.join(HERE, '../..'))
 sys.path[:0] = [HERE, os.path.join(HERE, 'c6xsim')]
 from ais2elf import parse as ais_parse  # noqa: E402
+import images  # noqa: E402
 import sim as S  # noqa: E402
 from cinit import records  # noqa: E402
 
-AIS = os.environ.get('DSP_AIS', os.path.join(ROOT, 'scratch/unpacked/142/front_cpu.bin'))
+AIS = os.environ.get('DSP_AIS') or images.path('dsp_program')
 DIS = os.environ.get('DSP_DIS', os.path.join(ROOT, 'scratch/dsp/dspprog.dis'))
 OPN = S.OPS
 DP = 0x11831b18
