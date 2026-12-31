@@ -27,7 +27,7 @@ File format and tool: [ic9700-container-format.md](ic9700-container-format.md). 
 - **Stock 1.60 → anything unsigned:** refused with "Illegal Data.", Icom's own 1.50 included. There is no comparison of versions; old files just have no signature. Icom says so too: "you will no longer be able to
   revert to firmware Version 1.50 or earlier", the signature is for "cybersecurity requirements" ([Icom's 1.60 page](https://www.icomjapan.com/support/firmware_driver/4836/)).
 - **Way back from 1.60:** the update goes to the unused slot, so the earlier firmware is still in the other one. Changing the marker at flash 0xff0000 starts it. That needs access to the flash chip
-  (`IC181`; SQ6EMM had to unsolder it, a clip didn't work), perhaps the JTAG connector ([hardware-debug-access.md](hardware-debug-access.md)), or own code that runs in the radio.
+  (`IC181`; SQ6EMM had to unsolder it, a clip didn't work), perhaps the fitted JTAG connector J101 (both: [ic9700-hardware.md](ic9700-hardware.md#recovery-of-the-boot-flash)), or own code that runs in the radio.
 - **SQ6EMM's boot loader**, which can start the other slot with a key, is replaced: an update writes the first 64 KB whenever they differ, and 1.60 brings the stock ones.
 - The install step (`0x200600d0`) opens the file again and checks only its MD5s. Whether the file could be exchanged between check and install was not looked into.
 

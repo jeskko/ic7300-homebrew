@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Netlist from the IC-7300 schematic PDF: parts, pins and nets of all sheets, as JSON.
+"""Netlist from the IC-7300 schematic PDF or the IC-9700 service manual: parts, pins and nets of all sheets, as JSON.
 
     netlist.py build PDF OUT.json [--all]            read the sheets, join them, write the netlist (default: MAIN unit)
+    netlist.py build MANUAL.pdf OUT.json --radio 9700   the same for the IC-9700 (all units)
     netlist.py part  OUT.json IC1351 PA:J301 [...]   a part's pins and what each one connects to
     netlist.py net   OUT.json DCCLK [...]            everything on a net (any of its names)
     netlist.py trace OUT.json IC901 [...] [--caps]   where a part's signals end, through series resistors, beads and coils
 
 The same reference is used on several boards, so parts outside the main unit are written BOARD:REF (boards: FRONT,
-RF, TUNER, PA, and the small ones PHONE, MIC, PBT, RIT, VR, SD). Main unit parts have no prefix. Nets are joined
+RF, TUNER, PA, and the small ones PHONE, MIC, PBT, RIT, VR, SD; IC-9700: PA-A, PA-B, PA-C, DISPLAY, PHONE, MIC,
+RIT, VR-A, VR-B, SD). Main unit parts have no prefix. Nets are joined
 through the cables between the boards.
 
 The drawing rules are in extract.py. The output is derived from Icom's schematic: keep it out of git.
@@ -19,21 +21,56 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 from extract import DSU, REF, Sheet, Grid, bbox, inside, near, pdist
 
-SHEETS = {6: 'FRONT', 7: 'MAIN-1', 8: 'MAIN-2', 9: 'MAIN-3', 10: 'MAIN-4', 11: 'MAIN-5', 12: 'MAIN-6',
-          13: 'RF', 14: 'TUNER-1', 15: 'TUNER-2', 16: 'PA-1', 17: 'PA-2'}
-# Small boards drawn inside another unit's sheet: name -> sheet, area (points).
-BOARDS = {'PHONE': ('FRONT', (53, 407, 288, 492)), 'MIC': ('FRONT', (53, 577, 302, 685)), 'PBT': ('FRONT', (323, 154, 418, 205)),
-          'RIT': ('FRONT', (856, 152, 981, 201)), 'VR': ('FRONT', (309, 344, 408, 392)), 'SD': ('MAIN-1', (922, 685, 1127, 778))}
-# Cables, from the two general wiring sheets (pages 1 and 2). With n pins, 'x' = pin 1 goes to pin n, '=' = pin 1 to pin 1.
+# What differs between the radios: sheets (page -> name), small boards and cables. use() picks one; the IC-7300 is the default.
+# boards: small boards drawn inside another unit's sheet: name -> sheet, area (points).
+# cables, from the general wiring sheets. With n pins, 'x' = pin 1 goes to pin n, '=' = pin 1 to pin 1.
 # Coax connectors have no pin numbers: 'c' joins the inner conductors (the pin on the side of the symbol).
-CABLES = [('W21', 'J21', 'RF:J1311', 30, 'x'), ('W22', 'J1', 'PA:J301', 40, 'x'), ('W23', 'J51', 'TUNER:J1801', 30, 'x'),
-          ('W24', 'J71', 'FRONT:J601', 40, 'x'), ('W25', 'J101', 'SD:J2', 12, '='), ('W11', 'J761', 'FRONT:J421', 4, '='),
-          ('mic', 'FRONT:J451', 'MIC:J2', 10, 'x'), ('phone', 'FRONT:J401', 'PHONE:J2', 4, '='),
-          ('rit', 'FRONT:J71', 'RIT:J1', 6, 'x'), ('vr', 'FRONT:J61', 'VR:J1', 6, 'x'), ('pbt', 'FRONT:J51', 'PBT:J1', 6, 'x'),
-          ('W7', 'RF:J1001', 'PA:J101', 0, 'c'), ('W3', 'RF:J1071', 'PA:J801', 0, 'c'), ('W1', 'PA:J961', 'TUNER:J1001', 0, 'c'),
-          ('W5', 'J1231', 'RF:J1431', 0, 'c')]
-# J1231 is called J8 on the wiring sheet. That sheet also numbers SD:J2 the other way round than sheet 7, which is used here.
-OTHER = re.compile(r'^(MAIN|TUNER|PA|RF|FRONT)(-\d(,\d)*)?$')
+RADIOS = {
+    '7300': dict(
+        sheets={6: 'FRONT', 7: 'MAIN-1', 8: 'MAIN-2', 9: 'MAIN-3', 10: 'MAIN-4', 11: 'MAIN-5', 12: 'MAIN-6',
+                13: 'RF', 14: 'TUNER-1', 15: 'TUNER-2', 16: 'PA-1', 17: 'PA-2'},
+        manual=56,              # the same sheets in the service manual: page + 56
+        boards={'PHONE': ('FRONT', (53, 407, 288, 492)), 'MIC': ('FRONT', (53, 577, 302, 685)), 'PBT': ('FRONT', (323, 154, 418, 205)),
+                'RIT': ('FRONT', (856, 152, 981, 201)), 'VR': ('FRONT', (309, 344, 408, 392)), 'SD': ('MAIN-1', (922, 685, 1127, 778))},
+        # J1231 is called J8 on the wiring sheet. That sheet also numbers SD:J2 the other way round than sheet 7, which is used here.
+        cables=[('W21', 'J21', 'RF:J1311', 30, 'x'), ('W22', 'J1', 'PA:J301', 40, 'x'), ('W23', 'J51', 'TUNER:J1801', 30, 'x'),
+                ('W24', 'J71', 'FRONT:J601', 40, 'x'), ('W25', 'J101', 'SD:J2', 12, '='), ('W11', 'J761', 'FRONT:J421', 4, '='),
+                ('mic', 'FRONT:J451', 'MIC:J2', 10, 'x'), ('phone', 'FRONT:J401', 'PHONE:J2', 4, '='),
+                ('rit', 'FRONT:J71', 'RIT:J1', 6, 'x'), ('vr', 'FRONT:J61', 'VR:J1', 6, 'x'), ('pbt', 'FRONT:J51', 'PBT:J1', 6, 'x'),
+                ('W7', 'RF:J1001', 'PA:J101', 0, 'c'), ('W3', 'RF:J1071', 'PA:J801', 0, 'c'), ('W1', 'PA:J961', 'TUNER:J1001', 0, 'c'),
+                ('W5', 'J1231', 'RF:J1431', 0, 'c')]),
+    '9700': dict(               # page numbers of the service manual
+        sheets={**{73 + i: f'MAIN-{i}' for i in range(1, 14)}, 87: 'PA-A', 88: 'PA-B', 89: 'PA-C', 90: 'DISPLAY', 91: 'SMALL'},
+        manual=0,
+        boards={'VR-A': ('SMALL', (43, 28, 269, 142)), 'VR-B': ('SMALL', (326, 28, 553, 142)), 'RIT': ('SMALL', (43, 167, 269, 281)),
+                'PHONE': ('SMALL', (43, 306, 354, 440)), 'MIC': ('SMALL', (43, 465, 553, 635)), 'SD': ('SMALL', (43, 659, 467, 816))},
+        cables=[('W201', 'J9001', 'PA-A:J1', 30, 'x'), ('W202', 'J9101', 'PA-B:J1', 30, 'x'), ('W203', 'J9201', 'PA-C:J501', 30, 'x'),
+                ('W204', 'J9301', 'DISPLAY:J601', 40, 'x'), ('W205', 'J9401', 'SD:J2', 12, '='), ('W31', 'J9501', 'DISPLAY:J421', 6, '='),
+                ('W11', 'J9151', 'PA-B:J41', 5, '='), ('W21', 'PA-C:J61', 'PA-B:J61', 8, '='),
+                ('W4', 'DISPLAY:J451', 'MIC:J2', 10, 'x'), ('W1', 'DISPLAY:J401', 'PHONE:J2', 5, '='), ('W3', 'DISPLAY:J71', 'RIT:J1', 6, 'x'),
+                ('W2', 'DISPLAY:J51', 'VR-A:J1', 6, 'x'), ('W1b', 'DISPLAY:J61', 'VR-B:J1', 6, 'x'),
+                ('W101', 'J3101', 'PA-A:J1201', 0, 'c'), ('W102', 'J3071', 'PA-A:J101', 0, 'c'), ('W111', 'J3111', 'PA-B:J1201', 0, 'c'),
+                ('W112', 'J3081', 'PA-B:J101', 0, 'c'), ('W121', 'J3121', 'PA-C:J431', 0, 'c'), ('W122', 'J3091', 'PA-C:J251', 0, 'c'),
+                ('W123', 'J8661', 'PA-C:J301', 0, 'c')],
+        # Sheet MAIN-6 names three serial lines one row off at the arrows (USSPD1 stands beside the wire called UDRXD2, and
+        # so on), which would join all three. The names on the bus are used.
+        bad_ports={('MAIN-6', 'USSPD1'), ('MAIN-6', 'UDRXD2'), ('MAIN-6', 'UDTXD2')},
+        types={'MP7741'}),      # part types that look like references
+}
+SHEETS, BOARDS, CABLES = {}, {}, []
+
+
+def use(radio):
+    """Fill the tables above in place, so that other modules may import them."""
+    r = RADIOS[radio]
+    SHEETS.clear(), BOARDS.clear(), CABLES.clear()
+    SHEETS.update(r['sheets']), BOARDS.update(r['boards']), CABLES.extend(r['cables'])
+    SHEETS.update({n + r['manual']: s for n, s in r['sheets'].items()})
+    return r
+
+
+use('7300')
+OTHER = re.compile(r'^(MAIN|TUNER|PA|RF|FRONT)(-\d+(,\d+)*)?$')
 FITS = {'res': 'R', 'cap': 'C', 'bead': 'EP L R', 'box': 'IC J FI X CP EP MP DS BT S SP MC T RL',
         'other': 'D Q L X RL S F BT J DS FI CP C IC T R W MC SP', 'circle': 'J CP TP W', 'array': 'R D C L Q RL', 'relay': 'RL', 'fet': 'Q'}
 VALUE = re.compile(r'^((TC7|L?[12]S[A-Z]?|FTR-|EC2-|LA-|LR-|AS\d\d|DZ\d|SHORT\d|RX-|MAIN-|TUNER-|PA-)\w+|IC\d+|[A-Z]|\d+(\.\d+)?[PUNKMR]?|0|F93|CE-LX|SHORT|JPW|B|F|K|G|S|D|E|C|N\.?C\.?|[A-Z]{2,4}\d{2,}[A-Z0-9]*[A-Z]+\d*[A-Z]*)$')
@@ -51,10 +88,12 @@ def center(b): return (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
 
 class Named(Sheet):
     """A sheet with names on its pins, parts and nets."""
-    def __init__(self, pdf, n, cache=None):
+    def __init__(self, pdf, n, cache=None, radio='7300'):
         super().__init__(pdf, n, cache)
-        self.name = SHEETS.get(n) or SHEETS.get(n - 56, f'p{n}')     # +56: the same sheets in the service manual
+        self.radio = radio
+        self.name = SHEETS.get(n, f'p{n}')
         self.texts = [t for t in self.texts if t.h < 3.2 or t.vert]
+        self.texts = [t for t in self.texts if t.t not in RADIOS[radio].get('types', ())]
         self.mend()
         self.pin_numbers()
         self.arrows()
@@ -77,13 +116,19 @@ class Named(Sheet):
                     t.c, t.w = center(t.box), t.box[2] - t.box[0]
                     gone.add(id(o))
         self.texts = [t for t in self.texts if id(t) not in gone]
+        # "MAIN UNIT (5/13)" at a bracket: the sheet's name, MAIN-5
+        for t in self.texts:
+            m = re.fullmatch(r'\((\d+)/13[),]', t.t)
+            if m and 0.5 < t.h < 1.5:
+                t.t = f'MAIN-{m[1]}'
 
     # Pin numbers sit outside the box just above the wire (left of it for vertical pins), names inside.
     def pin_numbers(self):
         cand = []
         tg = Grid(4)
         # J2 is a plug and never a pin, except on the sheet where the FPGA has a row J
-        ball = sum(bool(re.fullmatch(r'J\d\d?', t.t)) for t in self.texts) > 15
+        ball = sum(bool(re.fullmatch(r'J\d\d?', t.t)) for t in self.texts) > 15 or \
+            self.radio != '7300' and sum(bool(re.fullmatch(r'J[12]\d', t.t)) for t in self.texts) > 4
         for t in self.texts:
             if not re.fullmatch(r'EP\d+' if ball else r'(J|EP)\d+', t.t):
                 tg.add(t.box, t)
@@ -173,7 +218,10 @@ class Named(Sheet):
             p = s.pins[0]
             tip = any(sum(near(p['at'], q, 0.07) for q in ln) for ln in s.lines) and \
                 sum(near(p['at'], q, 0.07) for ln in s.lines for q in ln) >= 2
-            s.port = dict(sheet=title, name=lab.t if lab else None, dir='in' if tip else 'out', node=p['node'], at=c)
+            both = len(s.lines) == 4 and all(abs(a[0] - b[0]) > 0.2 and abs(a[1] - b[1]) > 0.2 for a, b in s.lines)
+            if lab and (self.name, lab.t) in RADIOS[self.radio].get('bad_ports', ()):
+                home, lab = None, None
+            s.port = dict(sheet=title, name=lab.t if lab else None, dir='both' if both else 'in' if tip else 'out', node=p['node'], at=c)
             self.ports.append(s.port)
             if home and not lab:
                 rest.append((s, home, c))
@@ -401,12 +449,14 @@ class Named(Sheet):
         return 'T' if dy < 0 else 'B'
 
 
-def read(job): return Named(*job).result()
+def read(job):
+    use(job[0])
+    return Named(*job[1:], radio=job[0]).result()
 
 
-def read_all(pdf, pages, cache=None):
+def read_all(radio, pdf, pages, cache=None):
     with ProcessPoolExecutor(5) as ex:
-        return list(ex.map(read, [(pdf, n, cache) for n in pages]))
+        return list(ex.map(read, [(radio, pdf, n, cache) for n in pages]))
 
 
 def board(p):
@@ -414,7 +464,7 @@ def board(p):
     for b, (sheet, box) in BOARDS.items():
         if p['sheet'] == sheet and inside(p['at'], box):
             return b
-    return re.sub(r'-\d$', '', p['sheet'])
+    return re.sub(r'-\d+$', '', p['sheet'])
 
 
 def full(b, name): return name if b == 'MAIN' else f'{b}:{name}'
@@ -430,7 +480,7 @@ def join(sheets):
             ids[k] = d.new()
         return ids[k]
     first, open_ports = {}, []
-    unit = lambda sh: re.sub(r'-\d$', '', sh)
+    unit = lambda sh: re.sub(r'-\d+$', '', sh)
     names = defaultdict(Counter)
     plugs = {c for _, a, b, *_ in CABLES for c in (a, b)}
     small = {}                          # nets on a small board
@@ -568,6 +618,11 @@ def through_cables(d, sheets, node):
             continue
         pairs = [('in', 'in')] if how == 'c' else [(str(i), str(n + 1 - i if how == 'x' else i)) for i in range(1, n + 1)]
         out[w] = dict(ends=[a, b], wires=[])
+        if how == 'c':              # inner conductor drawn upwards or downwards: the one pin that isn't ground
+            for c in (a, b):
+                live = [v for v in at[c].values() if not called[d.find(v)] & {'GND', 'GND='}]
+                if len(live) == 1:
+                    at[c]['in'] = live[0]
         for i, j in pairs:
             x, y = at[a].get(i), at[b].get(j)
             out[w]['wires'].append([i, j] + [None if v is None else known(c, k, d.find(v)) for c, k, v in ((a, i, x), (b, j, y))])
@@ -658,6 +713,7 @@ def main():
         b.add_argument('--last', type=int, default=12)
         b.add_argument('--all', action='store_true', help='all units (sheets 6 to 17)')
         b.add_argument('--cache')
+        b.add_argument('--radio', choices=RADIOS, default='7300', help='9700: always all sheets of the service manual')
     for c in ('part', 'net', 'trace'):
         b = sub.add_parser(c)
         b.add_argument('file')
@@ -668,7 +724,9 @@ def main():
     b.add_argument('file')
     a = ap.parse_args()
     if a.cmd in ('raw', 'build'):
-        r = read_all(a.pdf, range(6, 18) if a.all else range(a.first, a.last + 1), a.cache)
+        use(a.radio)
+        pages = RADIOS[a.radio]['sheets'] if a.all or a.radio != '7300' else range(a.first, a.last + 1)
+        r = read_all(a.radio, a.pdf, pages, a.cache)
         if a.cmd == 'build':
             r = join(r)
             real = [k for k in r['parts'] if k[0] != '?']

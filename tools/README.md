@@ -259,6 +259,7 @@ real text, so nothing is guessed from pixels. **The output is derived from Icom'
 |---|---|
 | `SCHEMATIC.pdf`: IC-7300 schematic diagram | 6 front, 7–12 main (MAIN-1 to MAIN-6), 13 RF, 14–15 tuner, 16–17 PA |
 | `MANUAL.pdf`: IC-7300 service manual, board drawings (top, bottom) | 47, 48 display and small boards; 49, 50 tuner; 51, 52 RF; 53, 54 main; 55, 56 PA |
+| `9700.pdf`: IC-9700 service manual (schematic and board drawings in one file) | 74–86 main (MAIN-1 to MAIN-13), 87–89 PA-A to PA-C, 90 display, 91 small boards; board drawings 55, 56 main, 57–62 PA-A to PA-C, 63, 64 front |
 
 ```
 cd tools/schematic
@@ -271,6 +272,14 @@ python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json            # schemat
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --show IC1301   # what the copper joins to a part
 python3 crosscheck.py MANUAL.pdf ../../scratch/netlist.json --unit RF  # FRONT, RF, TUNER or PA
 python3 empty.py MANUAL.pdf 53 54 --netlist ../../scratch/netlist.json --marked ../../scratch/empty   # empty positions, in red on empty-53.png
+```
+
+The IC-9700 needs `--radio 9700` (3558 parts, 2809 nets):
+
+```
+python3 netlist.py build 9700.pdf ../../scratch/netlist9700.json --radio 9700
+python3 crosscheck.py 9700.pdf ../../scratch/netlist9700.json --radio 9700 --unit MAIN   # or PA-A, PA-B, PA-C, DISPLAY
+python3 empty.py 9700.pdf 55 56 --radio 9700 --netlist ../../scratch/netlist9700.json
 ```
 
 **Board names.** The same reference is used on several boards. Main unit parts are written plainly (`J301`), all others as `BOARD:REF`: `FRONT`, `RF`,
@@ -287,6 +296,9 @@ bead still separates two nets, as on the drawing. Relay pins are `1com`, `1nc` (
 | Tuner | 120 | 0 |
 | PA | 122 | 1: parts drawn over the gap between ground and the output transistors' copper |
 | Front, with its small boards | 60 | 0 |
+| IC-9700 main | 782 | 10, not all explained |
+| IC-9700 PA-A, PA-B, PA-C | 101, 132, 172 | 3, 0, 2, not explained |
+| IC-9700 display | 49 | 1, not explained |
 
 This finds nets that should be joined on paper but aren't, not the reverse: **a net joined by mistake stays unnoticed**. Seen by hand: the front sheet draws the
 reset line of IC501 and the microphone's up/down line (`MUD`) on top of each other with dots, so the netlist has them as one net; on the board they are
@@ -329,4 +341,4 @@ To look at a place, cut it out of the page: `pdftoppm -singlefile -png -r 720 -f
   board's coax socket J1231 "J8".
 - `empty.py` also lists through-hole pins and some pins of fitted parts, so check the picture.
 
-Results: [digital-interfaces.md](../notes/digital-interfaces.md), [fpga-pins.md](../notes/fpga-pins.md), [unpopulated-parts.md](../notes/unpopulated-parts.md), [diode-matrix.md](../notes/diode-matrix.md).
+Results: [digital-interfaces.md](../notes/digital-interfaces.md), [fpga-pins.md](../notes/fpga-pins.md), [unpopulated-parts.md](../notes/unpopulated-parts.md), [diode-matrix.md](../notes/diode-matrix.md), [ic9700-hardware.md](../notes/ic9700-hardware.md).

@@ -147,6 +147,9 @@ class Sheet:
                     continue
                 if p.width > 0.6:
                     continue
+                if s.curved and p.fill and p.width > 0.42 and max(w, h) < 0.25:      # a small filled ring (IC-9700)
+                    self.dots.append(((b[0] + b[2]) / 2, (b[1] + b[3]) / 2))
+                    continue
                 if p.dash:
                     self.dashed.append(b)
                     continue
@@ -210,20 +213,36 @@ class Sheet:
         return out
 
     def close_boxes(self):
-        """Boxes drawn as three sides and a separate fourth one."""
+        """Boxes drawn as three sides and a separate fourth one, or as four strokes one after the other."""
         three = defaultdict(list)
         for w in self.wires:
             three[w.node].append(w)
-        ends = {}
+        single = {v[0].order: v[0] for v in three.values() if len(v) == 1}
+        for o, w in single.items():
+            ws = [single.get(o + i) for i in range(4)]
+            if None in ws or min(x.len() for x in ws) < 1.2 or len({x.horiz() for x in ws[:2]}) == 1 or len({x.horiz() for x in ws[1:3]}) == 1:
+                continue
+            b = bbox([p for x in ws for p in (x.a, x.b)])
+            corners = [(b[0], b[1]), (b[0], b[3]), (b[2], b[1]), (b[2], b[3])]
+            if all(sum(near(p, c, 0.03) for x in ws for p in (x.a, x.b)) == 2 for c in corners):
+                self.boxes.append((o, b))
+                gone = {id(x) for x in ws}
+                self.wires = [x for x in self.wires if id(x) not in gone]
+                for x in ws:
+                    three.pop(x.node, None)
+        ends = defaultdict(list)
         for w in self.wires:
             for p, q in ((w.a, w.b), (w.b, w.a)):
-                ends.setdefault((round(p[0], 1), round(p[1], 1), round(q[0], 1), round(q[1], 1)), w)
+                ends[round(p[0]), round(p[1])].append((p, q, w))
+        def line(p, q):
+            return next((w for i in (0, -1, 1) for j in (0, -1, 1) for a, b, w in ends.get((round(p[0]) + i, round(p[1]) + j), ())
+                         if near(a, p, 0.06) and near(b, q, 0.06)), None)
         drop = set()
         for node, ws in three.items():
             if len(ws) != 3:
                 continue
             p, q = ws[0].a, ws[2].b
-            w4 = ends.get((round(p[0], 1), round(p[1], 1), round(q[0], 1), round(q[1], 1)))
+            w4 = line(p, q)
             if w4 is None or len(three[w4.node]) != 1 or min(w.len() for w in ws) < 1.2:
                 continue
             self.boxes.append((ws[0].order, bbox([ws[0].a, ws[0].b, ws[1].b, ws[2].b])))
@@ -333,6 +352,9 @@ class Sheet:
         for x in index.at(p, 0.1):
             if x is w or x is o:
                 continue
+            if x.horiz() == w.horiz() != o.horiz() and pdist(p, x.a, x.b) < 0.03 and x.len() > w.len() \
+                    and not near(p, x.a, 0.1) and not near(p, x.b, 0.1):
+                return True                 # w is a piece of x drawn a second time
             for a, b in ((x.a, x.b), (x.b, x.a)):
                 if near(a, p, 0.05) and (b[0] - p[0]) * (q[0] - p[0]) + (b[1] - p[1]) * (q[1] - p[1]) < -0.001 \
                         and x.horiz() == w.horiz() != o.horiz():
@@ -423,6 +445,8 @@ class Sheet:
             return 'cap'
         if k['shape'] == n == 1 and len(parts[0][2]) in (6, 7):
             return 'arrow'
+        if k['shape'] == n == 1 and len(parts[0][2]) == 5 and 0.8 < w < 1.6 and 0.6 < h < 1.2 and any(near(f[:2], sy.box[:2], 0.1) and near(f[2:], sy.box[2:], 0.1) for f in self.fills):
+            return 'arrow'                  # a diamond: a signal both ways
         if k['shape'] == n == 1 and len(parts[0][2]) == 4:
             return 'tri'
         if k['curve'] == n == 1 and abs(w - h) < 0.1:

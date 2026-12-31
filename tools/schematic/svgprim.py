@@ -1,5 +1,5 @@
 """Read the drawing primitives and the text of one PDF page (via pdftocairo and pdftotext)."""
-import html, os, re, subprocess, tempfile
+import hashlib, html, os, re, subprocess, tempfile
 from collections import namedtuple
 
 Path = namedtuple('Path', 'subs stroke width fill dash cap color')   # subs: list of Sub
@@ -58,11 +58,14 @@ def page(pdf, n, cache=None, colors=False):
     """Return (paths, words, (width, height)) of page n."""
     cache = cache or os.path.join(tempfile.gettempdir(), 'schematic-cache')
     os.makedirs(cache, exist_ok=True)
-    svg, txt = f'{cache}/p{n}.svg', f'{cache}/p{n}.html'
-    if not os.path.exists(svg):
-        subprocess.run(['pdftocairo', '-svg', '-f', str(n), '-l', str(n), pdf, svg], check=True)
-    if not os.path.exists(txt):
-        subprocess.run(['pdftotext', '-bbox', '-f', str(n), '-l', str(n), pdf, txt], check=True)
+    st = os.stat(pdf)               # one cache serves several PDFs, so their pages must not share names
+    key = hashlib.sha1(f'{os.path.realpath(pdf)} {st.st_size} {st.st_mtime_ns}'.encode()).hexdigest()[:8]
+    svg, txt = f'{cache}/{key}-p{n}.svg', f'{cache}/{key}-p{n}.html'
+    for out, cmd in ((svg, ['pdftocairo', '-svg']), (txt, ['pdftotext', '-bbox'])):
+        if not os.path.exists(out):
+            tmp = f'{out}.{os.getpid()}'        # renamed when complete: another process may want the same page
+            subprocess.run([*cmd, '-f', str(n), '-l', str(n), pdf, tmp], check=True)
+            os.replace(tmp, out)
     s = open(svg).read()
     size = tuple(map(float, re.search(r'viewBox="0 0 ([\d.]+) ([\d.]+)"', s).groups()))
     s = s[s.index('</defs>'):] if '</defs>' in s else s

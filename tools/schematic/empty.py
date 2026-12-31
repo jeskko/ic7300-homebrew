@@ -3,7 +3,8 @@
 
   empty.py MANUAL.pdf TOP BOTTOM [--netlist scratch/netlist.json] [--marked OUT_PREFIX] [--cache DIR]
 
-TOP and BOTTOM are the page numbers of the two sides (IC-7300: tuner 49 50, RF 51 52, main 53 54, PA 55 56).
+TOP and BOTTOM are the page numbers of the two sides (IC-7300: tuner 49 50, RF 51 52, main 53 54, PA 55 56;
+IC-9700: main 55 56, PA-A 57 58, PA-B 59 60, PA-C 61 62, front boards 63 64).
 Pads are grouped into places; each pad is given with the fitted parts on its copper. --netlist adds signal names (main
 board only). --marked writes both sides as PNG with the empty pads in red. Bare test pads and pins of parts without
 a closed outline are listed too: look at the picture before believing a place.
@@ -98,6 +99,7 @@ def main():
     ap.add_argument('top', type=int)
     ap.add_argument('bottom', type=int)
     ap.add_argument('--netlist')
+    ap.add_argument('--radio', choices=('7300', '9700'), default='7300', help='with --netlist')
     ap.add_argument('--marked')
     ap.add_argument('--cache')
     a = ap.parse_args()
@@ -116,6 +118,7 @@ def main():
     name = {}
     if a.netlist:
         import crosscheck
+        crosscheck.use(a.radio)
         pins, two = crosscheck.collect(b)
         for c, v in crosscheck.compare(json.load(open(a.netlist)), pins, two)[0].items():
             name[c] = Counter(t for t, _ in v).most_common(1)[0][0]

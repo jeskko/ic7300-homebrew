@@ -8,13 +8,13 @@ Inner layers are not in the manual: a net that leaves through a via is followed 
 """
 import re
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 from collections import defaultdict
 from scipy import ndimage
 from scipy.spatial import cKDTree
 from svgprim import page
 
-GRAY = re.compile(r'rgb\(7[45]\.')
+GRAY = re.compile(r'rgb\((7[45]\.|82\.69)')      # copper: the grey of the IC-7300 and of the IC-9700 manual
 
 
 class Side:
@@ -29,6 +29,16 @@ class Side:
         d = ImageDraw.Draw(im)
         self.pads = []
         for p in cu:
+            if not p.stroke and len(p.subs) > 1:            # a plane with holes in it
+                box = [((x - self.x0) * k, (y - self.y0) * k) for s in p.subs for x, y in s.flat]
+                u, v = int(min(b[0] for b in box)) - 1, int(min(b[1] for b in box)) - 1
+                shape = Image.new('1', (int(max(b[0] for b in box)) - u + 3, int(max(b[1] for b in box)) - v + 3))
+                for s in p.subs:
+                    one = Image.new('1', shape.size)
+                    ImageDraw.Draw(one).polygon([((x - self.x0) * k - u, (y - self.y0) * k - v) for x, y in s.flat], fill=1)
+                    shape = ImageChops.logical_xor(shape, one)
+                im.paste(255, (u, v), shape)
+                continue
             for s in p.subs:
                 f = [((x - self.x0) * k, (y - self.y0) * k) for x, y in s.flat]
                 if p.stroke:
@@ -61,10 +71,12 @@ class Board:
         self.p = list(range(self.top.n + self.bot.n + 2))
         self.off = self.top.n + 1
         self.vias = defaultdict(list)
+        # how far apart (points) the two pads of a via may be drawn; vias are closer together on a drawing made smaller
+        self.reach = 0.12 if getattr(self, 'mm', None) and abs(self.ruler(self.top, 'V')[1]) < 4 else 0.4
         for x, y, w, h, c in self.bot.pads:
             u, v = self.to_top(x, y)
             d, i = self.tree.query((u, v))
-            if d < 0.4:
+            if d < self.reach:
                 la, lb = self.top.at(*self.tpad[i]), self.bot.at(x, y)
                 if la and lb:
                     self.join(la, lb + self.off)

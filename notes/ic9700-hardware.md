@@ -1,78 +1,177 @@
-# IC-9700 main-unit hardware (from service manual parts list)
+# IC-9700 hardware: chips, boot, debug connectors, region diodes
 
-Source: user-supplied service manual "[MAIN UNIT]" IC parts list
-screenshots (2026-08-27). Not independently verified against a physical
-board or schematic yet — transcribed as given. See
-[[ic9700-container-format]] for how this maps onto the firmware update
-container investigation.
+From the service manual's schematics, board drawings and parts lists (2026-12-31), read with `tools/schematic` (`--radio 9700`). **Nothing was measured on a radio.**
+Firmware side: [ic9700-firmware.md](ic9700-firmware.md), [ic9700-container-format.md](ic9700-container-format.md).
 
-## Programmable/firmware-relevant chips
+How each claim was checked: **N** = netlist read from the schematic, **C** = copper on the board drawing, **R** = seen in the rendered page, **P** = parts list, **D** = the chip's
+own manual or datasheet, **F** = read in firmware 1.50, **I** = inference.
+Positions are millimetres on the manual's main board pages: V along the vertical ruler, H along the horizontal one.
+
+## Summary
+
+- Same platform as the IC-7300: Renesas RZ/A1H, started from a serial flash (boot mode 3).
+- Recovery: the CPU's flash IC181 is an SO-8 on the top side, and the CPU's JTAG connector J101 is fitted. Reset button S171 should keep the CPU off the flash.
+- A small CPLD is the only chip wired to IC331, the flash of the FPGA and the D-STAR DSP. CPU and CPLD load the FPGA together.
+- Three debug headers are on the board but not fitted: FPGA, D-STAR DSP, sub CPU. None is in the schematic.
+- Region diodes hang on the sub CPU (STM32), not on the main CPU.
+
+## Chips against the IC-7300
+
+| Role | IC-9700 | IC-7300 |
+|---|---|---|
+| Main CPU | IC101 R7S721001VCBG: RZ/A1H, 324 balls (P, D) | IC301 R7S721000VCFP: the same RZ/A1H, 256-pin flat package |
+| Boot flash | IC181 S25FL127S, 16 MB (N, P) | see [[memory-map]] |
+| SDRAM | IC102 MT48LC4M16, 8 MB, on CS3 (N, P) | |
+| EEPROM | IC191 and IC192, GT24C1024, 128 KB each (N, P) | one GT24C128B, 16 KB ([[eeprom-catalogue]]) |
+| Clock chip (RTC) | IC251 RX-8803 (N, P) | |
+| FPGA | IC7601 Cyclone V E 5CEFA9F23I7N (P) | Cyclone IV EP4CE55 |
+| DSP | IC502 TMS320C5517, **D-STAR voice only** (block diagram calls it DV-DSP) | C674x, does the radio's signal processing |
+| CPLD | IC301 LCMXO256C, a MachXO (P) | |
+| Sub CPU | IC311 STM32F030C6T6 (P) | |
+| Second flash | IC331 S25FL127S, 16 MB: FPGA and DV-DSP (N, block diagram) | separate DSP flash |
+| Ethernet | IC1901 LAN8710A (N, P) | none |
+
+There is no counterpart to the IC-7300's large DSP, so the FPGA and main CPU must do that work (I).
+
+**FPGA link**: here the FPGA is a memory device on the CPU's bus: CS1, 16 data lines, A1–A12, read and write strobes (N). In the IC-7300 it has only serial links to the CPU (N, both netlists).
+The four load lines `RBT_*` also stay connected to the CPU, see [FPGA](#fpga-ic7601).
+
+## Main CPU
+
+**Boot straps** (N; meaning D): MD_BOOT0 up (R101), MD_BOOT1 down (R102), MD_BOOT2 up (R125) = boot mode 3, serial flash. MD_CLK up (R103), MD_CLKS down (R104). Same mode as the IC-7300.
+The CPU's clock is the 48 MHz crystal X101 on USB_X1; EXTAL is grounded. Its own USB port is grounded too, so there is no USB boot path to it.
+
+**IC181** (V71.8 / H158.9, top side): CS P9_3, clock P9_2, data P9_4–P9_7, so all four data lines are used (N). Supply is the always-on 3.3 V rail `H3R3V` through bead EP181 (N).
+Contents and the two firmware slots: [ic9700-firmware.md](ic9700-firmware.md).
+
+**EEPROMs**: on P1_0/P1_1, write protect grounded, so always writable (N). Calculated addresses: IC191 0x50/0x51, IC192 0x52/0x53 (D from the address pins; not seen on a bus).
+**RTC** on P1_2–P1_4. **SD card** on P11_4–P11_11. **Ethernet** full MII on P3_3–P3_6, P5_9, P8_7, P9_0, P10_0–P10_11 (all N).
+
+**J101, JTAG, fitted**, V39.0 / H182.6 (N): 1 `H3R3V`, 2 reset, 3 TDO, 4 resistor R161, 5 TCK, 6 TMS, 7 TDI, 8 TRST, 9 free, 10 GND.
+
+Unused CPU pins on test pads (N): CP101 P2_3, CP102 P2_7, CP103 P8_15.
+
+### Recovery of the boot flash
+
+1. **JTAG at J101.** No soldering. Whether the port is open on this radio is untested.
+2. **Clip or wires on IC181.** Button S171 (V33.6 / H186.2) shorts the CPU's reset to ground (R); J101 pin 2 is the same net, and D171 resets the sub CPU with it (N). Holding it should stop the CPU from driving the flash (I).
+   The clip also feeds the whole `H3R3V` rail through EP181, which may be why SQ6EMM's clip failed and the chip had to come off (I). Try: radio's own standby supply on, reset held, clip without its 3.3 V wire.
+   Lifting EP181 separates the chip's supply.
+3. **IC331** (V107.8 / H112.6) holds FPGA and DV-DSP data only. A bad write there should not stop the main CPU from starting (I).
+
+## CPLD IC301
+
+- On the CPU bus: CS2, A1–A4, D0–D7 (N).
+- The only chip wired to IC331 (`RFL_*`, N). So the CPU reaches that flash only through the CPLD, which also has the load lines of the FPGA (`RBT_*`) and the DV-DSP (`DBT_*`).
+- Its registers are at 0x08000000–0x0800000e, even addresses (F; CS2 area, D).
+- Also handles power, amplifier standby, USB handshake and DSP control lines (N).
+- **J301, JTAG, fitted**, V88.8 / H101.8 (N): 1 GND, 2 TMS, 3 TDI, 4 TDO, 5 TCK, 6 `H3R3V`.
+
+## FPGA IC7601
+
+**Configuration**: passive serial. DCLK and DATA0 (through CP7902 and CP7901) are on `RBT_CLK` and `RBT_DI`; nCONFIG, nSTATUS and CONF_DONE go to the CPLD only (N).
+`RBT_CLK`, `RBT_CS`, `RBT_DO` and `RBT_DI` are shared by three chips: the CPLD, normal pins of the FPGA (H8, G6, H6, G8) and the CPU's P2_4, P2_5, P2_0 and P2_1, its second serial-flash controller (N, D).
+
+How 1.50 starts the FPGA (`0x20101060`, called from `0x2006b068`; F):
+
+1. It clears bit 0 of CPLD register 0x08000002 and waits for bit 4 of 0x08000008 to go high, then low.
+2. It switches exactly those four CPU pins to the flash controller at 0x3fefb000 and sends a flash read command (0x03) for address 0x100000, leaving the flash selected. Then it gives one clock pulse by hand and sets bit 0 again.
+3. The rest is waiting for CPLD status bits, so the CPLD presumably clocks the data from IC331 into the FPGA (I). At the end the CPU's pins go back to normal.
+
+So the FPGA data should start at 0x100000 in IC331 (I). An own bitstream could be sent by the CPU over the same lines if the CPLD lets go of them; untested.
+
+MSEL = 10000: 0, 2, 3 to ground, 4 up; 1 has a pull-up (R7903), but jumper CP7903 to ground is closed on the board (N, C). That code as "passive serial, fast" is from memory; the wiring says the same.
+With CP7903 open the code is 10010, active serial (D), and test pads CP7904–CP7909 are the signals of a flash for that mode (N). No such flash is fitted.
+
+**Unfitted JTAG header**, 10 pads, V110.8 / H41.9, beside buffers IC7931 and IC7932, which are fitted. Laid out like Altera's USB-Blaster plug:
+
+| Pad | Signal | Checked |
+|---|---|---|
+| 1 | TCK | C |
+| 2 | GND | C |
+| 4 | 3.3 V (`DA3R3V`) | C |
+| 10 | GND | C |
+| 3, 5, 9 | TDO, TMS, TDI | I (from the standard layout) |
+
+**Jumper CP7931 in the TMS line is open** (R, part `CF20OPEN`): close it before using the header.
+
+Debug UART pads: CP7603 `DB_TXD` (ball B11), CP7604 `DB_RXD` (A12) (N).
+
+## D-STAR DSP IC502
+
+- **Starts from SPI** (N, D): GP26–GP21 are strapped 0 1 0 1 1 0 = SPI boot below 10 MHz with a 12 or 12.288 MHz clock (CLK_SEL is tied high through CP536). Its SPI pins go to the CPLD (`DBT_*`), not to a flash.
+- Link to the main CPU: `DSP_CK/STB/SO/SI` on P2_12–P2_15 (N). Reset and handshake lines go to the CPLD.
+- **Unfitted JTAG header**, 10 pads, V117.9 / H135.5: EMU0, EMU1, TRST and 3.3 V found (C); the others leave through vias, presumably TCK, TMS, TDI, TDO, GND (I).
+- UART pads: CP511 RXD, CP512 TXD (N).
+
+## Sub CPU IC311
+
+Reads the region diodes, power amplifier temperatures, paddle and transmit lines; three lines to the FPGA; serial link to the main CPU on P5_2–P5_5, P0_5, P5_10 (N).
+
+- **Unfitted header**, 14 pads, V39.8 / H203.5: GND, 3.3 V and SWDIO (on two pads) found (C); others leave through vias, likely SWCLK, serial lines and reset (I).
+- BOOT0 is pulled down by 47 kΩ (R321) and the main CPU has no line to it (N). It ends at open jumper CP302 (V47.8 / H186.6), whose other half has no wire in the schematic (R). High at reset would start
+  ST's own boot loader (from memory), so CP302 is presumably where the factory applies 3.3 V (I).
+- Open jumper CP311 (V36.5 / H199.5) sits between its reset line and a header pad (C); the schematic shows the header side unconnected (R).
+
+## Region diodes
+
+Eight row lines `IMS0`–`IMS7` (PB8–PB15) and three column lines `IMR0`–`IMR2` (PC13–PC15, pulled down by R317–R319), diodes L1SS400 (N). At V34–56 / H208–211 (R).
+Fitted per version (P). The manual covers USA, EUR, ITA, TPE, KOR and EXP; **the Japanese version is not in it**.
+
+| Row | Fitted in all | Only in some |
+|---|---|---|
+| 0 | D311, D312, D313 | |
+| 1 | D315 | D314: EXP. D316: KOR |
+| 2 | D318 | D317: ITA, TPE, KOR |
+| 3 | | D320: EUR, TPE, KOR. D321: EUR, ITA |
+| 4 | D324 | D323: USA, KOR |
+| 5 | D326 | |
+| 6 | D329 | D330: EUR, ITA |
+| 7 | D332 | |
+
+D319 and D322 are drawn but in no version's parts list; D333 and D334 are only in the board drawing's legend.
+Which diode is which region bit in the firmware is **not traced**. The main program gets four region bits ([ic9700-firmware.md](ic9700-firmware.md)); the sub CPU's firmware is the place to look.
+
+Other region differences (P): EUR and ITA have 22 Ω parts R306–R309 and R8140–R8144, extra shielding, and front panel (B) instead of (A).
+
+## Radio path and interfaces
 
 | Ref | Part | Role |
 |---|---|---|
-| IC101 | R7S721001VCBG | **Main CPU** — Renesas RZ/A1 series, ARM Cortex-A9. Same family as the IC-7300's main CPU (R7S721000, see [[memory-map]]) — different specific part, but boot conventions (boot-mode-3 serial-flash XIP) and general architecture likely transfer. |
-| IC102 | MT48LC4M16A2P-6A | External SDRAM (4Mx16 = 64Mbit) for the main CPU |
-| IC181 | S25FL127SABMFI100 | SPI NOR flash, 128Mbit — very likely the main CPU's boot flash (holds the XIP firmware image, parallel to the 7300's boot flash) |
-| IC191 / IC192 | GT24C1024-2CLI-TR ×2 | I2C EEPROM, 1Mbit each — config/calibration storage. IC-7300 has one smaller EEPROM (GT24C128B, see [[eeprom-catalogue]]); here there's two bigger ones |
-| IC251 | RX-8803LC UB | Real-time clock |
-| IC301 | LCMXO256C-4TN100C | Lattice MachXO2-256 CPLD/small FPGA — separate from the main SDR FPGA (IC7601), role not yet identified (glue logic / control plane?) |
-| IC311 | STM32F030C6T6 | Separate Cortex-M0 MCU — role not yet identified. Has its own address space/firmware, likely another sub-image somewhere in the update container |
-| IC331 | S25FL127SABMFI100 | Second 128Mbit SPI NOR flash — likely paired with IC301 or IC311 for their own firmware/bitstream, analogous to the 7300's separate DSP flash (EN25QH32A, see [[multi-cpu-images]]) |
-| IC502 | TMS320C5517AZCHA20 | TI TMS320C55x DSP — SDR/audio processing, parallel role to whatever chip handles this on the 7300 |
-| IC7601 | 5CEFA9F23I7N | **Intel/Altera Cyclone V FPGA** — the main SDR digital front-end FPGA (found by user on a follow-up read of the same screenshot; not a separate image). One generation newer than the 7300's Cyclone IV (EP4CE55) — makes sense for a radio doing simultaneous dual-band SDR (V/UHF + satellite mode) |
+| IC7501 | LTC2156-14 | receive ADC (P) |
+| IC7201 | DAC3482 | transmit DAC (P) |
+| IC8701 | AD9518-1 | clock distribution (P) |
+| IC2101 | PCM1802 | audio ADC (P) |
+| IC1601 | TUSB2046 | USB hub (N) |
+| IC1551, IC1571 | CP2102N | USB serial ports, behind the hub (N) |
+| IC1532 | PCM2901 | USB sound (N) |
+| IC3151, IC3351 | PGA-103+ | preamplifiers (P) |
+| IC3031 | BGA616 | gain block (P) |
+| IC3101, 3111, 3121, 3181, 3182, 3381, 3382 | NJG1801 | RF switches (P) |
+| IC3061 | NJG1650 | RF switch (P) |
 
-## SDR RF front-end (around the Cyclone V)
+## How good is the netlist
 
-| Ref | Part | Role |
+| Board | Copper areas that agree | that join different nets |
 |---|---|---|
-| IC7501 | LTC2156IUP-14 | High-speed ADC — RF receive path into the FPGA |
-| IC7201 | DAC3482IRKD | High-speed dual DAC — RF transmit path out of the FPGA |
-| IC8701 | AD9518-1ABCPZ-RL7 | Clock distribution/PLL synthesizer — feeds clean sample clocks to the ADC/DAC pair. This ADC+DAC+clock-synth trio around the FPGA is a textbook SDR front-end, same architectural role as the 7300's chain |
+| Main | 782 | 10 |
+| PA-A | 101 | 3 |
+| PA-B | 132 | 0 |
+| PA-C | 172 | 2 |
+| Display | 49 | 1 |
 
-## External interfaces
+- Of the main board's ten, some are grounds joined by copper and FPGA balls on ground copper, some probably parts the tool turned the wrong way. Not all are explained.
+- Boards are joined through the cables; wire names match at both ends almost everywhere. Coax wires have no names to compare.
+- **Icom left parts of the schematic blank**: the receive ADC, the clock chip and some of the RF path. 249 parts-list entries are on no sheet, so nothing about their wiring is known from here.
+- Not read by the tool: D2202, D2222, D2591, crystals X101, X1531, X1611, X1901 (values from the parts list or the page), CP8661, CP8662.
 
-| Ref | Part | Role |
-|---|---|---|
-| IC1901 | LAN8710AI-EZK-ABC | Ethernet PHY — confirms real network connectivity (remote control / D-STAR reflector access) |
-| IC1601 | TUSB2046IBVFR | USB 2.0 hub controller (TI) |
-| IC1551 / IC1571 | CP2102N-A01-GQFN28R ×2 | USB-to-UART bridges (Silicon Labs), fed from the USB hub — likely CI-V and/or debug UARTs |
-| IC1532 | PCM2901E/2K | USB audio codec (TI/Burr-Brown) |
-| IC2101 | PCM1802DBR | Stereo audio ADC |
+## Open
 
-## RF switching / gain (band and antenna control)
+- The three unfitted headers: pads that go through vias need a meter.
+- J101 and IC181 access on a real radio.
+- Region bits: diode to firmware value.
 
-| Ref | Part | Role |
-|---|---|---|
-| IC3031 | BGA616 | RF gain-block MMIC amplifier (Infineon) |
-| IC3061 | NJG1650HB-TE1 | GaAs RF SPDT switch |
-| IC3101/3111/3121/3181/3182/3381/3382 | NJG1801K75-TE1 ×7 | GaAs RF switches — band/antenna switching, likely including the dual-antenna satellite-mode routing |
-| IC3151 / IC3351 | PGA-103+ | RF preamp gain blocks (Mini-Circuits) |
+## Corrected here
 
-## Power/supervisory (not individually notable, listed for completeness)
-
-Numerous XC62xx/XC6209/XC6230 (Torex) regulators, S-1200/S-1313 (ABLIC)
-voltage supervisors, MAX17503/TPS544xx/TPS62110/MP2224/MP7741 switching
-regulators, NJM2881/NJM7805 linear regs — standard multi-rail power
-tree for a board with this many distinct chips, nothing unusual.
-
-## Why this matters for the container-format investigation
-
-Confirms the IC-9700 has **at least four independently programmable
-components** with their own firmware/config images (main CPU, Cyclone V
-FPGA, STM32 MCU, TMS320C55x DSP) — directly parallel to what
-[[multi-cpu-images]] found for the IC-7300 (main CPU + DSP + FPGA
-bitstream all packed into one update container). This is strong
-supporting evidence for the working theory in
-[[ic9700-container-format]] that the container's distinct byte regions
-(the J/E-shared-but-mostly-padding boot region, the region that differs
-J vs E, the large `0x2a6000`–`0x800000` region that's identical between
-J/E) correspond to different sub-images for different chips rather than
-being one monolithic blob — worth revisiting the region boundaries with
-this chip list in mind once the compression is cracked.
-
-Two SPI NOR flash chips beyond the main boot flash (IC181, IC331) plus
-IC301 (a CPLD, not typically field-updated the same way as an FPGA
-bitstream target) suggests the update might target: main CPU (IC181),
-FPGA bitstream and/or STM32 firmware (IC331), with IC301's CPLD image
-either baked in at manufacturing or updated some other way — unconfirmed,
-worth checking once real content is extractable.
+An earlier version (2026-08-27, from the parts list alone, kept in [ic9700-hardware-history.md](ic9700-hardware-history.md)) called IC301 a MachXO2, gave IC502 the radio's main signal processing,
+and had no role for IC301, IC311 and IC331.
