@@ -15,6 +15,7 @@ Exits non-zero on the first failed check. Screenshots land in --shots
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import struct
 import subprocess
@@ -26,6 +27,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 EXAMPLES = HERE.parent / "examples"
 sys.path.insert(0, str(REPO / "qemu-machine" / "tools"))
+from civ import Civ  # noqa: E402
 from fp import FrontPanel, resolve_key  # noqa: E402
 from screenshot import qmp_cmd  # noqa: E402
 from vdc5_framebuffer_peek import qmp_open  # noqa: E402
@@ -34,7 +36,7 @@ import fwaddr  # noqa: E402
 
 QEMU = REPO / "qemu-machine" / "qemu-src" / "build" / "qemu-system-arm"
 SCRATCH = REPO / "scratch" / "homebrew"
-QMP, FPS = "/tmp/hb_test_qmp.sock", "/tmp/hb_test_fp.sock"
+QMP, FPS, CIV = (f"/tmp/hb_test_{os.getpid()}_{n}.sock" for n in ("qmp", "fp", "civ"))     # runs can overlap
 
 TICK_MS = 0x20390a78                    # fw_tick_ms (hb/firmware.h)
 DIALOG_STATE = 0x2039c584
@@ -47,6 +49,7 @@ PICKER_TITLE = 0x2018fe24 + (0x63 - 0x13) * 24 + 8
 PICKER_TITLE_STOCK = 0x2035a4f0          # "PLAYER SET"
 CURRENT_SCREEN = 0x203de17f
 CURSOR = 0x20390222                     # u16, absolute row in the current settings list
+TX_STATUS = 0x203902d4                  # b7 transmit sequence on, b5 transmit request (fw_tx_status)
 QUICK_MENU = 0x203dca40                 # {u8 open; ...; u8 item[4] at +4, 0xff = none}
 QUICK_DEFAULT = 0x16                    # item ids: 0x14 Edit, 0x15 Clear, 0x16 Default
 SAVED_CURSOR = 0x203de4cc + 0x288 + 0x40 * 4    # the borrowed category's saved cursor
@@ -79,6 +82,12 @@ class Emu:
     def __init__(self, shots: Path):
         self.shots = shots
         self.fp = FrontPanel(FPS)
+        self._civ: Civ | None = None
+
+    def civ(self, *command: int) -> None:
+        self._civ = self._civ or Civ(CIV)
+        self._civ.cmd(*command)
+        self.settle(1.0)
 
     def read(self, addr: int, n: int) -> bytes:
         s = qmp_open(QMP)
@@ -256,6 +265,65 @@ def run_cube(emu: Emu, api: int, row: int) -> None:
     check(emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "back on the picker")
 
 
+def grab_ends(emu: Emu, api: int, limit: float) -> float | None:
+    """Seconds of firmware time until the app has let go of the input; None if it doesn't within limit."""
+    start = emu.word(TICK_MS)
+    while (passed := (emu.word(TICK_MS) - start & 0xffffffff) / 1000) < limit:
+        if emu.word(api + 12) == 0:
+            return passed
+        time.sleep(0.05)
+    return None
+
+
+def run_grab_safety(emu: Emu, api: int, row: int, mines_row: int) -> None:
+    """The app must let go of the touchscreen and keys whatever the touch panel says (a real radio of K9KJ's got stuck)."""
+    print("-- cube and minesweeper again: touch without a finger, long touch")
+    emu.touch(150, ROW_Y[row], 2.5)
+    check(emu.word(api + 12) == 1, "input grabbed")
+    emu.fp.raw("touch 456 24")                                  # the X...
+    emu.settle(0.15)
+    emu.fp._w(0x13, bytes([0]) + struct.pack(">2H", 9999, 9999))    # ...lifted: tag still 0, "no position"
+    took = grab_ends(emu, api, 1.5)
+    emu.fp.raw("release")
+    check(took is not None, "touch tag 0 at 9999/9999 counts as no finger: the app lets go of the keys")
+    emu.settle(1.0)
+
+    emu.touch(150, ROW_Y[mines_row], 2.5)
+    check(emu.word(api + 12) == 1, "minesweeper started, input grabbed")
+    emu.fp.raw("touch 470 5")                                   # a finger that stays, and the EXIT key
+    emu.press("EXIT", 0.0)
+    took = grab_ends(emu, api, 5.0)
+    emu.fp.raw("release")
+    check(took is not None and took > 1.0, f"finger never lifted: the app lets go after 2 s ({took})")
+    emu.settle(1.5)
+    check(emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "still on the picker")
+
+
+def run_transmit_key(emu: Emu, api: int, row: int) -> None:
+    """TRANSMIT must be able to end a transmission while an app has the keys. Leaves the radio on its main screen."""
+    def on_air() -> bool:
+        return bool(emu.read(TX_STATUS, 1)[0] & 0x80)
+
+    print("-- cube again: TRANSMIT key")
+    emu.touch(150, ROW_Y[row], 2.5)
+    emu.press("TRANSMIT")
+    check(emu.word(api + 12) == 1 and not on_air(), "TRANSMIT in the app while receiving: the app's key, no transmission")
+    emu.civ(0x1C, 0x00, 0x01)                                   # (transmitting closes the menus: an app can't be opened then)
+    check(emu.word(api + 12) == 1 and on_air(), "CI-V starts a transmission under the app")
+    emu.shot("grab-tx")
+    emu.fp.raw("touch 30 240")                                  # a finger on the screen must not matter
+    emu.press("TRANSMIT")
+    emu.fp.raw("release")
+    emu.settle(0.5)
+    check(not on_air(), "TRANSMIT in the app ends the transmission")
+    check(emu.word(api + 12) == 1, "  ...and the app is still there")
+    emu.press("TRANSMIT")
+    check(not on_air() and not emu.read(TX_STATUS, 1)[0] & 0x20, "TRANSMIT again doesn't start a new one")
+    emu.touch(456, 24, 2.5)
+    check(emu.word(api + 12) == 0 and not on_air(), "app gone, still receiving")
+    check(emu.read(CURRENT_SCREEN, 1)[0] == 0, "on the main screen")
+
+
 MINES_N, MINES_CELL, MINES_GRID = 10, 26, 6
 READY, PLAYING, WON, LOST = range(4)
 HIDDEN, DUG, FLAGGED = range(3)
@@ -363,6 +431,7 @@ def main() -> None:
     ap.add_argument("--paging", action="store_true",
                     help=r"the card has \homebrew\A01..A16.BIN, A06 = about-box, the rest "
                          "hello-gui: expect A01..A14, and page 2 row 2 to launch about-box")
+    ap.add_argument("--grab", action="store_true", help="only the touch and TRANSMIT key checks of the default run")
     ap.add_argument("--fw", default="142", choices=["142", "143"], help="the firmware version the flash image has")
     args = ap.parse_args()
     use_version(int(args.fw, 16))
@@ -371,10 +440,11 @@ def main() -> None:
     loader = nm(HERE / "build" / args.fw / "loader.elf")
     api = loader["g_api"]
 
-    for p in (QMP, FPS):
+    for p in (QMP, FPS, CIV):
         Path(p).unlink(missing_ok=True)
     proc = subprocess.Popen([
-        str(QEMU), "-M", "rz-a1h", "-display", "none", "-monitor", "none", "-serial", "none",
+        str(QEMU), "-M", "rz-a1h", "-display", "none", "-monitor", "none",
+        "-chardev", f"socket,id=civ,path={CIV},server=on,wait=off", "-serial", "chardev:civ",
         "-kernel", str(args.flash),
         "-global", f"rza1h-riic.image={REPO / 'qemu-machine' / 'riic2_eeprom.img'}",
         "-qmp", f"unix:{QMP},server,nowait",
@@ -442,6 +512,8 @@ def main() -> None:
                    [b"Homebrew SDK for the IC-7300", b"Apps live in \\homebrew"])
             emu.touch(448, 170)                 # page 3/4
             launch(emu, api, 2, "hello-gui", [b"Hello, world!"])
+        elif args.grab:
+            run_grab_safety(emu, api, labels.index(b"CUBE"), labels.index(b"MINES"))
         else:
             check(labels == [b"ABOUT", b"CUBE", b"HELLO", b"MINES"],
                   "lists ABOUT, CUBE, HELLO, MINES (sorted)")
@@ -450,6 +522,7 @@ def main() -> None:
                    [b"Homebrew SDK for the IC-7300", b"Apps live in \\homebrew"])
             run_cube(emu, api, 1)
             run_mines(emu, api, 3)
+            run_grab_safety(emu, api, 1, 3)
             launch(emu, api, 2, "hello-gui", [b"Hello, world!"])     # relaunch after the cube
 
         emu.press("EXIT", 2.0)                  # back out of the picker
@@ -463,10 +536,13 @@ def main() -> None:
 
         emu.touch(150, 55, 3.0)                 # Homebrew Apps again: picker reopens
         check(emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "picker reopens")
-        emu.press("EXIT", 1.5)
-        emu.press("EXIT")
-        emu.press("EXIT")
-        emu.press("EXIT", 1.5)
+        if labels == [b"ABOUT", b"CUBE", b"HELLO", b"MINES"]:
+            run_transmit_key(emu, api, 1)
+        else:
+            emu.press("EXIT", 1.5)
+            emu.press("EXIT")
+            emu.press("EXIT")
+            emu.press("EXIT", 1.5)
         emu.shot("4-main")
         check(emu.read(CURRENT_SCREEN, 1)[0] < 0x13, "back at the main screen")
         check(proc.poll() is None, "emulator still running")

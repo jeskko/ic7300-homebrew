@@ -19,7 +19,8 @@ void hb_touch_read(hb_touch *t);
 /* Front-panel keys: true while the key is held. Keys are bit indices into the front panel's
  * 40-bit key field (notes/front-panel-report.md, "Key-code table"). While the app has grabbed
  * input the radio ignores them; otherwise it reacts to them too. POWER is not readable. The
- * dials are never grabbed. */
+ * dials are never grabbed. TRANSMIT is an exception while the radio transmits: it then also works as
+ * usual, so that the user can end the transmission. */
 bool hb_key_down(int key);
 
 #define HB_KEY_TRANSMIT     0

@@ -44,7 +44,7 @@ and in this document are the 1.42 ones.
    has been left (below), then runs the resident app's `idle_hook`, if one is set.
 2. **Input grab**: `main_idle_loop`'s `bl ui_input_poll_tick` (`0x20052f24`) becomes
    `bl hb_input_hook`. The hook runs the stock function unless the app has set
-   `api->input_grab`.
+   `api->input_grab`. The TRANSMIT key still works then, if the radio is transmitting.
 3. **Menu row**: the same two data patches as `homebrew-apps-menu`. The SD CARD registry goes
    8 → 9 items, and a new catalog record's action is `hb_menu_action`. The list, label and
    record live in the image's confirmed-unused padding gap. The 14 catalog slots right after
@@ -235,9 +235,13 @@ python3 qemu-machine/tools/build_sdcard.py -o $D/sd_big.img --size-mb 128
 mmd -i $D/sd_big.img@@1M ::homebrew; mcopy -i $D/sd_big.img@@1M $D/BIG.BIN $D/TOOBIG.BIN ::homebrew/
 
 python3 sdk/loader/test_emu.py                                # scripted end-to-end test (--fw 143 for a 1.43 image)
-python3 sdk/loader/test_clock.py $D/flash.bin $D/clock         # the SDK's 32 MHz clock, hb_clock32 (not at the same time as the other)
+python3 sdk/loader/test_clock.py $D/flash.bin $D/clock         # the SDK's 32 MHz clock, hb_clock32
 python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bin --sd $D/sdcard.img
 ```
+
+The default scenario and `--grab` (only these checks) also cover the ways an app could lock the user out: a touch tag that
+stays 0 without a position, a finger that never lifts, and TRANSMIT during a transmission started over CI-V. All pass on 1.42 and 1.43
+(2026-12-31), and fail with the loader and SDK from before that day.
 
 Every scenario also presses QUICK on Save Form (offers Default), on Homebrew Apps and on each
 picker row (both offer nothing).
@@ -272,18 +276,22 @@ firmware leaves GR3 configured but set to "show the lower layer". So:
   flip happened at vsync. A 50 ms timeout covers the wait in case the bit never clears. Then the
   front and back buffers swap.
 - **`hb_gfx_close()`**, which also runs automatically when `main()` returns, puts GR3 back to
-  LOWER with its read off (the stock state). It keeps the input grab until the finger lifts.
+  LOWER with its read off (the stock state). It keeps the input grab until the finger lifts,
+  for 2 s at most.
 - There are two framebuffers, `HB_FB0/1` at `0x20710000` and `0x20750000` (ABI v3; they were
   at `0x20640000`/`0x20680000` in v2).
 - The drawing is software: clear, rectangle, line and filled triangle, all clipped.
 
 **Touch and keys.** `hb_touch_read()` reads the front-panel register file
 (`notes/front-panel-report.md`): tag `+0x13`, then X/Y big-endian at `+0x14/+0x16`, in
-calibrated pixels. `hb_key_down()` reads a key's bit from the same file
+calibrated pixels. Tag 0 means "touching", but X and Y at 9999 mean "no position", and the stock
+`touch_input_poll` then takes it as no touch; so does the SDK. `hb_key_down()` reads a key's bit from the same file
 (`+0x0d..+0x11`). While the app has grabbed input, `hb_input_hook` skips
 `ui_input_poll_tick`, which handles touch, the key scanner, auto-repeat and long-press. It also
 copies the live key bits into the scanner's latched shadow, so nothing held or released
-meanwhile becomes a press afterwards. The dials aren't grabbed: they're consumed elsewhere in
+meanwhile becomes a press afterwards. **TRANSMIT is the exception:** while the radio is on the air
+(CI-V, PTT, VOX), the hook calls the key's stock function, so the user can always end a transmission. In
+receive the key is only the app's and can't start one. The dials aren't grabbed: they're consumed elsewhere in
 `main_idle_loop`, and still tune the radio.
 
 **Time.** `hb_millis()` reads `g_rtos_tick_count` (`0x20390a78`), which the RTOS tick handler
@@ -301,8 +309,9 @@ still screenshots pixel-identical to the reference.
   emulator's whole-range marker sweep and a static trace (2026-09-25, `notes/memory-map.md`).
   It hasn't been tested on hardware. The dials still reach the radio
   while an app has input.
-- **Real hardware**: nothing here has run on the radio yet. The cache maintenance before
-  jumping into an app in particular is unverified (QEMU models no cache incoherency).
+- **Real hardware**: the author hasn't run any of this on a radio; others have
+  ([related-projects.md](../../notes/related-projects.md)). The cache maintenance before jumping into an app can't be tested
+  in QEMU, which models no cache incoherency. Its order (all cleans, `dsb`, then invalidate) was corrected on 2026-12-31.
 - **Coroutine stack vs. the RTOS**: while the app runs, the UI task's `sp` points into
   `0x2061xxxx`, outside the stack the kernel (Keil RTX) allocated for it. Preemption and IRQs during
   `main()` worked in every emulator run. This firmware has no stack overflow check: RTX's `rt_stk_check` is

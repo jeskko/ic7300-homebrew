@@ -8,7 +8,7 @@ and the corrections it needs did happen. About a minute.
 
     python3 sdk/loader/test_clock.py FLASH.bin SCRATCHDIR
 
-FLASH.bin has the loader (qemu-machine/tools/build_flash.py). Uses the same sockets as test_emu.py: not at the same time.
+FLASH.bin has the loader (qemu-machine/tools/build_flash.py).
 """
 import re
 import struct

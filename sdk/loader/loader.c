@@ -53,10 +53,12 @@ static int32_t g_read_actual;
  * (QEMU models no cache incoherency). */
 static void cache_sync(uint32_t start, uint32_t len)
 {
-    for (uint32_t a = start & ~31u; a < start + len; a += 32) {
+    for (uint32_t a = start & ~31u; a < start + len; a += 32)
         __asm__ volatile("mcr p15, 0, %0, c7, c11, 1" :: "r"(a) : "memory");   /* DCCMVAU */
+    /* All cleans must be complete first, or the I-cache could fetch the old bytes again. */
+    __asm__ volatile("dsb" ::: "memory");
+    for (uint32_t a = start & ~31u; a < start + len; a += 32)
         __asm__ volatile("mcr p15, 0, %0, c7, c5, 1" :: "r"(a) : "memory");    /* ICIMVAU */
-    }
     __asm__ volatile("mcr p15, 0, %0, c7, c5, 6\n\tdsb\n\tisb" :: "r"(0) : "memory");
 }
 
@@ -319,9 +321,15 @@ void hb_input_hook(void)
     }
     /* Grabbed: the firmware sees no touch or key activity. Keep the key scanner's shadow
      * equal to the live bits, so keys held or released meanwhile don't turn into presses
-     * once the grab ends. */
+     * once the grab ends.
+     * Except TRANSMIT while the radio is on the air (CI-V, PTT, VOX...): it must do what it always
+     * does, or the user couldn't end the transmission. In receive it stays the app's, so it can't
+     * start one. */
+    uint8_t before = fw_fp_latched[FW_FP_KEYS_FIRST];
     for (int k = FW_FP_KEYS_FIRST; k <= FW_FP_KEYS_LAST; k++)
         fw_fp_latched[k] = fw_fp_regs[k];
+    if (fw_fp_latched[FW_FP_KEYS_FIRST] & ~before & FW_FP_KEY_TRANSMIT && fw_tx_status & FW_TX_ON)
+        fw_transmit_key_command();
 }
 
 /* called ONLY from settings flags consumer 0x20041430, after its

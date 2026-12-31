@@ -11,7 +11,7 @@
  * An app that wants the touchscreen and keys to itself sets api->input_grab: the loader then
  * skips the firmware's own touch/key handling (ui_input_poll_tick) while keeping its key
  * shadow in sync, so nothing the app sees reaches the screen underneath. The dials are not
- * grabbed.
+ * grabbed, nor is the TRANSMIT key while the radio is transmitting.
  *
  * An app that wants the receiver's audio sets api->audio_hook (v4): the loader calls it with
  * every 36-sample block of DX_REC L -- the demodulated RX audio at 48 kHz, before AF gain

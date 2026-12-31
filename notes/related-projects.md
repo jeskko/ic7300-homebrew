@@ -37,11 +37,15 @@ Read on 2026-12-31, second search the same day (their README files, and the sour
 
 ## Found on real radios by projects built on this one
 
-- ✅ **Touch: a missing case in our SDK, not fixed here yet.** `hb_touch_read` (`sdk/runtime/input.c`) takes touch tag 0 as "finger down". The firmware's `touch_input_poll` (0x20064944) also takes coordinates 9999/9999 as no
-  touch. If the panel sends tag 0 with 9999, `hb_gfx_close` waits for ever with the keys grabbed. K9KJ's first build locked their radio's touch and buttons until its power was removed; this is their best explanation, not measured on the radio.
-  LA5VNA and walker6253 have the same fix. K9KJ also limits the wait to 2 s.
-- ✅ **TRANSMIT key hidden, not fixed here yet.** While an app has the keys, `hb_input_hook` hides the TRANSMIT key too, so it can't end a transmission that is already on. K9KJ lets it through while transmitting.
-- ✅ **Cache order, not fixed here yet.** `cache_sync` in `sdk/loader/loader.c` cleans and invalidates line by line without a `dsb` between; ARM wants all cleans finished first. No failure reported. K9KJ and Cristiano changed it.
+Three bugs in our SDK and loader, ✅ confirmed in our source and **fixed 2026-12-31** (own code, their findings). The first two were reproduced in the emulator, and `sdk/loader/test_emu.py` now checks them on 1.42 and 1.43:
+
+- **Touch lockout** (K9KJ, LA5VNA). `hb_touch_read` took touch tag 0 alone as "finger down". The firmware's `touch_input_poll` (0x20064944) takes 9999/9999 as no touch even then. If the panel sends that, `hb_gfx_close` waited
+  for ever with the keys grabbed. K9KJ's first build locked their radio's touch and buttons until its power was removed; this is their best explanation, not measured on the radio. The wait now also ends after 2 s.
+- **TRANSMIT key hidden** (K9KJ). While an app had the keys, TRANSMIT couldn't end a transmission started by CI-V, PTT or VOX. Ours now calls the key's stock function while the radio is on the air; K9KJ runs the whole stock key poll.
+- **Cache order** (K9KJ, Cristiano). `cache_sync` cleaned and invalidated line by line; ARM wants all cleans finished first. No failure reported, and the emulator can't show it.
+
+Apps must be **rebuilt** for the first fix; the other two are in the loader.
+
 - **A changed DSP program runs on a real radio** (LA5VNA, 2026-12-30/31, source read, not tested here): 1.42's DSP program plus a 112-byte stub at 0x118325a0, called from 0x1180b16c, gives the CPU the microphone during transmit. It is
   installed with the radio's own updater; the version text must change (3.11 → 3.13) or the updater skips it. Their 3.12 lost all microphone sound: two loads on one data path in the same packet. `dsp_check.py` now looks for such
   mistakes. One radio, one contact on 80 m. A power cut while the DSP is written, and going back to stock, are untested.
@@ -72,7 +76,6 @@ family, and their `docs/RX_CONTROL.md` finds many DSP command words equal to our
 
 ## To do from them
 
-- Take over the three fixes above (MIT, with credit).
 - A way back for our loader like JJ1BBY's: a key at switch-on that starts the other slot.
 - LA5VNA's `dsp_check.py` for any own DSP change, and their transmit interface (`hb/tx.h`).
 - Compare: their tuner model and tuner pin order, the 10 dB pad behind `NATT1`/`NATT2`, the caller of the CI-V transceive messages.

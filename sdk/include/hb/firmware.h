@@ -78,8 +78,14 @@ struct fw_dirent {                      /* 0x34 bytes */
 #define FW_FP_TOUCH_Y           0x16
 #define FW_FP_KEYS_FIRST        0x0d
 #define FW_FP_KEYS_LAST         0x11
+#define FW_FP_KEY_TRANSMIT      0x01    /* in the first key byte */
 /* Touch, keys, auto-repeat and long-press ticking, called once per main_idle_loop pass. */
 #define fw_ui_input_poll_tick   FW_FN(0x2002fca8, void, (void))
+/* The TRANSMIT key's action: inverts the transmit request, b5 of fw_tx_status (CI-V 1C 00 sets the
+ * same bit). b7 is on during the transmit sequence, whatever started it (tx_state_update, 0x20065820). */
+#define fw_transmit_key_command FW_FN(0x20030504, int, (void))
+#define fw_tx_status            (*(volatile uint8_t *)0x203902d4)
+#define FW_TX_ON                0x80
 /* Queue one 36-sample DX_REC L block (48 kHz int16) for qso_recorder_rx_audio_block; called by
  * ssif0_rx_pump_dx_rec (0x20060614) from the tick ISR. notes/dsp-protocol.md. */
 #define fw_ssif_rx0L_ring_push36 FW_FN(0x2005fb28, void, (const int16_t *block))
