@@ -187,6 +187,18 @@ The main CPU sends `ICOM3913S`, a start value, a type byte (99 = take any versio
 - **Over the header (SWD):** needs the radio opened, GND, SWDIO, SWCLK (pin 37, its pad not found yet) and reset. Works at once if read-out protection is off. ⚠ If it is on, **never let the tool "unlock" it: that erases the chip.** Read the option bytes first, nothing else.
 - Scripts: `scratch/ic9700-sub/` (not in git).
 
+### If the program in the chip is wiped
+
+Checked 2027-01-01 with E's loader and RAM program in the chip model and the J 1.50 main program in the emulator. All of it assumes that J's loader is E's.
+
+- **The main CPU can fill it again, as long as the loader is there** ✅. At every start the loader looks at the last word of flash (0x08007ffc); blank = it stays and waits for `ICOM3913S`. The program area was wiped and filled again over the link: flash as wanted, sum right, the program runs and reports.
+  That word is written last, so an unfinished fill counts as blank too: 34 fills broken off at random places, all 34 chips came back after another start, loader never changed.
+- **The radio still starts** with a wiped sub CPU ✅ (emulator): it shows the message that the sub CPU's version differs and the update should be done again, the program from the card runs and its apps open. J files have no sub CPU part, so stock can't repair it; an app would have to.
+- **The loader itself can be erased** ✅: record type 8 of the RAM program compares the first 8 KB with what is sent and **erases all of it if one byte differs**. Icom's updater always sends these records, and then writes the loader from the file (J 1.50, 0x2005e3a8–0x2005e594). A break in between leaves a chip without a loader.
+  So a restore tool must never send type 8, and an E file forced onto a J radio would also replace its loader if it is another one.
+- **Without a loader the main CPU can do nothing**: it has only the serial link and the reset line, not BOOT0 or SWD (N). Then the radio has to be opened: SWD, or ST's boot loader in ROM with CP302 closed to 3.3 V. Its serial port is on PA14/PA15 (from memory), which are the nets `SWCLK/STTXD` and `STRXD` (N); this fits CP302 being the factory's way in (I).
+- Order of the fill: loader dialogue and RAM program as above (this erases 0x08002000–0x08007fff), then records type 0 (address, 256 bytes) from 0x08002000 up, then type 1 (16-bit sum of all 32 KB, so it also tells whether the loader is E's).
+
 **What other projects have about it** (read 2027-01-01): OpenHamShack's icom-docs has the most: the same E part in every file and none in J, the loader's dialogue, `SCRES`, the link's timing, and that there is no command to read the chip. Its hypervisor runs the real E program in a model of the chip, which our test uses. It doesn't mention the erase before the RAM program starts, nor a way around it.
 JJ1BBY's emulator runs the IC-705's real sub CPU program, for the IC-9700 only a model inferred from the main program. open705 has its own sub CPU program for the IC-705. No copy of the J program was found anywhere, two web searches included.
 
@@ -198,7 +210,7 @@ Compared 2027-01-01, from the files only.
 - **The main CPU talks to it the same way in J and E** ✅ (1.50 and 1.60, `tools/fw_diff.py`): updater, loader protocol, link driver and the code that builds the frames differ only by moved addresses. J still contains the whole updater, though no J file gives it anything to send.
 - **Two differences around it:** the version text expected at switch-on (`2.10-J00` / `2.10-E00`), and what is done with the region diodes the sub CPU reports: E uses the four band-plan bits, J skips them.
 - **In the E sub CPU program** the version texts go only into the reports (three references); the only comparisons with a region letter are in the loader's version reader, which takes `A`, `E` and `J` alike. So loader and protocol were written for all regions.
-- **Likely, not proven** (I): the J program is the E program with another version text. Then J's loader is E's, the way in above would work, and an E image with the text changed to `2.10-J00` could serve as a replacement. Only reading the chip can show it.
+- **Likely, not proven** (I): the J program is the E program with another version text. Then J's loader is E's, the way in above would work, and an E image with the text changed to `2.10-J00` could serve as a replacement (the text it reports is the one at 0x08005360; the one at 0x08005378 isn't reported ✅). Only reading the chip can show it.
 
 ## Region diodes
 
