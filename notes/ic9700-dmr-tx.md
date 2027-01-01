@@ -11,7 +11,7 @@ S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I
 |---|---|
 | Microphone samples at the main CPU | there: `DX_MIC`, SSIF4 (O) |
 | Speech encoder (AMBE+2) | exists: [mbelib-neo](https://github.com/arancormonk/mbelib-neo) has one since October 2026, GPL, "on-air interoperability has not been verified". Load on the radio's CPU not known |
-| Call set-up, error correction, framing, waveform | **done on the PC**: [ic9700/dmr-tx](../ic9700/dmr-tx/README.md). 658 of 658 bursts the same as a real repeater's, all received by our receiver |
+| Call set-up, error correction, framing, waveform | **done on the PC**: [ic9700/dmr-tx](../ic9700/dmr-tx/README.md). 658 of 658 bursts the same as a real repeater's, a real handheld's voice calls built the same way, all received by our receiver |
 | Into the modulator | two ways, below |
 | Time slots | possible in principle, below |
 | Time of our slot | taken from the repeater's signal before the call. Same clock for both directions, so it stays in step for a call of a minute (I) |
@@ -36,7 +36,7 @@ S, with a model fitted to their numbers within 0.8 dB. Error in % of what a wron
 
 The same with a whole voice call of 13 s and our own receiver (`ic9700/dmr-tx/test/fm_path.py`; 666 speech frames):
 
-| | Bad bursts of 225 | Call data lost | Speech frames lost | Largest input, usual / most |
+| | Bad bursts of 226 | Call data lost | Speech frames lost | Largest input, usual / most |
 |---|---|---|---|---|
 | Not corrected | all | all | all | |
 | Corrected | 0 | 1 of 37 | 0 | 144 / 466 |
@@ -77,7 +77,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 ## Order of work
 
 1. **Done. On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
-   Next to it, with a HackRF and a handheld: record a voice call of the handheld, then play ours to it at lowest power. That tests the waveform without the IC-9700.
+   Next to it, with a HackRF and a handheld: play our call to the handheld at lowest power (a real handheld's voice calls are already compared, from an old recording). That tests the waveform without the IC-9700.
 2. **Stock firmware, dummy load, lowest power, second receiver recording IQ:** (a) D-STAR: do long runs of equal bits keep their deviation? That decides between A and B. (b) CW at 48 WPM with 2 ms rise time: shape of the edges, and what is left of the carrier in the gaps.
 3. Own app, same set-up: response of path A, its headroom, the three ways to switch the carrier.
 4. Bursts into the dummy load, decoded by another DMR receiver.

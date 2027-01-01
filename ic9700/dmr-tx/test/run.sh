@@ -34,7 +34,7 @@ for m in handheld direct repeater; do one $m & done; wait
 for m in handheld direct repeater; do
     log=$out/$m.log
     check "$m: speech bits coded as mbelib-neo does" "grep -q ' 0 bits coded otherwise' $log"
-    check "$m: 2 headers, 1 end, nothing bad" "grep -Eq 'headers 2 voice [0-9]+ end 1 .* bad 0 embedded [1-9][0-9]*/0' $log"
+    check "$m: 3 headers, 1 end, nothing bad" "grep -Eq 'headers 3 voice [0-9]+ end 1 .* bad 0 embedded [1-9][0-9]*/0' $log"
     check "$m: every speech frame received, none repaired" "grep -Eq 'voice: [1-9][0-9]* frames, 0 bits corrected, 0 frames repeated, 0 muted' $log && [ \$(grep -oP 'voice: \K[1-9][0-9]*(?= frames)' $log) = \$(grep -oP '^[0-9]+(?= speech)' $log) ]"
 done
 

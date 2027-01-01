@@ -113,8 +113,8 @@ int main(int c, char **v)
     clock_t spent = 0;
     for (int i = 0; i < 5; i++)
         send(0);
-    tx_header(&t, burst), send(burst);
-    tx_header(&t, burst), send(burst);
+    for (int i = 0; i < 3; i++)                                 /* three, as a real handheld does */
+        tx_header(&t, burst), send(burst);
     for (int more_in = 1; more_in || t.at; ) {
         for (int k = 0; k < 3; k++) {
             int16_t pcm[160] = { 0 };

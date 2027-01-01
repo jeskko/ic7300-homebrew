@@ -22,6 +22,7 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 | Check | Result |
 |---|---|
 | Our bursts against a real repeater's | 658 of 658 the same, bit for bit: headers, terminators, idle, voice A to F with the link control in them. The speech bits themselves are copied. First superframe left out, its call isn't known yet |
+| Against a real handheld's voice calls | 4 calls, 435 bursts, received weakly off the air in August 2026: 370 the same, in the others 80 bits differ in all, scattered as reception errors are. Such a call: 3 headers, superframes of 6 bursts, 1 terminator. Only the structure was looked at, the speech wasn't decoded |
 | Speech bits coded for the air | as mbelib-neo does it, 0 bits differ |
 | Call from a handheld, in direct mode, from a repeater | all received by `dmr-rx`, no bit to correct. Deviation 1.90 kHz and error 5 %, as for a real handheld |
 | Another decoder, independent of ours | repeater call: all link control right. Handheld call: only 14 of 27 found, one of them wrong; its clock drifts in the gaps. It doesn't know direct mode |
