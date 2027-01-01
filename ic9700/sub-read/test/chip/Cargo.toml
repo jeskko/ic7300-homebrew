@@ -1,0 +1,9 @@
+[package]
+name = "sub9700"
+version = "0.0.0"
+edition = "2021"
+[lib]
+crate-type = ["cdylib"]
+[profile.release]
+debug = 1
+[workspace]

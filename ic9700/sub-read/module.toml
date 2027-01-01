@@ -1,0 +1,32 @@
+[module]
+models = ["ic9700"]
+id = "io.github.jeskko.sub-read"
+name = "SUB READ"
+short = "SUBREAD"
+version = "0.1.0"
+authors = ["ic7300-homebrew contributors"]
+license = "MIT"
+description = "Reads the program of the sub CPU (IC311) out to the SD card, through the loader the radio's own updater uses. Writes nothing into the chip."
+sdk = ">=0.2.2, <0.3"
+
+[firmware]
+supports = ["9700-1.50-J"]
+
+[hooks]
+"ui.tick" = "on_tick"
+"touch.event" = "on_touch"
+
+[launcher]
+name = "SUB READ"
+entry = "on_launch"
+stop = "on_stop"
+order = 62
+modes = ["any"]
+
+[resources]
+code_bytes = 40960
+ram_bytes = 1024
+
+# no "tx": the app can't key the radio
+[permissions]
+list = ["heap", "thread", "libc", "log", "ui.draw", "ui.input", "radio.read", "sd"]

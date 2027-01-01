@@ -170,17 +170,25 @@ Reads the region diodes, power amplifier temperatures, paddle and transmit lines
 
 ### Reading the J program out of the chip
 
-J files carry no sub CPU program (all 20 local ones, 1.02 to 1.60: version field zeros, length 0; E150 is longer than J150 by exactly the 15,961 bytes of that part). So the only copy of `2.10-J00` is in the radio. Nothing of this has been tried on a radio; the addresses are from the E program `2.10-E00` (2027-01-01).
+J files carry no sub CPU program (all 20 local ones, 1.02 to 1.60: version field zeros, length 0; E150 is longer than J150 by exactly the 15,961 bytes of that part). So the only copy of `2.10-J00` is in the radio. **An app for it exists: [ic9700/sub-read](../ic9700/sub-read/README.md)**, tested in the emulator against the real E program, not yet on a radio; the addresses are from the E program `2.10-E00` (2027-01-01).
 
 **How the sub CPU is updated** ✅ (listing, and E's loader run in a Cortex-M0 simulator): the E part unpacks to a full 32 KB flash image and a 1,288-byte program for RAM. The loader sits in the first 8 KB, the program behind it from 0x08002000.
 The main CPU sends `ICOM3913S`, a start value, a type byte (99 = take any version), 8 characters of version, a 16-bit length, then the RAM program, scrambled. The loader stores it from 0x20000008 on, **erases 0x08002000–0x08007fff**, and only then starts it.
 
 - ⚠ **The regular way destroys what we want to read**: 14 pages were erased in the simulator before the RAM program's first instruction.
-- **A way before the erase** ✅ in the simulator: the loader doesn't check the length, and RAM is only 4 KB. Announce 0xffff bytes, let the data run over the stack, stop sending; the loader times out and returns into our code. Worked at all 65 stack depths tried, no erase, flash unchanged. Such a program can read the whole flash and the option bytes and send them over the same link; it isn't written yet.
-  Read-out protection doesn't stop it: the chip has started from its own flash (from memory of ST's manual).
-- **Open:** is the J chip's loader the same as E's? If not, the likely result is a hang until the next reset, with the program intact, because the erase comes only after a complete transfer. An app on the main CPU would have to drive the link (`SCIF3`) itself.
+- **A way before the erase** ✅ in the simulator: the loader doesn't check the length, and RAM is only 4 KB. Announce 0xffff bytes, let the data run over the stack, stop sending; the loader times out and returns into our code. Worked at all 65 stack depths tried, no erase, flash unchanged. Our program there sends the whole flash and the option bytes over the same link ✅ (emulator).
+  Uploads that break off never erased (1,490 tried), nor did a lost or doubled byte (400); one wrong bit did in 3 of 480, because the scrambling carries an error on through all that follows.
+  Read-out protection shouldn't stop it: the chip has started from its own flash (from memory of ST's manual).
+- **Open:** is the J chip's loader the same as E's? If not, the likely result is a hang until the next reset, with the program intact, because the erase comes only after a complete transfer.
+- **The main CPU's side, J 1.50** ✅ (listing and emulator; E's routines are 0x10 lower): link state byte 0x204b806e, 0 = idle; any value but 0, 1 and 2 keeps stock off the link. Settings wanted 0x204b806f and as sent last 0x204b80b6, 19 bytes each, only differences are sent; the sub CPU's 52 status bytes 0x204b8082.
+  The updater's routines: send a block 0x2005d928, receive a byte 0x2005dac0, pins as port or `SCIF3` 0x2005d7f8.
+- **Reset `SCRES` is `P5_10`** (ball B7, N), low = reset, with a pull-up and D171 from the main reset. Stock firmware leaves the pin an input and isn't seen driving it in a start-up in the emulator ✅. An app can: pull it low for 10 ms, then make it an input again.
+- **After a reset the program sleeps until it is sent `FB 01 FE`** ✅ (E program in the chip model): then it reports all 52 bytes. Before that it acknowledges frames but answers none. `FB 02 FE` starts the loader.
 - **Over the header (SWD):** needs the radio opened, GND, SWDIO, SWCLK (pin 37, its pad not found yet) and reset. Works at once if read-out protection is off. ⚠ If it is on, **never let the tool "unlock" it: that erases the chip.** Read the option bytes first, nothing else.
 - Scripts: `scratch/ic9700-sub/` (not in git).
+
+**What other projects have about it** (read 2027-01-01): OpenHamShack's icom-docs has the most: the same E part in every file and none in J, the loader's dialogue, `SCRES`, the link's timing, and that there is no command to read the chip. Its hypervisor runs the real E program in a model of the chip, which our test uses. It doesn't mention the erase before the RAM program starts, nor a way around it.
+JJ1BBY's emulator runs the IC-705's real sub CPU program, for the IC-9700 only a model inferred from the main program. open705 has its own sub CPU program for the IC-705. No copy of the J program was found anywhere, two web searches included.
 
 ### J against E
 

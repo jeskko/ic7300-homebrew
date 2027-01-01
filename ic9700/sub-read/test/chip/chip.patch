@@ -1,0 +1,165 @@
+--- pa/armv6m.rs	2027-01-01 21:57:48.806284985 +0200
++++ pb/armv6m.rs	2027-01-01 21:57:48.808336454 +0200
+@@ -1,7 +1,6 @@
+-//! Small, independent ARMv6-M interpreter. No host pointers in guest state.
+-//! Instruction encodings and exception frames: Arm DDI0419C / PM0215.
+-//! Cycles are scheduling units (one per instruction, not pipeline timings).
+-#![no_std]
++// Small, independent ARMv6-M interpreter. No host pointers in guest state.
++// Instruction encodings and exception frames: Arm DDI0419C / PM0215.
++// Cycles are scheduling units (one per instruction, not pipeline timings).
+ 
+ pub trait Bus {
+     fn read(&mut self, address: u32, size: u8) -> u32;
+--- pa/stm32f030.rs	2027-01-01 21:57:48.807392894 +0200
++++ pb/stm32f030.rs	2027-01-01 21:57:48.808385187 +0200
+@@ -1,6 +1,7 @@
+-//! Register-level STM32F030 companion. RM0360 / PM0215, with board pins
+-//! supplied by the IC-9700. Unknown accesses are retained as bounded evidence.
++// Register-level STM32F030 companion. RM0360 / PM0215, with board pins
++// supplied by the IC-9700. Unknown accesses are retained as bounded evidence.
+ use crate::armv6m::{Bus, Cpu};
++use crate::tx_guard;
+ 
+ pub const HZ: u64 = 48_000_000;
+ const GPIO: u32 = 0x48000000;
+@@ -17,12 +18,9 @@
+ #[cfg_attr(feature = "snapshot", snapshot(version = 1))]
+ pub struct Access { pub address: u32, pub reads: u32, pub writes: u32, pub last: u32, pub modelled: bool }
+ 
+-#[derive(Clone)]
+-#[cfg_attr(feature = "snapshot", derive(hv_core::snapshot::State))]
+-#[cfg_attr(feature = "snapshot", snapshot(version = 3))]
+ pub struct Hardware {
+     #[cfg_attr(feature = "snapshot", snapshot(binding))]
+-    rom: &'static [u8],
++    rom: &'static mut [u8],
+     pub ram: [u8; 4096],
+     pub ticks: u64,
+     pub epoch: u64,
+@@ -79,6 +77,7 @@
+     pub accesses_n: usize,
+     pub accesses_overflow: u32,
+     pub bad_memory: Option<u32>,
++    pub erased: u32, pub programmed: u32,
+     #[cfg_attr(feature = "snapshot", snapshot(binding))]
+     pub tx: tx_guard::GuestTxObserver,
+ }
+@@ -118,7 +117,7 @@
+         2 | if self.spi_n > 0 { 1 | (self.spi_n as u32).min(3) << 9 } else { 0 }
+           | if self.spi_ovr { 64 } else { 0 }
+     }
+-    pub fn new(rom: &'static [u8]) -> Self {
++    pub fn new(rom: &'static mut [u8]) -> Self {
+         Self { rom, ram: [0; 4096], ticks: 0, epoch: 0, gpio: [[0; 12]; 6],
+             inputs: [0xffff, 0xfffb, 0xffff, 0xffff, 0xffff, 0xffff],
+             dma: [0; 40], dma_initial: [0; 7], dma_index: [0; 7],
+@@ -131,7 +130,7 @@
+             adc_values: [512; 19], systick: [0; 4], systick_due: None, systick_flag: false,
+             nvic_enable: 0, nvic_pending: 0, priorities: [0; 32], sys_priorities: [0; 12],
+             sys_pending: 0, accesses: [Access::default(); 192], accesses_n: 0,
+-            accesses_overflow: 0, bad_memory: None, tx: tx_guard::GuestTxObserver::new() }
++            accesses_overflow: 0, bad_memory: None, erased: 0, programmed: 0, tx: tx_guard::GuestTxObserver::new() }
+     }
+     fn evidence(&mut self, address: u32, value: u32, write: bool, modelled: bool) {
+         let i = self.accesses[..self.accesses_n].iter().position(|a| a.address == address);
+@@ -194,8 +193,6 @@
+         if self.serial_n != 5 { if self.serial_n != 0 { self.bad_lo += 1; } self.serial_n = 0; return; }
+         self.serial_n = 0;
+         self.lo_records += 1;
+-        #[cfg(any(feature = "fpga-trace", feature = "subcpu-trace", feature = "i2c-trace", feature = "ohs-store-log"))]
+-        crate::control_trace::emit("sub-lo", &self.serial);
+         if self.lo_log_n < self.lo_log.len() { self.lo_log[self.lo_log_n] = self.serial; self.lo_log_n += 1; }
+         // Byte 0 bit 7 marks a TX-side LO record. The real SUB firmware does
+         // not retune the receiver on a TX LO record, so we count it and stop
+@@ -244,7 +241,7 @@
+         if self.spi_n == self.spi_rx.len() { self.spi_ovr = true; }
+         else { self.spi_rx[self.spi_n] = mosi; self.spi_n += 1; }
+         self.drain_spi(); self.epoch += 1;
+-        miso
++        if self.gpio[1][0] >> 8 & 3 == 2 { miso } else if self.gpio[1][5] & 16 != 0 { 0xff } else { 0 }
+     }
+     fn timer_schedule(&mut self, k: usize) {
+         self.timer_base[k] = self.ticks;
+@@ -397,6 +394,9 @@
+             0xe000ed0c => (0xfa050000, true),
+             0xe000ed14 => (0x200, true),
+             0x1ffff7ac => (1500, true),
++            0x40015800 => (0x10000444, true),
++            0x1ffff7cc => (0xffff0020, true),
++            0x1ffff800..=0x1ffff80c => ([0x00ff44bb, 0xff00ff00, 0xff00ff00, 0xff00ff00][index(0x1ffff800)], true),
+             _ => (0, false),
+         }
+     }
+@@ -476,7 +476,11 @@
+                 if i == 3 && value & (1 << 14) != 0 { self.usart = [0; 12]; self.usart_due = None; }
+                 if i == 3 && value & (1 << 9) != 0 { self.adc = [0; 17]; self.adc_due = None; }
+             },
+-            0x40022000..=0x40022024 => self.flash[index(0x40022000)] = value,
++            0x40022000..=0x40022024 => { let i = index(0x40022000);
++                if i == 3 { self.flash[3] &= !value; } else { self.flash[i] = value; }
++                if i == 4 && value & 0x42 == 0x42 { self.erased += 1;
++                    let p = (self.flash[5].wrapping_sub(0x08000000) & 0x7c00) as usize; self.rom[p..p + 1024].fill(0xff); self.flash[3] |= 0x20; self.flash[4] &= !0x40; }
++                if i == 4 && value & 0x44 == 0x44 { self.erased += 32; self.rom.fill(0xff); self.flash[3] |= 0x20; } }
+             0x40010000..=0x4001001c => self.syscfg[index(0x40010000)] = value,
+             EXTI..=0x40010414 => { let i = index(EXTI);
+                 if i == 5 { self.exti[5] &= !value; } else if i == 4 { self.exti[5] |= value; } else { self.exti[i] = value; } }
+@@ -516,13 +520,13 @@
+         }
+         let (value, modelled) = self.read_word(address & !3);
+         self.evidence(address & !3, value, false, modelled);
+-        crate::regcat::record(crate::regcat::Chip::Sub, self.ticks, address, size,
+-            (value >> ((address & 3) * 8)) & (u32::MAX >> ((4 - size) * 8)), false);
+         if !modelled { self.epoch += 1; }
+         if !modelled && address < 0x40000000 { self.bad_memory.get_or_insert(address); }
+         (value >> ((address & 3) * 8)) & (u32::MAX >> ((4 - size) * 8))
+     }
+     fn write(&mut self, address: u32, size: u8, value: u32) {
++        if let o @ 0..32768 = address.wrapping_sub(0x08000000) { self.programmed += 1;
++            for i in 0..size as usize { self.rom[o as usize + i] &= (value >> (i * 8)) as u8; } self.flash[3] |= 0x20; return; }
+         if let o @ 0..4096 = address.wrapping_sub(0x20000000) {
+             if o + size as u32 <= 4096 {
+                 for i in 0..size as usize { let b = (value >> (i * 8)) as u8;
+@@ -530,7 +534,6 @@
+                 return;
+             }
+         }
+-        crate::regcat::record(crate::regcat::Chip::Sub, self.ticks, address, size, value, true);
+         let aligned = address & !3;
+         let v = if size == 4 { value } else {
+             let shift = (address & 3) * 8; let mask = (u32::MAX >> ((4 - size) * 8)) << shift;
+@@ -556,23 +559,21 @@
+     }
+ }
+ 
+-#[derive(Clone)]
+-#[cfg_attr(feature = "snapshot", derive(hv_core::snapshot::State))]
+-#[cfg_attr(feature = "snapshot", snapshot(version = 2))]
+ pub struct Machine { pub cpu: Cpu, pub hw: Hardware, pub skipped: u64, pub foreground_pc: u32, idle: Option<Idle> }
+ #[derive(Clone)]
+ #[cfg_attr(feature = "snapshot", derive(hv_core::snapshot::State))]
+ #[cfg_attr(feature = "snapshot", snapshot(version = 1))]
+ struct Idle { cpu: Cpu, ram: [u8; 4096], epoch: u64, began: u64 }
+ impl Machine {
+-    pub fn new(rom: &'static [u8]) -> Self {
++    pub fn new(rom: &'static mut [u8]) -> Self {
+         let mut hw = Hardware::new(rom); let mut cpu = Cpu::new(); cpu.reset(&mut hw);
+         Self { cpu, hw, skipped: 0, foreground_pc: 0, idle: None }
+     }
+     /// Fresh CPU/SRAM/peripherals, preserving external stimuli and host-only
+     /// evidence. No firmware entry shortcuts or downstream reset are implied.
+     pub fn cold_reset(&mut self, ticks: u64) {
+-        let mut fresh = Self::new(self.hw.rom);
++        let rom = core::mem::replace(&mut self.hw.rom, &mut []);
++        let mut fresh = Self::new(rom);
+         fresh.hw.ticks = ticks;
+         fresh.hw.inputs = self.hw.inputs;
+         fresh.hw.adc_values = self.hw.adc_values;
+@@ -624,7 +625,6 @@
+                 let next = self.hw.next_tick().unwrap_or(ticks).min(ticks).max(self.hw.ticks + 1);
+                 self.skipped += next - self.hw.ticks; self.hw.advance(next);
+             } else {
+-                crate::regcat::instruction(crate::regcat::Chip::Sub, self.cpu.r[15]);
+                 self.cpu.step(&mut self.hw); self.hw.advance(self.hw.ticks + 1);
+             }
+         }
