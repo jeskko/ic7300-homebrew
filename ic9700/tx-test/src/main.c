@@ -9,12 +9,10 @@
  *              6 - 8      bit 4 again, with the CW rise time at its longest (+0x620 bits 24, 25 = 3, which is 8 ms)
  *   LEVEL  DV  the D-STAR DSP's command 12 30, first value (amplitude) and second (an offset?); stock 0x6000 and 0:
  *              2 - 4      0x7fff, 0      4 - 6  0x6000, 0x1000      6 - 8  0x3000, 0x4000
- *   KEY    FM  20 gaps of 30 ms in each part, every 60 ms; no sound:
- *              1 - 2.2    bit 4, as in GATE
- *              2.6 - 3.8  the gap in the FPGA's CW mode without a mark: +0x620 says CW, and back
- *              4.2 - 5.4  CW with a mark, 2 ms later no mark, 30 ms later the mark, 2 ms later FM again: the edges are CW's
- *              5.8 - 7    the same, with CW's +0x404 and bits 1 and 2 of +0x600 as well
- *              7.4 - 8.6  as 4.2, with a 1 kHz tone on the carrier
+ *   KEY    FM  20 gaps of 30 ms in each part, every 60 ms, made in the FPGA's CW mode: +0x620 says CW (mark on), 2 ms later no
+ *              mark, 30 ms later the mark again, and FM again this long after it (the FPGA stumbles there for 0.2 ms):
+ *              1 - 2.2    0.5 ms        2.6 - 3.8  1 ms        4.2 - 5.4  1.5 ms        5.8 - 7  2 ms
+ *              7.4 - 8.6  1.5 ms, with a 1 kHz tone on the carrier from 7.2 to 8.8
  *   SOUND  FM  own samples into DR_MOD, the FPGA's input for the main CPU's sound (48 kHz), everything else silent:
  *              1 - 2.5    many tones at once (tones.py), full scale of 16 bits / 4; 2.5 - 4 full scale; 4 - 5.5 times 4
  *              6 - 9      1 kHz small, with 30 Hz at 1/16, 1/4 and nearly all of 32 bits, 1 s each
@@ -40,13 +38,10 @@
 #define GATE        0x10u
 #define MARK        0x10000u
 #define SENDING     0x800000u
-#define QUIET       6u                                           /* microphone and analogue inputs off, as in CW */
 #define RISE        0x3000000u                                   /* in +0x620 */
 #define MODE        0xFF0000u
 #define CW          0x020000u
-#define CW_404      0x00100000u                                  /* what +0x404 has in CW and not in FM, and the other way round */
-#define FM_404      0x00008000u
-#define DMA4_STATUS (*(const volatile uint32_t *)0xE8200124u)    /* DR_MOD; bit 7 = which half is being sent */
+#define DMA4_STATUS (*(const volatile uint32_t *)0xE8200124u)    /* DR_MOD; bit 7 = which half is being sent, bit 6 = one is done and stock hasn't seen it */
 #define MOD_BUFFER  0x204ABD40u                                  /* two halves of 36 samples, 4 words each: w, 0, w, 0 */
 #define queue       ((void (*)(uint32_t value, uint32_t address))0x200FC584u)
 #define set_first   ((void (*)(uint32_t))0x2020D2C0u)            /* command 12 30, sent from the main loop */
@@ -63,15 +58,16 @@ enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLANS };
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t on, plan, state, now;                   /* now: ticks since the carrier came on */
-static uint32_t changed;                                         /* which words are ours at the moment: 1 = +0x600, 2 = +0x620, 4 = +0x404, 8 = +0x704 */
+static uint32_t changed;                                         /* which words are ours at the moment: 1 = +0x600, 2 = +0x620, 8 = +0x704 */
 static uint32_t last_gate, settle, waited;
 static uint32_t dsp_ours;                                        /* the values are ours */
 static uint16_t stock_first, stock_second;
 static uint32_t at, last_half;                                   /* DR_MOD: the next sample of our sound */
+static int32_t ours_first, ours_last;                            /* in the half we filled last */
 static uint32_t shown, started, epoch, touching;
 
 /* for the test and the screen */
-volatile uint32_t tx_switches, tx_dsp, tx_runs;
+volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost;
 
 /* ---- the FPGA, from the timer interrupt ---- */
 
@@ -95,8 +91,6 @@ NOFPU static void restore(void)                                  /* what stock s
         queue(SENT(0x600u), FPGA + 0x600u);
     if (changed & 2u)
         queue(SENT(0x620u), FPGA + 0x620u);
-    if (changed & 4u)
-        queue(SENT(0x404u), FPGA + 0x404u);
     if (changed & 8u)
         queue(SENT(0x704u), FPGA + 0x704u);
     if (changed)
@@ -135,28 +129,20 @@ NOFPU static void gate_plan(void)
 }
 
 /* The whole state the FPGA should have now, as bits; what differs from the last one is sent. */
-enum { NO_GATE = 1, AS_CW = 2, NO_MARK = 4, ALSO_404 = 8, NO_INPUT = 16, TONE = 32 };
+enum { AS_CW = 2, NO_MARK = 4, NO_INPUT = 16, TONE = 32 };
 
 NOFPU static uint32_t key_state(void)
 {
-    static const uint16_t from[5] = {1000, 2600, 4200, 5800, 7400};
-    uint32_t what = NO_INPUT;
+    static const struct { uint16_t from, lead; } part[5] = {{1000, 2}, {2600, 4}, {4200, 6}, {5800, 8}, {7400, 6}};     /* ms, ticks */
+    uint32_t what = NO_INPUT | (now >= MS(7200u) && now < MS(8800u) ? TONE : 0u);
     for (uint32_t i = 0; i < 5u; i++) {
-        if (i == 4u && now >= MS(7200u) && now < MS(8800u))
-            what |= TONE;
-        if (now < MS((uint32_t)from[i]) || now >= MS(from[i] + 1200u))
+        if (now < MS((uint32_t)part[i].from) || now >= MS(part[i].from + 1200u))
             continue;
-        const uint32_t t = (now - MS((uint32_t)from[i])) % MS(60u);
-        if (i == 0u)
-            what |= t < HALF ? NO_GATE : 0u;
-        else if (i == 1u)
-            what |= t < HALF ? AS_CW | NO_MARK : 0u;
-        else {
-            if (t < HALF + MS(4u))
-                what |= AS_CW | (i == 3u ? ALSO_404 : 0u);
-            if (t >= MS(2u) && t < HALF + MS(2u))
-                what |= NO_MARK;
-        }
+        const uint32_t t = (now - MS((uint32_t)part[i].from)) % MS(60u);
+        if (t < HALF + MS(2u) + part[i].lead)
+            what |= AS_CW;
+        if (t >= MS(2u) && t < HALF + MS(2u))
+            what |= NO_MARK;
     }
     return what;
 }
@@ -166,15 +152,9 @@ NOFPU static void key_plan(void)
     const uint32_t what = key_state(), diff = what ^ last_gate;
     if (!diff)
         return;
-    if (diff & (NO_GATE | AS_CW | NO_MARK | ALSO_404)) {
-        uint32_t w = SENT(0x600u) | MARK;                        /* the mark does nothing outside CW */
-        if (what & NO_GATE)
-            w &= ~GATE;
-        if (what & NO_MARK)
-            w &= ~MARK;
-        if (what & ALSO_404)
-            w |= QUIET;
-        queue(w, FPGA + 0x600u);
+    if (diff & (AS_CW | NO_MARK)) {
+        const uint32_t w = SENT(0x600u);                         /* the mark does nothing outside CW */
+        queue(what & NO_MARK ? w & ~MARK : w | MARK, FPGA + 0x600u);
         changed |= 1u;
         tx_switches++;
     }
@@ -182,11 +162,6 @@ NOFPU static void key_plan(void)
         const uint32_t w = SENT(0x620u);
         queue(what & AS_CW ? (w & ~(MODE | RISE)) | CW : w, FPGA + 0x620u);      /* rise time 2 ms */
         changed |= 2u;
-    }
-    if (diff & ALSO_404) {
-        const uint32_t w = SENT(0x404u);
-        queue(what & ALSO_404 ? (w & ~FM_404) | CW_404 : w, FPGA + 0x404u);
-        changed |= 4u;
     }
     if (diff & (NO_INPUT | TONE)) {
         queue(what & TONE ? 0x8000u : 0u, FPGA + 0x704u);        /* gains: byte 0 microphone, 1 DR_MOD, 2 analogue */
@@ -208,15 +183,23 @@ NOFPU static int32_t sound(uint32_t n)                           /* sample n of 
     return 0;
 }
 
-NOFPU static void fill(void)                                     /* stock has just filled this half with zeros, in this same interrupt */
+/* Stock fills a half with zeros when it sees "one is done", and clears that bit. It runs before us in the same interrupt, but the
+ * half can change in between. Then we have to wait for the next interrupt: what we write before stock has been there, it wipes out. */
+NOFPU static void fill(void)
 {
-    const uint32_t half = DMA4_STATUS & 0x80u ? 0u : 1u;
-    if (half == last_half)
+    const uint32_t status = DMA4_STATUS, half = status & 0x80u ? 0u : 1u;
+    if (status & 0x40u || half == last_half)
         return;
+    volatile int32_t *q = (volatile int32_t *)(MOD_BUFFER + half * 576u), *sent = (volatile int32_t *)(MOD_BUFFER + (half ^ 1u) * 576u);
+    if (last_half < 2u) {                                        /* is the half being sent now still as we left it? */
+        tx_halves++;
+        if (sent[0] != ours_first || sent[140] != ours_last)
+            tx_lost++;
+    }
     last_half = half;
-    volatile int32_t *q = (volatile int32_t *)(MOD_BUFFER + half * 576u);
     for (uint32_t i = 0; i < 36u; i++, at++)
         q[4u * i] = q[4u * i + 2u] = sound(at);
+    ours_first = q[0], ours_last = q[140];
     for (uint32_t a = (uint32_t)q; a < (uint32_t)q + 576u; a += 32u)
         __asm__ volatile("mcr p15, 0, %0, c7, c10, 1\n\tdmb" :: "r"(a) : "memory");
 }
@@ -253,6 +236,7 @@ NOFPU void on_time(void)
     if (s == ARMED) {
         now = last_gate = at = 0;
         last_half = 2;
+        tx_halves = tx_lost = 0;
         tx_runs++;
         state = RUNNING;
     }
@@ -360,9 +344,12 @@ NOFPU static void draw(void)
     p = put(num(put(b, "TIME "), now / MS(1000u)), ".");
     num(put(num(p, now / MS(100u) % 10u), "  SWITCHED "), tx_switches);
     line(2, b, IC_COL_TEXT);
-    p = num(put(b, "DSP "), swap(DSP_FIRST));
-    num(put(p, " / "), swap(DSP_SECOND));
-    line(3, b, dsp_ours ? IC_COL_ORANGE : IC_COL_TEXT);
+    if (plan < PLAN_KEY) {
+        p = num(put(b, "DSP "), swap(DSP_FIRST));
+        num(put(p, " / "), swap(DSP_SECOND));
+    } else
+        num(put(num(put(b, "SOUND "), tx_halves), "  LOST "), tx_lost);
+    line(3, b, dsp_ours ? IC_COL_ORANGE : plan >= PLAN_KEY && tx_lost ? IC_COL_WARN : IC_COL_TEXT);
     num(put(b, "RF POWER "), power);
     line(4, b, power ? IC_COL_WARN : IC_COL_TEXT);
     button(0, PLAN_Y, plan + 1u, plans[plan], IC_COL_TEXT);

@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **Version 0.1.0 (GATE and the old LEVEL) ran on a radio, 2027-01-01. Version 0.2.0 has run in the emulator only.**
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **GATE, LEVEL (0.1.0) and KEY (0.2.0) ran on a radio, 2027-01-01. Version 0.2.1 has run in the emulator only.**
 
 **The app can't key the radio.** It waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -16,15 +16,13 @@ Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how
 | LEVEL | 2 to 4 | first value of the D-STAR DSP's command `12 30`, the amplitude: 0x7fff (stock: 0x6000) |
 | | 4 to 6 | second value 0x1000 (stock: 0) |
 | | 6 to 8 | first 0x3000, second 0x4000 |
-| KEY | 1 to 2.2 | 20 gaps of 30 ms, one every 60 ms, with bit 4, as in GATE |
-| | 2.6 to 3.8 | the gap in the FPGA's CW mode without the CW mark |
-| | 4.2 to 5.4 | CW mode, 2 ms later the mark off, 30 ms later on, 2 ms later FM again, so that both edges are CW's |
-| | 5.8 to 7 | the same with the other words CW uses |
-| | 7.4 to 8.6 | as 4.2, with a 1 kHz tone on the carrier |
+| KEY | 1 to 2.2 | 20 gaps of 30 ms, one every 60 ms: the FPGA in CW mode, 2 ms later the CW mark off, 30 ms later on, and **0.5 ms** later FM again |
+| | 2.6 to 3.8, 4.2 to 5.4, 5.8 to 7 | the same with FM 1 ms, 1.5 ms and 2 ms after the mark |
+| | 7.4 to 8.6 | 1.5 ms again, with a 1 kHz tone on the carrier (7.2 to 8.8) |
 | SOUND | 1 to 2.5, 2.5 to 4, 4 to 5.5 | 69 tones at once, 20 Hz to 4.5 kHz ([tones.py](tones.py)), at 1/24, 1/6 and 2/3 of the 32-bit range |
 | | 6 to 7, 7 to 8, 8 to 9 | a small 1 kHz tone with 30 Hz below it at 1/16, 1/4 and 11/12 of the range |
 
-KEY and SOUND switch the microphone and the analogue inputs off for the time.
+KEY and SOUND switch the microphone and the analogue inputs off for the time. In both, the screen counts the blocks of sound (`SOUND`) and those that stock wrote over (`LOST`, must be 0).
 
 At the end, on STOP and when the app is closed, everything is as stock had it. None of it is stored; switching the radio off clears it too.
 
@@ -53,7 +51,7 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | GATE | 68 switches in each part, 30.0 ms ± 0.1 (the last one shorter), only the bit meant, each followed by its commit word |
 | LEVEL | the DSP is sent exactly the values of the table, and stock's at the end |
 | KEY | 100 periods in five parts, each word at its time, followed by its commit word |
-| SOUND | every sample at the `DR_MOD` output is the one meant, silence before, between and after |
+| SOUND | every sample at the `DR_MOD` output is the one meant, silence before, between and after; the same when the buffer's half always changes at the worst moment (`late`; 0.2.0 was silent then) |
 | The transmission ends while we switch, at 8 points | no carrier after stock has closed it |
 | STOP, or closed from the menu, while we switch | stock's carrier is back at once |
 | Armed without a transmission | nothing is sent; off after 3 minutes |
@@ -68,6 +66,8 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | Bit 16, rise time | no effect in DV |
 | First value | the amplitude: 0x3000 instead of 0x6000 halves the deviation, 1092 to 551 Hz, at once |
 | Third value | no effect (its plans are gone in 0.2.0) |
+
+**KEY of 0.2.0** (gaps by bit 4, by CW mode without and with the mark): CW's edges work in FM, 1.2 ms off and 2.0 ms on, with a jump of 0.1 to 0.2 ms where FM comes back. The tone was missing, most likely because of the fault fixed in 0.2.1.
 
 Everything was back to stock afterwards. What it means: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
 

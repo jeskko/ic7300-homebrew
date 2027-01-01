@@ -5,7 +5,7 @@ Desk study, PC chain and two measurements on a real IC-9700, 2027-01-01. The IC-
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
 
-**Short answer:** probably yes, with two things to solve: the D-STAR input has too little deviation for DMR as it is, and the carrier comes on too slowly in DV (both M). The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but reaches 1.45 kHz where DMR needs 3.2 (the limit itself is a conclusion, not measured), and needs an own program in the D-STAR DSP. So the sound path (A) leads now; it needs the main CPU only. An app on the main CPU can switch the carrier completely and to 0.2 ms, in CW by the keying bit, in DV by bit 4 of the same word. In DV it takes 17 ms to come up to full level again.
+**Short answer:** probably yes, with two things to solve: the D-STAR input has too little deviation for DMR as it is, and the carrier comes on too slowly in DV (both M). The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but reaches 1.45 kHz where DMR needs 3.2 (the limit itself is a conclusion, not measured), and needs an own program in the D-STAR DSP. So the sound path (A) leads now; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
 
 | Piece | State |
 |---|---|
@@ -52,7 +52,7 @@ More input than in the table above: a receiver takes the centre frequency from t
 **How an app gets its samples in (J 1.50, code; every sample checked in the emulator ✅):**
 
 - `DR_MOD` is SSIF0, DMA channel 4, buffer 0x204abd40: two halves of 576 bytes, each 36 samples (0.75 ms at 48 kHz) of four 32-bit words `w, 0, w, 0`. Status 0xe8200124 bit 7 tells which half is being sent; the other one is free.
-- The stock function that fills it (0x200e6f20) runs in the same timer interrupt as the `if.rx` hook of ic_cfw_apps, just before it. So a hook writes its 36 samples over stock's, cleans the cache, and nothing else has to be changed.
+- The stock function that fills it (0x200e6f20) runs in the same timer interrupt as the `if.rx` hook of ic_cfw_apps, just before it. So a hook writes its 36 samples over stock's and cleans the cache. **But only after stock has been there:** stock fills a half when status bit 6 ("one is done") is set, and clears the bit. If the half changes between stock's look and ours, we must wait for the next interrupt, or stock's zeros come on top.
 - Stock's source is byte 0x204107c1: 0 silence, 1 the voice memory (16 kHz), 2 LAN (48 kHz, factor 10922, so full 16-bit sound is 1/6 of the 32-bit range).
 - Gains in FPGA word `+0x704`: byte 0 microphone, 1 `DR_MOD` (stock plays the voice memory with 0x80), 2 analogue inputs. 0x8000 = our samples only.
 
@@ -142,8 +142,21 @@ All words the main CPU sends to the FPGA in a transmission, compared for FM, DV,
 
 - Nothing is sent during the climb, and no word holds a time for it but the CW rise time, which does nothing in DV (M). So the ramp is the FPGA's own (I).
 - CW is fast because it doesn't use the gate at all: the gate stays open and the keying bit switches inside it (✅ for the words, I for the FPGA).
-- **Idea:** send the burst in FM or DV, and change only the mode in `+0x620` to CW around the gap, with the keying bit off in it. Then the edges should be CW's 1.3 and 1.6 ms. Whether the FPGA changes its mode without a jump in level, frequency or phase is not known.
-  TX TEST's plan KEY tries it in four ways (built, works in the emulator, not sent yet).
+- **Way round it:** send the burst in FM, and change only the mode in `+0x620` to CW around the gap, with the keying bit off in it. The edges are then CW's.
+
+### CW's edges in FM (M, TX TEST 0.2.0, plan KEY, FM, 20 gaps of 30 ms in each part)
+
+| How the gap is made | Off, 90 to 10 % | On, 10 to 90 % | Level right after | Full level after |
+|---|---|---|---|---|
+| Bit 4, FM all the time | 2.8 ms | 12.3 ms | climbs from nothing | 12 ms |
+| CW mode without the keying bit, and straight back to FM | 1.24 ms | 0.08 ms, a step with a spike of 1.75 times full level | 64 % | 20 ms |
+| **CW mode, keying bit off and on again, FM 2 ms later** | **1.24 ms** | **2.0 ms** | 68 % | 20 ms |
+| The same with CW's `+0x404` and bits 1 and 2 of `+0x600` | 1.24 ms | 2.0 ms | 68 % | 20 ms |
+
+- **So it works:** edges nearly as in CW, nothing left in the gaps (-42.5 dB, the receiver's noise), each edge within 0.04 ms, the carrier's frequency the same before and after within 1 Hz.
+- **The jump:** going back to FM, the level drops to nothing for about 0.1 to 0.2 ms, 2 ms after the edge. 25 kHz beside the channel the worst millisecond is then -32 dB instead of -38 dB (the HackRF's own noise). It belongs in the rise, before the first symbol; how early FM can come back is the next plan's question.
+- **The climb of 3.3 dB over 17 ms stays.** CW has the same. It looks like the power control (I). A receiver for frequency only doesn't mind.
+- **The 1 kHz tone of the last part wasn't there** (below 1 Hz). Most likely a fault of the app: it could write its samples just before stock wiped the buffer. Forced in the emulator, the same silence ✅; fixed in 0.2.1. Whether the radio then sends them is open.
 
 ## Patent
 
@@ -156,7 +169,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **Next: TX TEST 0.2.0, three transmissions of 10 s into the dummy load.** KEY: does the CW mode give fast edges in FM. SOUND: filter and headroom of A. LEVEL: the ceiling of B for certain, with amplitude 0x7fff and the second value, presumably an offset in the samples' own unit. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+4. **KEY done: CW's edges work in FM.** **Next, TX TEST 0.2.1:** KEY again: how early FM can come back, and the tone. SOUND: filter and headroom of A. LEVEL: the ceiling of B for certain, with amplitude 0x7fff and the second value, presumably an offset in the samples' own unit. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 

@@ -87,25 +87,27 @@ def level_case(name):
 
 
 def key_case(name):
-    """parts 1 (slow), 3 and 5 (fast) follow, 2 does nothing, 4 is 600 Hz off in the CW mode"""
+    """gaps with a dropout of 0.2 ms where FM comes back; none in the third part, no gaps at all in the fourth"""
     n = 10 * FS
     a, f, t = np.ones(n), np.full(n, 300.), np.arange(n) / FS * 1e3
-    for start, off, on, e0, e1 in ((1000, 3.5, 15, 0, 30), (4200, 1.25, 1.6, 2, 32), (5800, 1.25, 1.6, 2, 32), (7400, 1.25, 1.6, 2, 32)):
+    for start, lead in ((1000, .5), (2600, 1), (4200, 1.5), (7400, 1.5)):
         for i in range(20):
-            s, e = start + 60 * i + e0, start + 60 * i + e1
+            s, e = start + 60 * i + 2, start + 60 * i + 32
             k = slice(int((s - 10) * 96), int((e + 25) * 96))
-            a[k] *= np.clip(np.maximum(1 - (t[k] - s) / off, (t[k] - e) / on), 0, 1)
-            if start == 5800:
-                f[int((s - 2) * 96):int((e + 2) * 96)] += 600
+            a[k] *= np.clip(np.maximum(1 - (t[k] - s) / 1.25, (t[k] - e) / 1.6), 0, 1)
+            if start != 4200:
+                a[int((e + lead + 1) * 96):int((e + lead + 1.2) * 96)] = .1
+    a = np.r_[a[22 * 96:], np.ones(22 * 96)]                                             # the app's clock started 22 ms before the carrier
     k = slice(7200 * 96, 8800 * 96)
     f[k] += 700 * np.sin(2 * np.pi * t[k])
+    f = np.r_[f[22 * 96:], np.full(22 * 96, 300.)]
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
         p = Path(d, "x.cs8")
         signal(p, a, f)
         one, two, three, four, five = ra.key(p).values()
-    good = bool(one) and not two and all(abs(o["rise"] - 1.28) < .2 and abs(o["fall"] - 1) < .2 and o["left"] < -30 for o in (three, four, five))
-    good = good and abs(one["rise"] - 12) < .8 and abs(one["fall"] - 2.8) < .3 and abs(three["early"]) < 30 and abs(four["early"] - 600) < 60 and abs(four["before"] - 600) < 60 and abs(four["later"]) < 10
-    return good and abs(five["tone"] / 700 - 1) < .03 and abs(five["steady"] / 700 - 1) < .03, name, said.getvalue()
+    good = not four and all(o and abs(o["rise"] - 1.28) < .4 and abs(o["fall"] - 1) < .2 and o["left"] < -30 and abs(o["off"][0]) < .5 for o in (one, two, three, five))
+    good = good and all(o["low"] < .2 and abs(o["short"] - .2) < .06 for o in (two, five)) and three["low"] > .35 and three["short"] < .03
+    return good and abs(three["later"]) < 10 and abs(five["tone"] / 700 - 1) < .03 and abs(five["steady"] / 700 - 1) < .03, name, said.getvalue()
 
 
 def sound_case(name):
@@ -141,7 +143,7 @@ def main():
     cases = [(gate_case, "all three follow, the third with 8 ms", (True,) * 3, (3.6, 1.6, 8), (3.6, 1.6, 8), .4, .05),
              (gate_case, "bit 16 does nothing, switching uneven by 0.5 ms", (True, False, True), (1.6, 1, 3.6), (3.6, 1, 3.6), 1.2, .5),
              (gate_case, "nothing follows", (False,) * 3, (1, 1, 1), (1, 1, 1), 0, 0),
-             (level_case, "deviation and centre in steps"), (key_case, "KEY: slow, nothing, fast, fast with another frequency, with a tone"),
+             (level_case, "deviation and centre in steps"), (key_case, "KEY: dropouts where FM comes back, one part without, one that does nothing, a tone"),
              (sound_case, "SOUND: a known filter comes back")]
     with ProcessPoolExecutor(4) as pool:
         done = [f.result() for f in [pool.submit(*c) for c in cases]]

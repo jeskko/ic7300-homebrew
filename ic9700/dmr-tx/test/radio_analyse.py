@@ -5,7 +5,7 @@
     test/radio_analyse.py cw    scratch/dmr-tx/radio/cw.cs8         edges of the dots, level during a dot, carrier left in the gaps
     test/radio_analyse.py gate  scratch/dmr-tx/radio/dstar-gate.cs8     does the carrier follow ../../tx-test's plan GATE: edges, timing, gaps
     test/radio_analyse.py level scratch/dmr-tx/radio/dstar-level.cs8    deviation and centre over time, for its plan LEVEL
-    test/radio_analyse.py key   scratch/dmr-tx/radio/fm-key.cs8     the same as gate for its plan KEY, and the frequency and tone around the gaps
+    test/radio_analyse.py key   scratch/dmr-tx/radio/fm-key.cs8     the same as gate for its plan KEY (0.2.1), and the jump where FM comes back
     test/radio_analyse.py sound scratch/dmr-tx/radio/fm-sound.cs8   its plan SOUND: response of the FM path from DR_MOD, what is left of 30 Hz
 
 Only bits as they are on the air are looked at; no header, data or speech is decoded."""
@@ -121,6 +121,9 @@ def edges(a, first, name, start, count, expect=(0, 30), fs=96000):
     turn = np.flatnonzero(np.diff((p[clear] > .5).astype(int)))
     mid = np.array([(clear[i] + clear[i + 1]) // 2 if clear[i + 1] - clear[i] < 2 else clear[i] + int(np.median(np.flatnonzero(np.diff(np.sign(p[clear[i]:clear[i + 1] + 1] - .5))))) for i in turn], int)
     falls = p[clear[turn]] > .5
+    short = np.flatnonzero(falls[:-1] & (np.diff(mid) < 5 * fs // 1000)) if len(mid) > 1 else []
+    keep = np.setdiff1d(np.arange(len(mid)), [k for i in short for k in (i, i + 1)])     # dropouts within the carrier aren't gaps
+    mid, falls = mid[keep], falls[keep]
     up, dn = mid[~falls], mid[falls]
     if len(up) < least or len(dn) < least:
         print(f"{name}: the carrier doesn't follow ({len(dn)} gaps; level {np.percentile(p, 1):.2f} to {np.percentile(p, 99):.2f})")
@@ -156,23 +159,35 @@ def gate(path):
 
 
 def key(path):
-    """as gate, and the carrier's frequency right after going on against later: another mode may put it elsewhere. Last part: the tone"""
+    """as gate, for gaps in the FPGA's CW mode; where FM comes back: how far and how long the level jumps, and the tone of the last part"""
     fs, out = 96000, {}
     a, first, last = envelope(path, fs)
-    z = np.convolve(load(path, RATE // fs), sg.firwin(97, 12000, fs=fs), "same")
     print(f"carrier for {(last - first) / fs:.2f} s")
+    after = first + int(.8 * fs)                                                         # the app's clock starts before the carrier, in FM by about 20 ms
+    first = after + np.argmax(a[after:] < .5) - int(1.002 * fs)
+    raw = load(path, RATE // fs)
+    z = np.convolve(raw, sg.firwin(97, 12000, fs=fs), "same")
+    wide = np.abs(np.convolve(load(path, 6), sg.firwin(21, 60000, fs=480000), "same"))  # 48 points per 0.1 ms
+    wide /= np.median(wide[(first + int(.3 * fs)) * 5:(first + int(.9 * fs)) * 5])
     turn = z[1:] * np.conj(z[:-1])
     hz = lambda at, lo, hi: np.angle(sum(turn[i + int(lo * 96):i + int(hi * 96)].sum() for i in at)) * fs / 2 / np.pi
     whole = hz([first + int(.3 * fs)], 0, 600)
     f = np.convolve(np.angle(turn * np.exp(-2j * np.pi * whole / fs)) * fs / 2 / np.pi, sg.firwin(193, [700, 1300], fs=fs, pass_zero=False), "same")
-    for name, start, expect in (("bit 4", 1., (0, 30)), ("CW mode, no mark", 2.6, (0, 30)), ("CW mode and mark", 4.2, (2, 32)), ("and CW's other words", 5.8, (2, 32)), ("CW mode and mark, with a tone", 7.4, (2, 32))):
-        o, dn, up = edges(a, first, name, start, 20, expect)
+    for name, start, lead in (("FM 0.5 ms after the mark", 1., .5), ("1 ms", 2.6, 1.), ("1.5 ms", 4.2, 1.5), ("2 ms", 5.8, 2.), ("1.5 ms, with a tone", 7.4, 1.5)):
+        o, dn, up = edges(a, first, name, start, 20, (2, 32))
         out[name] = o
         if not o:
             continue
+        low, high, short = [], [], []
+        for u in up:
+            w = wide[(u - 96) * 5:(u + 480) * 5]                                         # 1 ms before half level to 5 ms after
+            w = w[np.argmax(w > .4):]
+            low.append(w[:1440].min()), high.append(w[:1440].max()), short.append((w[:1440] < .4).sum() / 480)
+        o["low"], o["high"], o["short"] = np.median(low), np.median(high), np.median(short)
+        print(f"    in the 3 ms after 0.4 of the level: lowest {o['low']:.2f}, highest {o['high']:.2f}, below 0.4 for {o['short']:.2f} ms")
         if start < 7:
-            o["early"], o["later"], o["before"] = hz(up, 0, 1) - whole, hz(up, 8, 24) - whole, hz(dn, -1.5, -.5) - whole
-            print(f"    frequency against the steady carrier: first ms {o['early']:+.0f} Hz, 8 to 24 ms {o['later']:+.0f} Hz, last ms before the gap {o['before']:+.0f} Hz")
+            o["later"] = hz(up, 8, 24) - whole
+            print(f"    frequency 8 to 24 ms after going on, against the steady carrier: {o['later']:+.0f} Hz")
         else:
             t = np.arange(960)                                                           # 10 ms, ten periods
             size = lambda at: 2 * abs(np.mean(f[at:at + 960] * np.exp(-2j * np.pi * 1000 * t / fs)))

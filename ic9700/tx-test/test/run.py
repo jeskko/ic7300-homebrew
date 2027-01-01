@@ -6,6 +6,7 @@ from pathlib import Path
 
 import numpy as np
 import unicorn as U
+from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC
 from PIL import Image
 
 from emu_unicorn import radio
@@ -22,6 +23,7 @@ STATES = ("off", "armed", "running", "done", "refused")
 SENDING, GATE, MARK, RISE = 0x800000, 0x10, 0x10000, 0x3000000
 STOCK = (0x6000, 0)
 PLAN, ARM = (418, 210), (418, 246)
+STOCK_FILLS = 0x200E6F20                                 # the function that fills DR_MOD
 
 
 def symbols(elf):
@@ -213,28 +215,46 @@ def key():
     r.ptt(0)
     r.run(.8)
     t0 = onair(r)
-    fm, cw, fm4, cw4 = 0x01800010, 0x020003, 0x8200, 0x100200
-    want = {1.0: [(0, 0x600, fm & ~GATE | MARK), (30, 0x600, fm | MARK)],
-            2.6: [(0, 0x600, fm), (0, 0x620, "cw"), (30, 0x600, fm | MARK), (30, 0x620, "fm")],
-            4.2: [(0, 0x600, fm | MARK), (0, 0x620, "cw"), (2, 0x600, fm), (32, 0x600, fm | MARK), (34, 0x600, fm | MARK), (34, 0x620, "fm")],
-            5.8: [(0, 0x600, fm | MARK | 6), (0, 0x620, "cw"), (0, 0x404, cw4), (2, 0x600, fm | 6), (32, 0x600, fm | MARK | 6), (34, 0x600, fm | MARK), (34, 0x620, "fm"), (34, 0x404, fm4)]}
-    want[7.4] = want[4.2]
+    fm = 0x01800010
+    want = {at: [(0, 0x600, fm | MARK), (0, 0x620, "cw"), (2, 0x600, fm), (32, 0x600, fm | MARK), (32 + lead, 0x600, fm | MARK), (32 + lead, 0x620, "fm")]
+            for at, lead in ((1., .5), (2.6, 1), (4.2, 1.5), (5.8, 2), (7.4, 1.5))}
     mode = lambda a, v: v if a != 0x620 else {0x02: "cw", 0x0C: "fm"}.get(v >> 16 & 0xFF) if not (v & RISE and v >> 16 & 0xFF == 2) else "slow"
     for start_, w in want.items():
         good = []
         for i in range(20):
             p = start_ + .06 * i
-            got = [((t - t0 - p) * 1e3, a, mode(a, v)) for t, a, v in r.log if a in (0x404, 0x600, 0x620) and p - .001 < t - t0 < p + .059]
-            good.append(len(got) == len(w) and all(g[1:] == x[1:] and abs(g[0] - x[0]) < .5 for g, x in zip(got, w)))
+            got = [((t - t0 - p) * 1e3, a, mode(a, v)) for t, a, v in r.log if a in (0x404, 0x600, 0x620) and p - .0005 < t - t0 < p + .059]
+            good.append(len(got) == len(w) and all(g[1:] == x[1:] and abs(g[0] - x[0]) < .5 and abs(g[0] - got[0][0] - x[0]) < .1 for g, x in zip(got, w)))
         check(f"part at {start_} s: {sum(good)} of 20 periods as planned", all(good))
+        if not all(good):
+            print("     the last one:", [(round(g[0], 2), hex(g[1]), g[2]) for g in got], "expected", w)
     check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x404, 0x600, 0x620, 0x704)]))
     gains = [(round(t - t0, 2), hex(v)) for t, v in r.words(0x704) if t > t0 - .001]
     check(f"gains: {gains}", [v for _, v in gains][:3] == ["0x0", "0x8000", "0x0"] and abs(gains[1][0] - 7.2) < .01 and abs(gains[2][0] - 8.8) < .01)
-    check("stock's words again at the end", r.words(0x404)[-1][1] == fm4)
+    check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 11000 and r.app("tx_lost") == 0)
     let_go(r)
 
 
-def sound():
+def squeeze(r):
+    """From now on DR_MOD's half changes right after stock has looked, before the app does: stock misses each change once and fills
+    the half 0.25 ms later. By itself the emulator moves its DMA on only between pieces of code, a radio doesn't wait."""
+    missed = [0, False]
+
+    def look(uc, at, size, _):
+        if r.read(0xE8200124) & 0x40 and not missed[1]:  # "a half is done", and stock hasn't seen it yet
+            missed[:] = missed[0] + 1, True
+            uc.reg_write(UC_ARM_REG_PC, uc.reg_read(UC_ARM_REG_LR))
+        else:
+            missed[1] = False
+    r.uc.hook_add(U.UC_HOOK_CODE, look, None, STOCK_FILLS, STOCK_FILLS)
+    return missed
+
+
+def late():
+    sound(True)
+
+
+def sound(late=False):
     """DR_MOD, sample by sample, against the same sounds made here"""
     sys.path.insert(0, str(WORK / "ic_cfw_apps/mods/tx-test"))
     import tones
@@ -243,10 +263,13 @@ def sound():
     r.ptt(1)
     r.b.ssif.sink_limit = 96000 * 12
     r.b.ssif.sinks[0].clear()
+    squeezed = squeeze(r) if late else None
     r.run(9.6)
     x = np.array(r.b.ssif.sinks[0])[:, 0]                # 4 words per sample: w, 0, w, 0
     r.ptt(0)
     r.run(.8)
+    if late:
+        check(f"the half changed between stock and us {squeezed[0]} times", squeezed[0] > 9000)
     check(f"{len(x)} samples, {x.min() / 2 ** 23:+.2f} to {x.max() / 2 ** 23:+.2f} of full scale", len(x) > 440000)
     on = np.flatnonzero(x)[0]
     n = np.arange(0, len(x) - on)
@@ -261,6 +284,7 @@ def sound():
         check(f"{name}: every sample right", best is not None and (make(k + best) >> 8 == got).all())
     check("silent before, between and after", not x[:on].any() and not x[on + int(4.55 * 48000):on + int(4.95 * 48000)].any() and not x[on + int(8.05 * 48000):].any())
     check("the carrier is left alone", r.app("tx_switches") == 0)
+    check(f"the app's own count: {r.app('tx_halves')} halves, {r.app('tx_lost')} lost", r.app("tx_halves") > 12000 and r.app("tx_lost") == 0)
     check(f"gains {[hex(v) for _, v in r.words(0x704)]}", 0x8000 in [v for _, v in r.words(0x704)])
     let_go(r)
 
