@@ -19,7 +19,7 @@
 #include "stub.h"
 
 #define APP_NAME    "subread"
-#define VERSION     "0.3.0"
+#define VERSION     "0.4.0"
 #define SECOND      "READ"
 #define FLASH       32768u
 #define INFO        32u
@@ -37,7 +37,7 @@
 #define SEEN        6000u
 
 enum {                                           /* why it ended */
-    FINE, CHECKED, STOPPED, NO_MEMORY, NO_CARD, TRANSMITS, LINK_BUSY, NO_LOADER, OTHER_ANSWER, NOT_SENT, NO_STUB, LOST, DIFFERS, NOT_SAVED
+    FINE, CHECKED, STOPPED, NO_MEMORY, NO_CARD, TRANSMITS, LINK_BUSY, NO_LOADER, OTHER_ANSWER, NOT_SENT, NO_STUB, LOST, DIFFERS, NOT_SAVED, LINK_TAKEN
 };
 
 static volatile uint32_t pass, crc_ok, file_no, way, log_no;
@@ -73,6 +73,64 @@ static void tell_time(void)                      /* a new line, with ms since th
     tell(w);
     tell(PORT0_IN & 0x20u ? " R" : " r");        /* ready, and "I have something": small = low */
     tell(PORT5_IN & 0x10u ? "O " : "o ");
+    if (lost_link())
+        tell("LINK TAKEN ");
+}
+
+/* How fast does it get ready for a letter? Nine times the request line low, until it answers, and high again; no letter is sent.
+ * Before the slash the turns of 1 us until it is ready to be asked, behind it until it takes the request, - = not within 1,000.
+ * E's loader looks at the line all the time (about 10 each); a program misses every second one (chip model). */
+static void paces(void)
+{
+    const uint32_t from = QUARTERS;
+    spin(20000);
+    tell_time();
+    tell("20000 TURNS: ");
+    char w[16];
+    num(w, (QUARTERS - from) / 4u);
+    tell(w);
+    tell(" MS. READY");
+    for (uint32_t i = 0; i < 9u; i++) {
+        uint32_t a = 0, b = 0;
+        while (a < 1000u && !(PORT0_IN & 0x20u)) {
+            spin(1);
+            a++;
+        }
+        LOW(REQUEST);
+        while (b < 1000u && PORT0_IN & 0x20u) {
+            spin(1);
+            b++;
+        }
+        HIGH(REQUEST);
+        tell(" ");
+        num(w, a);
+        tell(a < 1000u ? w : "-");
+        tell("/");
+        num(w, b);
+        tell(b < 1000u ? w : "-");
+    }
+    ic_sleep_ms(20);
+}
+
+static int name(uint32_t pause)                  /* its name, with so many turns between the letters. The answer, or -1 */
+{
+    uint32_t k = 0;
+    while (k < 9u && !put_byte((uint8_t)"ICOM3913S"[k])) {
+        k++;
+        if (pause >= 1000u)
+            ic_sleep_ms(1);
+        else if (pause)
+            spin(pause);
+    }
+    tell("NAME");
+    tell_hex(k);
+    const int b = get_byte(200);
+    tell(" ->");
+    if (b < 0)
+        tell(" -");
+    else
+        tell_hex((uint32_t)b);
+    return b;
 }
 
 /* A whole report of the running program, as stock takes it: one window, the clock runs until its FE */
@@ -188,24 +246,39 @@ static int way_in(uint32_t how)
     for (uint32_t i = 0; i < 3u && !quit(); i++) {
         ic_sleep_ms(i ? 50 : 20);
         tell_time();
-        uint32_t k = 0;
-        while (k < 9u && !put_byte((uint8_t)"ICOM3913S"[k])) {
-            k++;
-            ic_sleep_ms(1);
-        }
-        tell("NAME");
-        tell_hex(k);
-        const int b = get_byte(200);
-        tell(" ->");
-        if (b < 0) {
-            tell(" -");
+        const int b = name(1000);
+        if (b < 0)
             continue;
-        }
-        tell_hex((uint32_t)b);
         ways[how] = (uint8_t)b;
         if (b == 0x55)
             return 1;
     }
+    if (quit())
+        return 0;
+    paces();                                     /* nobody: what is it like? Nothing of this can erase, it is never more than the name */
+    static const uint16_t turns[] = {0, 20, 50, 100, 300};
+    for (uint32_t i = 0; i < sizeof turns / sizeof *turns && !quit(); i++) {
+        ic_sleep_ms(20);
+        char w[16];
+        tell_time();
+        tell("PAUSE ");
+        num(w, turns[i]);
+        tell(w);
+        tell(" ");
+        (void)name(turns[i]);
+    }
+    ic_sleep_ms(20);
+    tell_time();
+    tell(send_block("ICOM3913S", 9) ? "IN ONE PIECE: NOT TAKEN" : "IN ONE PIECE");
+    const int b = get_byte(200);
+    tell(" ->");
+    if (b < 0)
+        tell(" -");
+    else
+        tell_hex((uint32_t)b);
+    ic_sleep_ms(20);
+    if (quit())
+        return 0;
     const uint32_t w = who();
     if (ways[how] == NOTHING)
         ways[how] = (uint8_t)w;
@@ -227,7 +300,7 @@ static uint32_t greet(void)
             way = how;
     }
     if (!in)
-        return quit() ? STOPPED : NO_LOADER;
+        return quit() ? STOPPED : NO_LOADER;       /* LINK_TAKEN: work() */
     uint32_t r;
     if ((r = say((const uint8_t *)"\0", 1, 0)))
         return r;
@@ -437,6 +510,8 @@ static uint32_t work(uint32_t what)
         r = LINK_BUSY;
     else {
         r = greet();
+        if (!r && what == 1u)
+            paces();                             /* of a loader we know, for comparison. Its first data, as in READ; then it is reset */
         if (!r && what == 2u) {
             state = WORKING;
             r = upload();
@@ -446,6 +521,8 @@ static uint32_t work(uint32_t what)
         give_link();
     }
     state = SAVING;
+    if (taken)
+        r = LINK_TAKEN;
     if (what == 1u) {
         save_seen(r);
         return r ? r : CHECKED;
@@ -465,7 +542,7 @@ NOFPU static void draw(void)
     static const char *const ends[] = {
         "DONE: FILE SUBCPU", "LOADER ANSWERS AS EXPECTED", "STOPPED", "NO MEMORY: SWITCH OFF AND ON", "NO CARD, OR 9 FILES ON IT",
         "RADIO IS TRANSMITTING", "LINK NEVER FREE", "NO LOADER ANSWERED", "LOADER ANSWERS OTHERWISE", "A BYTE WAS NOT TAKEN", "OUR PROGRAM DIDN'T START",
-        "A BYTE WAS LOST", "READINGS DIFFER", "CARD: NOT WRITTEN"};
+        "A BYTE WAS LOST", "READINGS DIFFER", "CARD: NOT WRITTEN", "RADIO USED THE LINK TOO"};
     char b[64], *p;
     const uint32_t s = state, busy = order || (s != IDLE && s != DONE), r = result, bad = s == DONE && r > CHECKED;
     line(0, busy ? "SUB READ: DON'T SWITCH OFF" : "SUB READ", busy ? IC_COL_WARN : IC_COL_TEXT);

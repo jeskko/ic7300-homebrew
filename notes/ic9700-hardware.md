@@ -183,6 +183,8 @@ J files carry no sub CPU program (all 20 local ones, 1.02 to 1.60: version field
 
 So the order takes the running program somewhere that isn't the program (✅), probably a loader (I) that doesn't know the name, or gets it spoilt. Two lines don't fit E's code, so the J chip may hold other code than E's (I); that weakens the guess that only the version text differs. A European radio's CHECK would separate the chip from our app. The emulator's main CPU waits longer for the sub CPU than the real one.
 
+**Does stock firmware talk in between?** Unlikely (listing, J 1.50): only the normal driver (0x20104xxx, one caller in the main loop) and the updater's routines use `SCIF3` and the link's lines; the driver looks at the state byte 0x204b806e each round and leaves the link alone unless it is 0. One gap: it looks first and sends up to a few hundred instructions later, then sets the state to 0. Since SUB READ 0.4.0 / SUB WRITE 0.1.2 our apps wait 30 ms after taking the link, look again, and stop if the state ever changes.
+
 **How the sub CPU is updated** ✅ (listing, and E's loader run in a Cortex-M0 simulator): the E part unpacks to a full 32 KB flash image and a 1,288-byte program for RAM. The loader sits in the first 8 KB, the program behind it from 0x08002000.
 The main CPU sends `ICOM3913S`, a start value, a type byte (99 = take any version), 8 characters of version, a 16-bit length, then the RAM program, scrambled. The loader stores it from 0x20000008 on, **erases 0x08002000–0x08007fff**, and only then starts it.
 

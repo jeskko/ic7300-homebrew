@@ -9,7 +9,7 @@ import rig
 from rig import BUSY, CHECK, LAST, STATUS, SUB, WANTED, WHAT, Fat32, check, exists, open_image, start
 from rig import SECOND as READ
 
-rig.RESULTS[:] = ("fine", "checked", "stopped", "no memory", "no card", "transmits", "link busy", "no loader", "other answer", "not sent", "no stub", "lost", "differs", "not saved")
+rig.RESULTS[:] = ("fine", "checked", "stopped", "no memory", "no card", "transmits", "link busy", "no loader", "other answer", "not sent", "no stub", "lost", "differs", "not saved", "link taken")
 
 
 def intact(r, resets=1):
@@ -204,11 +204,35 @@ def asleep():
     r.tap(CHECK)
     check(f"CHECK: {r.done(30) and r.result()}, {r.lines()}", r.result() == "no loader" and r.lines()[3].strip() == "A:SL B:SL C:SL D:SL")
     d = log(r)
-    check("all nine letters taken every time, no answer, and it slept each time", d.count("NAME 09 -> -") == 12 and d.count("IT SLEPT") == 4)
+    check("all nine letters taken every time, no answer, and it slept each time", d.count("RO NAME 09 -> -") == 12 and d.count("IT SLEPT") == 4)
     r.tap(READ)
     check("READ isn't offered", r.app("sure") == 0 and r.app("order") == 0)
     r.shot("no_loader")
     intact(r, len(l.resets) // 2)
+
+
+def shared():
+    """stock firmware gets onto the link although we hold it: first just as we take it, then in the middle of the greeting"""
+    r = start()
+    checked(r)
+    r.run(.5)
+    r.r.touch(*CHECK, True)
+    check("the link is taken", r.until(2, lambda: r.mem(BUSY, 1)[0] == 3, .002))
+    r.uc.mem_write(BUSY, b"\0")                           # as stock does after a transfer it had begun in between
+    r.run(.1)
+    r.r.touch(*CHECK, False)
+    check(f"taken again after stock was done: {r.done(25) and r.result()}", r.result() == "checked" and r.app("taken") == 0)
+    log(r)
+    r.run(.5)
+    r.link.reply = lambda n, b: b ^ 0x11 if b == 0x55 else b           # a long CHECK
+    k = len(r.link.resets)
+    r.tap(CHECK)
+    r.until(5, lambda: len(r.link.resets) > k, .01)
+    r.uc.mem_write(BUSY, b"\0")
+    check(f"in the middle: {r.done(25) and r.result()}, {r.lines()}", r.result() == "link taken")
+    r.link.reply = None
+    check("and the record says so", "LINK TAKEN" in log(r))
+    intact(r, len(r.link.resets) // 2)
 
 
 def other():

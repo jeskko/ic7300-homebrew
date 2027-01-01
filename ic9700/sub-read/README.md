@@ -50,7 +50,7 @@ It tries these ways one after the other, until the loader answers its name (`ICO
 | C | reset, `FB 01 FE` to wake it, its first report, then `FB 02 FE` |
 | D | reset and no order at all: for comparison |
 
-`NO LOADER ANSWERED` takes 4 to 9 s. The screen then says for each way who was there instead:
+`NO LOADER ANSWERED` takes 9 to 15 s. The screen then says for each way who was there instead:
 
 | | |
 |---|---|
@@ -61,7 +61,13 @@ It tries these ways one after the other, until the loader answers its name (`ICO
 
 In the file, every line starts with the time in ms and two levels: R/r = the sub CPU is ready or not, O/o = it has nothing to say or something. `REPORT` is what the running program sent; `NAME 09 -> 55` = nine letters taken, answer 55. READ then goes the way that worked.
 
-The program takes only every second letter if they come without a pause, the loader takes all nine (chip model; the program's half also seen on the radio). So 0.3.0 pauses 1 ms between them.
+The program takes only every second letter if they come without a pause, the loader takes all nine (chip model; the program's half also seen on the radio). So since 0.3.0 it pauses 1 ms between them.
+
+Since 0.4.0, if nobody answers, it also measures who is there (and, for comparison, a loader that did answer):
+
+- `READY 0/10 17/18 …`: nine times the request line low and high again, with no letter. Before the slash the turns until the sub CPU can be asked, behind it until it takes the request; `-` = not within 1,000. `20000 TURNS: 16 MS` tells how long a turn is. E's loader, in the chip model, is there every time within about 15 µs, E's program misses most second ones.
+- `PAUSE n`: the name with n turns between the letters. `IN ONE PIECE`: all nine letters at once.
+- `LINK TAKEN`: stock firmware used the link although we held it. The app then stops with `RADIO USED THE LINK TOO`. None of this sends more than the name.
 
 ## Checked in the emulator, 2027-01-01
 
@@ -75,6 +81,7 @@ Icom's J 1.50 main program and its real link routines, against the real E sub CP
 | stop | STOP while sending and while waiting, app closed while reading |
 | other | a loader that greets otherwise or answers the length wrongly: reset, READ not offered |
 | ways | the record of a good CHECK, and a running program that is deaf to `FB 02 FE`: way B reaches the loader, and READ goes that way at once |
+| shared | stock gets onto the link just as we take it: the app waits and takes it again; in the middle: noticed, chip reset |
 | asleep | a chip that starts again at `FB 02 FE`, as the real one seems to: no loader, `SL` four times |
 | broken | a byte lost, a bit wrong on the way in: our program doesn't start, no erase |
 | onair | the radio transmits: refused; starts to transmit: chip reset at once |

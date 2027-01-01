@@ -41,7 +41,7 @@
 
 enum { IDLE, CHECKING, WORKING, SAVING, DONE };
 static volatile uint32_t on, state, result, order, sure, checked, give_up;     /* order: 1 = CHECK, 2 = the second button, given by the finger */
-static volatile uint32_t step, at, awake;
+static volatile uint32_t step, at, awake, ours, taken;      /* ours: we have the link; taken: somebody else used it meanwhile */
 static uint32_t started, shown, epoch, touching, sure_since;
 #define IRQS 6u
 static uint32_t was_on[IRQS];
@@ -49,7 +49,15 @@ static const uint8_t irqs[IRQS] = {235, 236, 233, 234, 56, 159};         /* as t
 
 /* ---- the link, in the worker ---- */
 
-static int quit(void) { return give_up || ic_module_stopping(); }
+/* Stock sets the link's state back to 0 after each transfer, so this can't be missed */
+static int lost_link(void)
+{
+    if (ours && BUSY != OURS)
+        taken = 1;
+    return taken != 0;
+}
+
+static int quit(void) { return give_up || ic_module_stopping() || lost_link(); }
 static int on_air(void) { return (FPGA_600 & ON_AIR) != 0; }
 
 static uint32_t lock(void)
@@ -69,10 +77,15 @@ static int take_link(void)
             BUSY = OURS;
         unlock(f);
         if (free) {
+            ic_sleep_ms(30);                     /* stock's main loop looks at the state first and sends a little later: let such a one pass */
+            if (BUSY != OURS)
+                continue;
             for (uint32_t k = 0; k < IRQS; k++) {
                 was_on[k] = GIC_ENABLED(irqs[k]);
                 irq_off(irqs[k]);
             }
+            taken = 0;
+            ours = 1;
             return 1;
         }
         ic_sleep_ms(1);
@@ -105,6 +118,9 @@ static int wake_sub(void)                        /* after a reset its program sl
 
 static void give_link(void)
 {
+    (void)lost_link();
+    ours = 0;
+    BUSY = OURS;                                 /* if it was taken: not while we reset the chip */
     /* Whatever it is doing: start from its own flash again. A frame from stock right after the waking can leave its program busy
      * for ever (seen in the emulator), so stock gets the link only once the first report is ready, as at switch-on. */
     for (uint32_t k = 0; k < 3u; k++) {
@@ -277,10 +293,12 @@ static void worker(void *arg)
         const uint32_t what = order;
         if (what) {
             give_up = 0;
-            at = step = 0;
+            at = step = taken = 0;
             awake = 1;
             state = CHECKING;
             result = work(what);
+            if (taken)
+                result = LINK_TAKEN;
             if (what == 1u)
                 checked = result == CHECKED;
             ic_log_u32(APP_NAME ".result", result);

@@ -12,7 +12,7 @@ from rig import BUSY, CARD, CHECK, HERE, LIB, STATUS, SUB, WHAT, Radio, check, s
 from rig import SECOND as WRITE
 
 rig.RESULTS[:] = ("fine", "checked", "stopped", "no memory", "no file", "bad file", "transmits", "link busy", "it runs", "no loader", "other answer", "not sent", "not erased",
-                  "other loader", "page wrong", "sum wrong", "end wrong", "no start")
+                  "other loader", "page wrong", "sum wrong", "end wrong", "no start", "link taken")
 rig.ROW[0] = 56 + 62 * 3
 NAME = "IC-9700/SUBWRITE.BIN"
 E = Path(SUB).read_bytes()
