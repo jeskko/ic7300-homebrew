@@ -97,6 +97,9 @@ flowchart TD
 | Taiwan or Korea from general receive to D416 fitted | All Reset |
 | D402 in or out, D417 in or out, D422 out, one country to another with general receive | no reset |
 
+**The User Band Edges are also checked at every start** (0x2003c320, called from 0x2002a8a0) ✅: every pair must be in rising order and inside one transmit range. If one isn't, the *whole list* goes back to the defaults. The Japanese
+default list has 50–54 MHz in it, so a radio with region code 0 and no D401 fails this check every time, and no change to the list survives a power cycle. Without the 50–54 MHz entry the change stays.
+
 When the *transmit* table gets narrower, only the User Band Edges are reloaded. An All Reset doesn't touch the diode word. Save your settings to the SD card before any change anyway.
 
 ## How the word becomes band tables
@@ -251,7 +254,7 @@ The dial frequency must be in the band in all cases.
 |---|---|
 | RAM 0x20390214 | the word that everything above reads (0x20390204 in 1.11–1.30). Before it, 0x20390210: number of receive ranges, power class, region code |
 | EEPROM 0x3E44 | the word from the last start, for the reset check. Rewritten from the matrix at every start, so changing it changes nothing |
-| Settings file on the SD card | a copy goes into each file. Loading "all" writes the file's word to EEPROM (0x200226a0), and the next start compares against it. So a file from a radio with wider receive should cause an All Reset 🟡 (not tried) |
+| Settings file on the SD card | a copy goes into each file, at offset 0x2018 ✅ (buffer 0x203a2ff8, word 0x203a5010; EI3HG found it there in files from a real radio). Loading "all" writes the file's word to EEPROM (0x200226a0), and the next start compares against it. So a file from a radio with wider receive should cause an All Reset 🟡 (not tried) |
 | DSP word 0x22 | only the power class |
 
 The DSP, the FPGA and the front panel never get the word itself.
@@ -261,13 +264,27 @@ The DSP, the FPGA and the front panel never get the word itself.
 `sdk/loader/build.py --diodes` puts a value in the firmware and leaves the matrix alone, which frees 11 CPU pins: [sdk/loader/README.md](../sdk/loader/README.md). In the emulator, `-global rza1h-gpio.diodes=0x13fe9`
 fits the diodes of a European radio.
 
-**EI3HG's value 0x8040** (D419 and D423 only, issue #2) ✅ live: receive ends at 30 MHz, transmit is one range 0.1–30 MHz, region code 0. With D401 added (0x8041) both go to 74.8 MHz.
+## EI3HG's radio: 0x8040 from one short? (issue #2)
+
+A European radio, bought used, with D422 lifted at one end for wide transmit. Its settings files hold **0x8040**: only D419 and D423, though D423 isn't fitted in Europe. What its owner sees is what the tables say for that value ✅: nothing from
+30.000 MHz up (29.999999 is accepted), no 50 or 70 MHz, Japanese menus after a reset, the gaps in 80 m (Japanese User Band Edges), and edges that go back at every start (see [above](#what-happens-at-power-on)). In the emulator, too, receive and transmit end at 30 MHz with it; with D401 added
+(0x8041) both go to 74.8 MHz.
+
+**One short between `P5_7` and `P5_9` would give exactly this value** 🟢 (calculated, not measured):
+
+- `P5_7` is the column of D422 and D423, `P5_9` the middle row. Joined, they read as "D423 fitted".
+- The scan drives one column high and the other seven *low* (outputs, PM5 = 0x700). So `P5_7` then holds the middle row down whenever another column is scanned. That hides D402, D405, D408, D411, D414 and D417, and loads their
+  columns `P5_0`–`P5_5` so much that D401, D403, D410 and D416 on them read as missing too.
+- `P5_6` has no middle diode in a European radio, so D419 is still seen.
+
+`tools/diodes_short.py 0x8040 eur -422` tries all 77 single shorts between the 11 lines, ground and 3.3 V: only this one gives 0x8040, with four sets of values for the CPU's outputs and input threshold. And it is a likely place: D422's
+upper pad (anode, `P5_7`) lies right below the copper strip of the middle row, where a lifted diode leaves solder. Without the short such a radio reads 0x13f69; with D422 back, 0x13fe9.
 
 ## Reports from real radios
 
 Not checked by us. All fit the tables above unless noted.
 
-- **D422 out** opens transmit to 0.1–74.8 MHz, and **D405 out** opens 60 m, on a European radio ([YO3HJV](https://yo3hjv.blogspot.com/2016/03/icom-ic-7300-marscap-extended-tx.html), after PA2DB).
+- **D422 out** opens transmit to 0.1–74.8 MHz (EI3HG's radio had it lifted for that, and 70 MHz worked then), and **D405 out** opens 60 m, on a European radio ([YO3HJV](https://yo3hjv.blogspot.com/2016/03/icom-ic-7300-marscap-extended-tx.html), after PA2DB).
 - **D416 out** "opens receive", says the same page. Only Taiwanese and Korean radios need that; others already receive 0.03–74.8 MHz.
 - **Japanese radio, D420 and D423 out** is described as making a US radio ([thread](https://www.worldwidedx.com/threads/ic-7300-confusion.265600/), quoting a seller). It doesn't ✅ live (0x11fe1): the region code stays 0, so 60 m is missing and a reset brings back the Japanese band plan and speech. That needs
   D413 as well. The seller's "gaps in 80 m" are the Japanese User Band Edges.

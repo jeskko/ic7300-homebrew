@@ -214,6 +214,8 @@ in the fourth column. Running it again changes nothing. What is still unnamed:
 
 `diodes_check.py` runs the 1.42 firmware's own table code (needs `unicorn` and an unpacked `body.bin`) for 1,280 combinations and compares: all agree. Results: [diode-matrix.md](../notes/diode-matrix.md).
 
+`diodes_short.py` is for a radio that reads a value no radio should have: it works out which single short between two lines of the matrix would give it. `diodes_short.py 0x8040 eur -422` takes about 20 s.
+
 ## Shift-JIS / bilingual-string sweep tooling
 
 Built 2026-09-08 after a real, previously-unknown JP-only firmware feature (the "4630 kHz Emergency
