@@ -1,20 +1,26 @@
 /* TX TEST: how the IC-9700 switches its carrier and sets its deviation. An app for JJ1BBY's ic_cfw_apps on an IC-9700 with
  * Japanese firmware 1.50. For a DUMMY LOAD at the lowest power. MIT.
  *
- * The app never keys the radio. Somebody starts a D-STAR transmission (../dmr-tx/test/radio_capture.py does, with its checks),
- * and the app, once armed, changes that one transmission at fixed times after the carrier came on:
+ * The app never keys the radio. Somebody starts a transmission (../dmr-tx/test/radio_capture.py does, with its checks), and the
+ * app, once armed, changes that one transmission at fixed times after the carrier came on. Seconds:
  *
- *   GATE     1.0 - 3.0 s  word +0x600 bit 4 (carrier gate) off and on every 30 ms
- *            3.5 - 5.5 s  bit 16 (CW mark) on and off every 30 ms
- *            6.0 - 8.0 s  bit 4 again, with the CW rise time at its longest (+0x620 bits 24, 25 = 3, which is 8 ms)
- *   LEVEL    2 - 4 s      third value of the D-STAR DSP's command 12 30 = 22000 (stock 11000)
- *            4 - 6 s      the same = 32767
- *            7 - 9 s      first value = 0x3000 (stock 0x6000)
- *   3RD PRE  third value = 22000 from before the transmission to its end, should the DSP read it only at the start
- *   1ST PRE  first value = 0x3000, the same way
+ *   GATE   DV  1 - 3      word +0x600 bit 4 (carrier gate) off and on every 30 ms
+ *              3.5 - 5.5  bit 16 (CW mark) on and off every 30 ms
+ *              6 - 8      bit 4 again, with the CW rise time at its longest (+0x620 bits 24, 25 = 3, which is 8 ms)
+ *   LEVEL  DV  the D-STAR DSP's command 12 30, first value (amplitude) and second (an offset?); stock 0x6000 and 0:
+ *              2 - 4      0x7fff, 0      4 - 6  0x6000, 0x1000      6 - 8  0x3000, 0x4000
+ *   KEY    FM  20 gaps of 30 ms in each part, every 60 ms; no sound:
+ *              1 - 2.2    bit 4, as in GATE
+ *              2.6 - 3.8  the gap in the FPGA's CW mode without a mark: +0x620 says CW, and back
+ *              4.2 - 5.4  CW with a mark, 2 ms later no mark, 30 ms later the mark, 2 ms later FM again: the edges are CW's
+ *              5.8 - 7    the same, with CW's +0x404 and bits 1 and 2 of +0x600 as well
+ *              7.4 - 8.6  as 4.2, with a 1 kHz tone on the carrier
+ *   SOUND  FM  own samples into DR_MOD, the FPGA's input for the main CPU's sound (48 kHz), everything else silent:
+ *              1 - 2.5    many tones at once (tones.py), full scale of 16 bits / 4; 2.5 - 4 full scale; 4 - 5.5 times 4
+ *              6 - 9      1 kHz small, with 30 Hz at 1/16, 1/4 and nearly all of 32 bits, 1 s each
  *
- * It acts only while stock firmware itself transmits in DV, in 430-440 MHz, with the RF power at 0. It lets go at the end of
- * the transmission, or when any of that stops being true; then it must be armed again.
+ * It acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. It lets go at
+ * the end of the transmission, or when any of that stops being true; then it must be armed again.
  *
  * The gate: the "on" value is always the word stock sent last, read at that moment. Stock stores a word before it queues it,
  * and we run in an interrupt, so we can't switch on after stock has switched off. Addresses: notes/ic9700-dmr-tx.md. */
@@ -22,6 +28,7 @@
 #include <string.h>
 #include "ic705.h"
 #include "ic705_ui.h"
+#include "tones.h"
 
 #define NOFPU __attribute__((target("general-regs-only")))       /* interrupts and ui.tick must leave the FPU alone */
 
@@ -33,26 +40,34 @@
 #define GATE        0x10u
 #define MARK        0x10000u
 #define SENDING     0x800000u
+#define QUIET       6u                                           /* microphone and analogue inputs off, as in CW */
 #define RISE        0x3000000u                                   /* in +0x620 */
+#define MODE        0xFF0000u
+#define CW          0x020000u
+#define CW_404      0x00100000u                                  /* what +0x404 has in CW and not in FM, and the other way round */
+#define FM_404      0x00008000u
+#define DMA4_STATUS (*(const volatile uint32_t *)0xE8200124u)    /* DR_MOD; bit 7 = which half is being sent */
+#define MOD_BUFFER  0x204ABD40u                                  /* two halves of 36 samples, 4 words each: w, 0, w, 0 */
 #define queue       ((void (*)(uint32_t value, uint32_t address))0x200FC584u)
 #define set_first   ((void (*)(uint32_t))0x2020D2C0u)            /* command 12 30, sent from the main loop */
-#define set_third   ((void (*)(uint32_t))0x2020D320u)
+#define set_second  ((void (*)(uint32_t))0x2020D2F0u)
 #define DSP_FIRST   (*(const volatile uint16_t *)0x20664036u)    /* big-endian */
-#define DSP_THIRD   (*(const volatile uint16_t *)0x2066403Au)
+#define DSP_SECOND  (*(const volatile uint16_t *)0x20664038u)
 #define RF_POWER    (*(const volatile uint8_t *)0x20410624u)     /* the setting, 0-255 */
 
 #define MS(n)       ((n) * 4u)                                   /* the hook runs every 0.25 ms */
 #define HALF        MS(30u)
 #define PATIENCE    MS(180000u)                                  /* armed, and nobody transmits */
 
-enum { PLAN_GATE, PLAN_LEVEL, PLAN_THIRD, PLAN_FIRST, PLANS };
+enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLANS };
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t on, plan, state, now;                   /* now: ticks since the carrier came on */
-static uint32_t changed;                                         /* which words are ours at the moment: 1 = +0x600, 2 = +0x620 */
+static uint32_t changed;                                         /* which words are ours at the moment: 1 = +0x600, 2 = +0x620, 4 = +0x404, 8 = +0x704 */
 static uint32_t last_gate, settle, waited;
-static uint32_t dsp_ours;                                        /* 1 first, 2 third value are ours */
-static uint16_t stock_first, stock_third;
+static uint32_t dsp_ours;                                        /* the values are ours */
+static uint16_t stock_first, stock_second;
+static uint32_t at, last_half;                                   /* DR_MOD: the next sample of our sound */
 static uint32_t shown, started, epoch, touching;
 
 /* for the test and the screen */
@@ -70,7 +85,8 @@ NOFPU static void commit(void)                                   /* as stock's 0
 
 NOFPU static int stock_sends(void)
 {
-    return (SENT(0x600u) & (SENDING | GATE)) == (SENDING | GATE) && (SENT(0x620u) >> 16 & 0xFFu) == 0x10u;
+    const uint32_t mode = SENT(0x620u) >> 16 & 0xFFu;
+    return (SENT(0x600u) & (SENDING | GATE)) == (SENDING | GATE) && mode == (plan == PLAN_GATE || plan == PLAN_LEVEL ? 0x10u : 0x0Cu);
 }
 
 NOFPU static void restore(void)                                  /* what stock sent last, whatever that is now */
@@ -79,6 +95,10 @@ NOFPU static void restore(void)                                  /* what stock s
         queue(SENT(0x600u), FPGA + 0x600u);
     if (changed & 2u)
         queue(SENT(0x620u), FPGA + 0x620u);
+    if (changed & 4u)
+        queue(SENT(0x404u), FPGA + 0x404u);
+    if (changed & 8u)
+        queue(SENT(0x704u), FPGA + 0x704u);
     if (changed)
         commit();
     changed = 0;
@@ -114,6 +134,93 @@ NOFPU static void gate_plan(void)
     last_gate = what;
 }
 
+/* The whole state the FPGA should have now, as bits; what differs from the last one is sent. */
+enum { NO_GATE = 1, AS_CW = 2, NO_MARK = 4, ALSO_404 = 8, NO_INPUT = 16, TONE = 32 };
+
+NOFPU static uint32_t key_state(void)
+{
+    static const uint16_t from[5] = {1000, 2600, 4200, 5800, 7400};
+    uint32_t what = NO_INPUT;
+    for (uint32_t i = 0; i < 5u; i++) {
+        if (i == 4u && now >= MS(7200u) && now < MS(8800u))
+            what |= TONE;
+        if (now < MS((uint32_t)from[i]) || now >= MS(from[i] + 1200u))
+            continue;
+        const uint32_t t = (now - MS((uint32_t)from[i])) % MS(60u);
+        if (i == 0u)
+            what |= t < HALF ? NO_GATE : 0u;
+        else if (i == 1u)
+            what |= t < HALF ? AS_CW | NO_MARK : 0u;
+        else {
+            if (t < HALF + MS(4u))
+                what |= AS_CW | (i == 3u ? ALSO_404 : 0u);
+            if (t >= MS(2u) && t < HALF + MS(2u))
+                what |= NO_MARK;
+        }
+    }
+    return what;
+}
+
+NOFPU static void key_plan(void)
+{
+    const uint32_t what = key_state(), diff = what ^ last_gate;
+    if (!diff)
+        return;
+    if (diff & (NO_GATE | AS_CW | NO_MARK | ALSO_404)) {
+        uint32_t w = SENT(0x600u) | MARK;                        /* the mark does nothing outside CW */
+        if (what & NO_GATE)
+            w &= ~GATE;
+        if (what & NO_MARK)
+            w &= ~MARK;
+        if (what & ALSO_404)
+            w |= QUIET;
+        queue(w, FPGA + 0x600u);
+        changed |= 1u;
+        tx_switches++;
+    }
+    if (diff & AS_CW) {
+        const uint32_t w = SENT(0x620u);
+        queue(what & AS_CW ? (w & ~(MODE | RISE)) | CW : w, FPGA + 0x620u);      /* rise time 2 ms */
+        changed |= 2u;
+    }
+    if (diff & ALSO_404) {
+        const uint32_t w = SENT(0x404u);
+        queue(what & ALSO_404 ? (w & ~FM_404) | CW_404 : w, FPGA + 0x404u);
+        changed |= 4u;
+    }
+    if (diff & (NO_INPUT | TONE)) {
+        queue(what & TONE ? 0x8000u : 0u, FPGA + 0x704u);        /* gains: byte 0 microphone, 1 DR_MOD, 2 analogue */
+        changed |= 8u;
+    }
+    commit();
+    last_gate = what;
+}
+
+NOFPU static int32_t sound(uint32_t n)                           /* sample n of our sound, at this moment of the plan */
+{
+    const int32_t t = (int32_t)(now / 4u), low = sine[n * 3u % 4800u], tone = sine[n * 100u % 4800u];
+    if (plan == PLAN_KEY)
+        return t >= 7200 && t < 8800 ? tone * 2731 : 0;
+    if (t >= 1000 && t < 5500)
+        return many[n % 4800u] * (t < 2500 ? 2731 : t < 4000 ? 10922 : 43690);
+    if (t >= 6000 && t < 9000)
+        return tone * 2731 + low * (t < 7000 ? 4096 : t < 8000 ? 16384 : 60000);
+    return 0;
+}
+
+NOFPU static void fill(void)                                     /* stock has just filled this half with zeros, in this same interrupt */
+{
+    const uint32_t half = DMA4_STATUS & 0x80u ? 0u : 1u;
+    if (half == last_half)
+        return;
+    last_half = half;
+    volatile int32_t *q = (volatile int32_t *)(MOD_BUFFER + half * 576u);
+    for (uint32_t i = 0; i < 36u; i++, at++)
+        q[4u * i] = q[4u * i + 2u] = sound(at);
+    for (uint32_t a = (uint32_t)q; a < (uint32_t)q + 576u; a += 32u)
+        __asm__ volatile("mcr p15, 0, %0, c7, c10, 1\n\tdmb" :: "r"(a) : "memory");
+}
+
 NOFPU void on_time(void)
 {
     if (settle && --settle == 0u)                                /* once more, should stock's own commit have met ours */
@@ -144,12 +251,22 @@ NOFPU void on_time(void)
         return;
     }
     if (s == ARMED) {
-        now = last_gate = 0;
+        now = last_gate = at = 0;
+        last_half = 2;
         tx_runs++;
         state = RUNNING;
     }
     if (plan == PLAN_GATE)
         gate_plan();
+    else if (plan == PLAN_KEY)
+        key_plan();
+    else if (plan == PLAN_SOUND && !(changed & 8u)) {
+        queue(0x8000u, FPGA + 0x704u);
+        changed |= 8u;
+        commit();
+    }
+    if (plan >= PLAN_KEY)
+        fill();
     now++;
 }
 
@@ -159,36 +276,21 @@ NOFPU static uint32_t swap(uint16_t x) { return (uint32_t)(x >> 8 | (x & 0xFFu) 
 
 NOFPU static void dsp(void)
 {
-    uint32_t first = 0, third = 0;
-    const uint32_t s = state, t = now;
-    if (on && (s == ARMED || s == RUNNING)) {
-        if (plan == PLAN_THIRD)
-            third = 22000;
-        else if (plan == PLAN_FIRST)
-            first = 0x3000;
-        else if (plan == PLAN_LEVEL && s == RUNNING) {
-            if (t >= MS(2000u) && t < MS(6000u))
-                third = t < MS(4000u) ? 22000u : 32767u;
-            if (t >= MS(7000u) && t < MS(9000u))
-                first = 0x3000;
-        }
-    }
-    if (first && !(dsp_ours & 1u))
+    static const struct { uint16_t first, second; } step[3] = {{0x7FFF, 0}, {0x6000, 0x1000}, {0x3000, 0x4000}};
+    const uint32_t t = now, ours = on && state == RUNNING && plan == PLAN_LEVEL && t >= MS(2000u) && t < MS(8000u);
+    if (!ours && !dsp_ours)
+        return;
+    if (ours && !dsp_ours) {
         stock_first = (uint16_t)swap(DSP_FIRST);
-    if (third && !(dsp_ours & 2u))
-        stock_third = (uint16_t)swap(DSP_THIRD);
-    if (!first && (dsp_ours & 1u))
-        first = stock_first, dsp_ours &= ~1u;
-    else if (first)
-        dsp_ours |= 1u;
-    if (!third && (dsp_ours & 2u))
-        third = stock_third, dsp_ours &= ~2u;
-    else if (third)
-        dsp_ours |= 2u;
-    if (first && swap(DSP_FIRST) != first)
+        stock_second = (uint16_t)swap(DSP_SECOND);
+    }
+    const uint32_t k = ours ? (t - MS(2000u)) / MS(2000u) % 3u : 0u;
+    const uint32_t first = ours ? step[k].first : stock_first, second = ours ? step[k].second : stock_second;
+    if (swap(DSP_FIRST) != first)
         set_first(first), tx_dsp++;
-    if (third && swap(DSP_THIRD) != third)
-        set_third(third), tx_dsp++;
+    if (swap(DSP_SECOND) != second)
+        set_second(second), tx_dsp++;
+    dsp_ours = ours;
 }
 
 /* ---- the screen ---- */
@@ -249,8 +351,8 @@ NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, ui
 
 NOFPU static void draw(void)
 {
-    static const char *const plans[PLANS] = {"GATE", "LEVEL", "3RD PRE", "1ST PRE"};
-    static const char *const states[] = {"NOT ARMED", "ARMED, WAITING FOR DV TX", "RUNNING", "DONE", "STOPPED: POWER OR BAND"};
+    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND"};
+    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;
     line(0, "TX TEST  DUMMY LOAD ONLY", IC_COL_WARN);
@@ -259,7 +361,7 @@ NOFPU static void draw(void)
     num(put(num(p, now / MS(100u) % 10u), "  SWITCHED "), tx_switches);
     line(2, b, IC_COL_TEXT);
     p = num(put(b, "DSP "), swap(DSP_FIRST));
-    num(put(p, " / "), swap(DSP_THIRD));
+    num(put(p, " / "), swap(DSP_SECOND));
     line(3, b, dsp_ours ? IC_COL_ORANGE : IC_COL_TEXT);
     num(put(b, "RF POWER "), power);
     line(4, b, power ? IC_COL_WARN : IC_COL_TEXT);

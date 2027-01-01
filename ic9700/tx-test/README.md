@@ -1,11 +1,11 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers three questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md) with the radio's own D-STAR transmission: which bit switches the carrier in DV, how fast, and which value of the D-STAR DSP's command `12 30` sets the deviation. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **GATE and LEVEL run once each on a radio, 2027-01-01.**
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **Version 0.1.0 (GATE and the old LEVEL) ran on a radio, 2027-01-01. Version 0.2.0 has run in the emulator only.**
 
 **The app can't key the radio.** It waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
 - after ARM was pressed, for one transmission, and for 3 minutes at most;
-- while the radio sends DV, with MAIN between 430 and 440 MHz;
+- while the radio sends DV (GATE, LEVEL) or FM (KEY, SOUND), with MAIN between 430 and 440 MHz;
 - with RF POWER at 0. At any other power it lets go at once.
 
 | Plan | Seconds after the carrier came on | What |
@@ -13,10 +13,18 @@ Answers three questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md
 | GATE | 1 to 3 | FPGA word `+0x600` bit 4 off and on, 30 ms each |
 | | 3.5 to 5.5 | bit 16, the CW mark, the same way |
 | | 6 to 8 | bit 4 again, with the CW rise time at 8 ms |
-| LEVEL | 2 to 4, 4 to 6 | third value of `12 30`: 22000, then 32767 (stock: 11000) |
-| | 7 to 9 | first value: 0x3000 (stock: 0x6000) |
-| 3RD PRE | all | third value 22000 from before the transmission, in case LEVEL shows nothing because the DSP reads it only at the start |
-| 1ST PRE | all | first value 0x3000, the same way |
+| LEVEL | 2 to 4 | first value of the D-STAR DSP's command `12 30`, the amplitude: 0x7fff (stock: 0x6000) |
+| | 4 to 6 | second value 0x1000 (stock: 0) |
+| | 6 to 8 | first 0x3000, second 0x4000 |
+| KEY | 1 to 2.2 | 20 gaps of 30 ms, one every 60 ms, with bit 4, as in GATE |
+| | 2.6 to 3.8 | the gap in the FPGA's CW mode without the CW mark |
+| | 4.2 to 5.4 | CW mode, 2 ms later the mark off, 30 ms later on, 2 ms later FM again, so that both edges are CW's |
+| | 5.8 to 7 | the same with the other words CW uses |
+| | 7.4 to 8.6 | as 4.2, with a 1 kHz tone on the carrier |
+| SOUND | 1 to 2.5, 2.5 to 4, 4 to 5.5 | 69 tones at once, 20 Hz to 4.5 kHz ([tones.py](tones.py)), at 1/24, 1/6 and 2/3 of the 32-bit range |
+| | 6 to 7, 7 to 8, 8 to 9 | a small 1 kHz tone with 30 Hz below it at 1/16, 1/4 and 11/12 of the range |
+
+KEY and SOUND switch the microphone and the analogue inputs off for the time.
 
 At the end, on STOP and when the app is closed, everything is as stock had it. None of it is stored; switching the radio off clears it too.
 
@@ -35,29 +43,31 @@ The radio keeps the program it got with DMR RX; the build script checks that it 
 Set-up as for the first two recordings: dummy load on the 430 MHz connector, HackRF with a small antenna a few metres away, no cable between them.
 
 1. Close DMR RX. QUICK held, TX TEST. Choose the plan, press ARM.
-2. `ic9700/dmr-tx/test/radio_capture.py --freq 434400000 --transmit dstar --name gate` keys the radio for 10 s and records. It sets DV and the lowest power before, and the old settings after.
-3. `ic9700/dmr-tx/test/radio_analyse.py gate scratch/dmr-tx/radio/dstar-gate.cs8`, or `level` for the other plans.
+2. `ic9700/dmr-tx/test/radio_capture.py --freq 434400000 --transmit dstar --name gate` (or `level`; for KEY and SOUND `--transmit fm --name key`, `sound`) keys the radio for 10 s and records. It sets the mode and the lowest power before, and the old settings after. In FM it refuses while a repeater tone, tone squelch or DTCS is on.
+3. `ic9700/dmr-tx/test/radio_analyse.py gate scratch/dmr-tx/radio/dstar-gate.cs8`, and the same with `level`, `key` (`fm-key.cs8`) and `sound` (`fm-sound.cs8`).
 
 ## Checked in the emulator, 2027-01-01
 
 | | |
 |---|---|
 | GATE | 68 switches in each part, 30.0 ms ± 0.1 (the last one shorter), only the bit meant, each followed by its commit word |
-| LEVEL and the two PRE plans | the DSP is sent exactly the values of the table, and stock's at the end |
+| LEVEL | the DSP is sent exactly the values of the table, and stock's at the end |
+| KEY | 100 periods in five parts, each word at its time, followed by its commit word |
+| SOUND | every sample at the `DR_MOD` output is the one meant, silence before, between and after |
 | The transmission ends while we switch, at 8 points | no carrier after stock has closed it |
 | STOP, or closed from the menu, while we switch | stock's carrier is back at once |
 | Armed without a transmission | nothing is sent; off after 3 minutes |
-| Power above 0, FM, not armed | not touched |
+| Power above 0, the other mode, not armed | not touched |
 | Together with DMR RX, and with the program built for it | both load |
 
-## Measured on a radio, 2027-01-01
+## Measured on a radio with 0.1.0, 2027-01-01
 
 | | |
 |---|---|
 | Bit 4 | switches the carrier in DV: off in 3.5 ms, on in about 17 ms, nothing left in the gaps |
 | Bit 16, rise time | no effect in DV |
 | First value | the amplitude: 0x3000 instead of 0x6000 halves the deviation, 1092 to 551 Hz, at once |
-| Third value | no effect, so the two PRE plans weren't needed |
+| Third value | no effect (its plans are gone in 0.2.0) |
 
 Everything was back to stock afterwards. What it means: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
 

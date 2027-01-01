@@ -20,7 +20,7 @@ SNAP, CARD, FLASH = HERE / "main.snap", HERE / "card.img", OUT / "dmr/flash_a.bi
 TX_BANDS = 0x2047156C                                    # from the sub CPU; the emulator's names none
 STATES = ("off", "armed", "running", "done", "refused")
 SENDING, GATE, MARK, RISE = 0x800000, 0x10, 0x10000, 0x3000000
-STOCK = (0x6000, 11000)
+STOCK = (0x6000, 0)
 PLAN, ARM = (418, 210), (418, 246)
 
 
@@ -60,8 +60,7 @@ class Radio:
         return STATES[self.app("state")]
 
     def dsp_values(self):
-        first, _, third = struct.unpack(">3H", bytes(self.uc.mem_read(0x20664036, 6)))
-        return first, third
+        return struct.unpack(">2H", bytes(self.uc.mem_read(0x20664036, 4)))
 
     def watch(self):
         self.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: self.log.append((self.now(), a & 0xFFF, v & 0xFFFFFFFF)),
@@ -99,8 +98,8 @@ class Radio:
         return [(t - t0, v) for t, a, v in self.log if a == reg]
 
 
-def start(plan=0, power=0, arm=True):
-    """434.400 MHz, DV, the app on the screen with this plan, armed"""
+def start(plan=0, power=0, arm=True, mode=0x17):
+    """434.400 MHz, DV or FM, the app on the screen with this plan, armed"""
     sd = HERE / f"card_{WHAT}.img"
     subprocess.run(["cp", "--sparse=always", str(CARD), str(sd)], check=True)
     r = Radio(sd, snapshot=str(SNAP))
@@ -108,7 +107,7 @@ def start(plan=0, power=0, arm=True):
     r.uc.mem_write(TX_BANDS, struct.pack("<7I", 144000000, 146000000, 430000000, 440000000, 1260000000, 1300000000, 0xFFFFFFFF))
     r.launch()
     check("the radio takes band, frequency, mode and power", all([
-        r.civ(0x07, 0xB0), r.civ(0x05, 0, 0, 0x40, 0x34, 0x04), r.civ(0x26, 0, 0x17, 0, 1), r.civ(0x14, 0x0A, 0, power)]))
+        r.civ(0x07, 0xB0), r.civ(0x05, 0, 0, 0x40, 0x34, 0x04), r.civ(0x26, 0, mode, 0, 1), r.civ(0x14, 0x0A, 0, power)]))
     r.shot("start")
     check("the app runs", r.app("on") == 1)
     for _ in range(plan):
@@ -185,15 +184,13 @@ def gate():
     let_go(r)
 
 
-def values(plan, seconds):
-    """one transmission; the DSP values over time, from just before it to just before its end"""
-    r = start(plan)
-    r.run(.1)
+def level():
+    r = start(1)
     seen = [(-1., r.dsp_values())]
     r.ptt(1)
     r.run(.1)
     t0 = onair(r)
-    while r.now() < t0 + seconds:
+    while r.now() < t0 + 8.5:
         if seen[-1][1] != r.dsp_values():
             seen.append((round(r.now() - t0, 2), r.dsp_values()))
         r.run(.02)
@@ -201,28 +198,70 @@ def values(plan, seconds):
     r.run(.8)
     check("the carrier is left alone", r.app("tx_switches") == 0)
     print("     over time:", seen)
-    told = [struct.unpack_from(">3H", f, 1)[::2] for t, who, f in r.b.dvdsp.log if who == "host" and f[0] == 0x30 and t / 32e6 > r.armed]
-    want = [v for _, v in seen[1:]] if plan == 1 else [seen[0][1], STOCK]
-    check(f"the DSP is sent command 12 30 with each of these, and no other: {told}", told == want)
-    return r, seen
-
-
-def level():
-    r, seen = values(1, 9.4)
-    check("the five steps, in time", [v for _, v in seen] == [STOCK, (0x6000, 22000), (0x6000, 32767), STOCK, (0x3000, 11000), STOCK]
-          and all(abs(t - w) < .06 for (t, _), w in zip(seen[1:], (2, 4, 6, 7, 9))))
+    told = [struct.unpack_from(">2H", f, 1) for t, who, f in r.b.dvdsp.log if who == "host" and f[0] == 0x30 and t / 32e6 > r.armed]
+    check(f"the DSP is sent command 12 30 with each of these, and no other: {told}", told == [v for _, v in seen[1:]])
+    check("the steps, in time", [v for _, v in seen] == [STOCK, (0x7FFF, 0), (0x6000, 0x1000), (0x3000, 0x4000), STOCK]
+          and all(abs(t - w) < .06 for (t, _), w in zip(seen[1:], (2, 4, 6, 8))))
     let_go(r)
 
 
-def third():
-    r, seen = values(2, 1.5)
-    check("changed before the transmission and all through it", [v for _, v in seen] == [(0x6000, 22000)])
+def key():
+    """the words of each part of KEY, one period against what the FPGA should have at each moment"""
+    r = start(2, mode=5)
+    r.ptt(1)
+    r.run(9.2)
+    r.ptt(0)
+    r.run(.8)
+    t0 = onair(r)
+    fm, cw, fm4, cw4 = 0x01800010, 0x020003, 0x8200, 0x100200
+    want = {1.0: [(0, 0x600, fm & ~GATE | MARK), (30, 0x600, fm | MARK)],
+            2.6: [(0, 0x600, fm), (0, 0x620, "cw"), (30, 0x600, fm | MARK), (30, 0x620, "fm")],
+            4.2: [(0, 0x600, fm | MARK), (0, 0x620, "cw"), (2, 0x600, fm), (32, 0x600, fm | MARK), (34, 0x600, fm | MARK), (34, 0x620, "fm")],
+            5.8: [(0, 0x600, fm | MARK | 6), (0, 0x620, "cw"), (0, 0x404, cw4), (2, 0x600, fm | 6), (32, 0x600, fm | MARK | 6), (34, 0x600, fm | MARK), (34, 0x620, "fm"), (34, 0x404, fm4)]}
+    want[7.4] = want[4.2]
+    mode = lambda a, v: v if a != 0x620 else {0x02: "cw", 0x0C: "fm"}.get(v >> 16 & 0xFF) if not (v & RISE and v >> 16 & 0xFF == 2) else "slow"
+    for start_, w in want.items():
+        good = []
+        for i in range(20):
+            p = start_ + .06 * i
+            got = [((t - t0 - p) * 1e3, a, mode(a, v)) for t, a, v in r.log if a in (0x404, 0x600, 0x620) and p - .001 < t - t0 < p + .059]
+            good.append(len(got) == len(w) and all(g[1:] == x[1:] and abs(g[0] - x[0]) < .5 for g, x in zip(got, w)))
+        check(f"part at {start_} s: {sum(good)} of 20 periods as planned", all(good))
+    check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x404, 0x600, 0x620, 0x704)]))
+    gains = [(round(t - t0, 2), hex(v)) for t, v in r.words(0x704) if t > t0 - .001]
+    check(f"gains: {gains}", [v for _, v in gains][:3] == ["0x0", "0x8000", "0x0"] and abs(gains[1][0] - 7.2) < .01 and abs(gains[2][0] - 8.8) < .01)
+    check("stock's words again at the end", r.words(0x404)[-1][1] == fm4)
     let_go(r)
 
 
-def first():
-    r, seen = values(3, 1.5)
-    check("changed before the transmission and all through it", [v for _, v in seen] == [(0x3000, 11000)])
+def sound():
+    """DR_MOD, sample by sample, against the same sounds made here"""
+    sys.path.insert(0, str(WORK / "ic_cfw_apps/mods/tx-test"))
+    import tones
+    many, sine = tones.many(), tones.sine()
+    r = start(3, mode=5)
+    r.ptt(1)
+    r.b.ssif.sink_limit = 96000 * 12
+    r.b.ssif.sinks[0].clear()
+    r.run(9.6)
+    x = np.array(r.b.ssif.sinks[0])[:, 0]                # 4 words per sample: w, 0, w, 0
+    r.ptt(0)
+    r.run(.8)
+    check(f"{len(x)} samples, {x.min() / 2 ** 23:+.2f} to {x.max() / 2 ** 23:+.2f} of full scale", len(x) > 440000)
+    on = np.flatnonzero(x)[0]
+    n = np.arange(0, len(x) - on)
+    best = None
+    for name, a, b, make in (("many, 1/4", 1.1, 2.4, lambda n: many[n % 4800] * 2731), ("many, full", 2.6, 3.9, lambda n: many[n % 4800] * 10922), ("many, x 4", 4.1, 5.4, lambda n: many[n % 4800] * 43690),
+                             ("30 Hz 1/16", 6.1, 6.9, lambda n: sine[n * 100 % 4800] * 2731 + sine[n * 3 % 4800] * 4096), ("30 Hz 1/4", 7.1, 7.9, lambda n: sine[n * 100 % 4800] * 2731 + sine[n * 3 % 4800] * 16384),
+                             ("30 Hz full", 8.1, 8.9, lambda n: sine[n * 100 % 4800] * 2731 + sine[n * 3 % 4800] * 60000)):
+        k = np.arange(int(a * 48000), int(b * 48000))    # samples after the sound's start at 1 s
+        got = x[on + k - 48000]
+        if best is None:                                 # where in the endless sound it began
+            best = next((s for s in range(4800) if (make(k[:200] + s) >> 8 == got[:200]).all()), None)
+        check(f"{name}: every sample right", best is not None and (make(k + best) >> 8 == got).all())
+    check("silent before, between and after", not x[:on].any() and not x[on + int(4.55 * 48000):on + int(4.95 * 48000)].any() and not x[on + int(8.05 * 48000):].any())
+    check("the carrier is left alone", r.app("tx_switches") == 0)
+    check(f"gains {[hex(v) for _, v in r.words(0x704)]}", 0x8000 in [v for _, v in r.words(0x704)])
     let_go(r)
 
 
@@ -237,7 +276,7 @@ def refuse():
     r.tap(ARM)
     r.log.clear()
     r.ptt(1, wait=1.5)
-    check(f"FM: {r.state()}, nothing switched", r.state() == "armed" and r.app("tx_switches") == 0 and any(v & GATE for _, v in r.words(0x600)))
+    check(f"GATE in FM: {r.state()}, nothing switched", r.state() == "armed" and r.app("tx_switches") == 0 and any(v & GATE for _, v in r.words(0x600)))
     r.ptt(0, wait=.5)
     r.civ(0x26, 0, 0x17, 0, 1)
     r.tap(ARM)

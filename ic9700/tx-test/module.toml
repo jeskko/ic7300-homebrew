@@ -3,10 +3,10 @@ models = ["ic9700"]
 id = "io.github.jeskko.tx-test"
 name = "TX TEST"
 short = "TXTEST"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["ic7300-homebrew contributors"]
 license = "MIT"
-description = "Measuring aid for a dummy load: switches the carrier and the deviation of a D-STAR transmission that somebody else started. Never transmits by itself."
+description = "Measuring aid for a dummy load: changes the carrier, the deviation or the sound of a transmission that somebody else started. Never transmits by itself."
 sdk = ">=0.2.2, <0.3"
 
 [firmware]
@@ -25,7 +25,7 @@ order = 61
 modes = ["any"]
 
 [resources]
-code_bytes = 16384
+code_bytes = 40960
 ram_bytes = 1024
 
 # no "tx": the app can't key the radio. "audio.read" is for the timer hook.

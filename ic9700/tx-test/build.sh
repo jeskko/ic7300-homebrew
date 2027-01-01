@@ -9,6 +9,7 @@ here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../.." && pwd)
 work=$(realpath "${1:-$repo/scratch/dmr-rx}"); cd "$work/ic_cfw_apps"
 [ -f work/out/dmr/program.bin ] || { echo "run ic9700/dmr-rx/build.sh first"; exit 1; }
 rm -rf mods/tx-test; mkdir -p mods/tx-test; cp -r "$here/src" "$here/module.toml" mods/tx-test/
+cp "$here/tones.py" mods/tx-test/; python3 "$here/tones.py" >mods/tx-test/src/tones.h
 box=(); command -v bwrap >/dev/null && box=(bwrap --ro-bind / / --tmpfs /home --dev /dev --proc /proc --bind "$work" "$work" --unshare-net --unshare-pid --die-with-parent)
 "${box[@]}" python3 -m tools.ic705mod build --dat work/firmware/9700J150.plain.dat --mod mods/tx-test --split --sd --out work/out/txtest
 python3 - work/out/dmr/program.bin work/out/txtest/program.bin <<'EOF'

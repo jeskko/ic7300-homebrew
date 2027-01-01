@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""radio_analyse.py's "gate" and "level" on made signals: what was put in must come out. About 20 s, no radio."""
+"""radio_analyse.py's "gate", "level", "key" and "sound" on made signals: what was put in must come out. About 20 s, no radio."""
 import contextlib
 import io
 import sys
@@ -32,14 +32,17 @@ def carrier(ramp_on, ramp_off, late, jitter, follows, rng):
     return a
 
 
-def signal(path, a, deviation, offset=300):
-    """random bits with a Gaussian filter, recorded as by a HackRF"""
+def bits(n, deviation, offset=300):
+    """-> frequency over time: random bits with a Gaussian filter"""
     rng = np.random.default_rng(1)
-    n = len(a)
-    bits = np.repeat(rng.choice([-1., 1.], n // 20 + 1), 20)[:n]
+    b = np.repeat(rng.choice([-1., 1.], n // 20 + 1), 20)[:n]
     t = np.arange(-40, 41) / 20
     g = np.exp(-2 * (np.pi * .5 * t) ** 2 / np.log(2))
-    f = np.convolve(bits, g / g.sum(), "same") * deviation + offset
+    return np.convolve(b, g / g.sum(), "same") * deviation + offset
+
+
+def signal(path, a, f):
+    """this level and frequency, recorded as by a HackRF"""
     z = np.r_[np.zeros(FS // 2), a * np.exp(2j * np.pi * np.cumsum(f) / FS), np.zeros(FS // 2)].astype(np.complex64)
     x = sg.resample_poly(z, WHOLE, 1).astype(np.complex64)
     x *= np.tile(np.exp(2j * np.pi * np.arange(144) * ra.UP / ra.RATE).astype(np.complex64), len(x) // 144 + 1)[:len(x)]
@@ -55,7 +58,7 @@ def signal(path, a, deviation, offset=300):
 def gate_case(name, follows, ramp_on, ramp_off, late, jitter):
     with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
         p = Path(t, "x.cs8")
-        signal(p, carrier(ramp_on, ramp_off, late, jitter, follows, np.random.default_rng(3)), 1090)
+        signal(p, carrier(ramp_on, ramp_off, late, jitter, follows, np.random.default_rng(3)), bits(10 * FS, 1090))
         got = list(ra.gate(p).values())
     good = True
     for g, f, on, off in zip(got, follows, ramp_on, ramp_off):
@@ -74,7 +77,7 @@ def level_case(name):
         dev[int(s * FS):], off[int(s * FS):] = d, o
     with tempfile.TemporaryDirectory() as t, contextlib.redirect_stdout(io.StringIO()) as said:
         p = Path(t, "x.cs8")
-        signal(p, np.ones(10 * FS), dev, off)
+        signal(p, np.ones(10 * FS), bits(10 * FS, dev, off))
         got = ra.level(p)
     good = len(got) >= 17
     for at, d, c in got:
@@ -83,11 +86,63 @@ def level_case(name):
     return good, name, said.getvalue()
 
 
+def key_case(name):
+    """parts 1 (slow), 3 and 5 (fast) follow, 2 does nothing, 4 is 600 Hz off in the CW mode"""
+    n = 10 * FS
+    a, f, t = np.ones(n), np.full(n, 300.), np.arange(n) / FS * 1e3
+    for start, off, on, e0, e1 in ((1000, 3.5, 15, 0, 30), (4200, 1.25, 1.6, 2, 32), (5800, 1.25, 1.6, 2, 32), (7400, 1.25, 1.6, 2, 32)):
+        for i in range(20):
+            s, e = start + 60 * i + e0, start + 60 * i + e1
+            k = slice(int((s - 10) * 96), int((e + 25) * 96))
+            a[k] *= np.clip(np.maximum(1 - (t[k] - s) / off, (t[k] - e) / on), 0, 1)
+            if start == 5800:
+                f[int((s - 2) * 96):int((e + 2) * 96)] += 600
+    k = slice(7200 * 96, 8800 * 96)
+    f[k] += 700 * np.sin(2 * np.pi * t[k])
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
+        p = Path(d, "x.cs8")
+        signal(p, a, f)
+        one, two, three, four, five = ra.key(p).values()
+    good = bool(one) and not two and all(abs(o["rise"] - 1.28) < .2 and abs(o["fall"] - 1) < .2 and o["left"] < -30 for o in (three, four, five))
+    good = good and abs(one["rise"] - 12) < .8 and abs(one["fall"] - 2.8) < .3 and abs(three["early"]) < 30 and abs(four["early"] - 600) < 60 and abs(four["before"] - 600) < 60 and abs(four["later"]) < 10
+    return good and abs(five["tone"] / 700 - 1) < .03 and abs(five["steady"] / 700 - 1) < .03, name, said.getvalue()
+
+
+def sound_case(name):
+    """a path like the one expected: pre-emphasis, high-pass at 200 Hz, limiter at 4.4 kHz, 7.3 ms late; the response must come back"""
+    fs = ra.tones.RATE
+    many, sine, n = ra.tones.many(), ra.tones.sine(), np.arange(10 * fs)
+    t, x = n / fs, np.zeros(10 * fs)
+    for a, b, g in ((1, 2.5, 2731), (2.5, 4, 10922), (4, 5.5, 43690)):
+        k = (t >= a) & (t < b)
+        x[k] = many[n[k] % 4800] * g
+    for a, g in ((6, 4096), (7, 16384), (8, 60000)):
+        k = (t >= a) & (t < a + 1)
+        x[k] = sine[n[k] * 100 % 4800] * 2731. + sine[n[k] * 3 % 4800] * g
+    hp, pre = sg.butter(2, 200, "high", fs=fs), (np.array([1, -.9]) * 30000, [1.])
+    f = np.clip(sg.lfilter(*pre, sg.lfilter(*hp, x / 2 ** 31)), -4400, 4400)
+    f = np.r_[np.zeros(350), f[:-350]] + 300
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
+        p = Path(d, "x.cs8")
+        signal(p, np.ones(10 * FS), sg.resample_poly(f, 2, 1, padtype="line"))
+        got, low = ra.sound(p)
+    w = ra.tones.TONES
+    want = sg.freqz(*hp, worN=w, fs=fs)[1] * sg.freqz(*pre, worN=w, fs=fs)[1]
+    ratio = got / want
+    turn = np.angle(ratio * np.exp(-2j * np.pi * w * np.polyfit(w[20:], np.unwrap(np.angle(ratio[20:])), 1)[0] / 2 / np.pi))
+    strong = w >= 100
+    good = np.abs(20 * np.log10(np.abs(ratio[strong]))).max() < .3 and np.ptp(np.unwrap(turn)[strong]) < .15
+    tone = np.abs(sg.freqz(*hp, worN=[30, 1000], fs=fs)[1] * sg.freqz(*pre, worN=[30, 1000], fs=fs)[1])
+    good = good and all(abs(l[1] / (32767 * 2731 / 2 ** 31 * tone[1]) - 1) < .03 for l in low) and abs(low[2][0] / (32767 * 60000 / 2 ** 31 * tone[0]) - 1) < .1
+    return good, name, said.getvalue() + f"worst level error {np.abs(20 * np.log10(np.abs(ratio[strong]))).max():.2f} dB, phase {np.ptp(np.unwrap(turn)[strong]):.2f} rad\n"
+
+
 def main():
     cases = [(gate_case, "all three follow, the third with 8 ms", (True,) * 3, (3.6, 1.6, 8), (3.6, 1.6, 8), .4, .05),
              (gate_case, "bit 16 does nothing, switching uneven by 0.5 ms", (True, False, True), (1.6, 1, 3.6), (3.6, 1, 3.6), 1.2, .5),
              (gate_case, "nothing follows", (False,) * 3, (1, 1, 1), (1, 1, 1), 0, 0),
-             (level_case, "deviation and centre in steps")]
+             (level_case, "deviation and centre in steps"), (key_case, "KEY: slow, nothing, fast, fast with another frequency, with a tone"),
+             (sound_case, "SOUND: a known filter comes back")]
     with ProcessPoolExecutor(4) as pool:
         done = [f.result() for f in [pool.submit(*c) for c in cases]]
     for good, name, said in done:

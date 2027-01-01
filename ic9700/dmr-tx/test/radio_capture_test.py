@@ -67,6 +67,8 @@ class Pretended:
             return c + b(4)
         if c == b"\x15\x12":
             return c + b(200 if self.fault == "swr" and time.monotonic() - self.since > .5 else 10)
+        if c in (b"\x16\x42", b"\x16\x43", b"\x16\x4b"):                                  # and 16 5D is refused
+            return c + bytes([self.fault == "tone" and c[1] == 0x42 and self.mode[0] == 5])
         if c == b"\x16\x47":
             return c + self.bk
         if c[:2] == b"\x16\x47":
@@ -97,7 +99,8 @@ class Pretended:
                 os.write(self.fd, bytes([0xFE, 0xFE, 0, ADDRESS, 0, 0, 0xFD, 0xFE, 0xFE, 0xE0, ADDRESS]) + self.answer(f[4:]) + b"\xfd")
 
 
-CASES = (("only look", "", [], 0, False), ("address given", "", ["--address", "94"], 0, False), ("wrong address", "", ["--address", "a2"], 1, False), ("both", "", ["--transmit", "both"], 0, True), ("named file", "", ["--transmit", "dstar", "--name", "gate"], 0, True), ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
+CASES = (("only look", "", [], 0, False), ("address given", "", ["--address", "94"], 0, False), ("wrong address", "", ["--address", "a2"], 1, False), ("both", "", ["--transmit", "both"], 0, True), ("named file", "", ["--transmit", "dstar", "--name", "gate"], 0, True), ("FM", "", ["--transmit", "fm", "--name", "key"], 0, True), ("FM with a tone", "tone", ["--transmit", "fm"], 1, False),
+         ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
          ("repeater shift found while sending", "shift", ["--transmit", "dstar"], 1, True), ("repeater shift set", "duplex", ["--transmit", "dstar"], 1, False),
          ("power can't be set", "power stuck", ["--transmit", "dstar"], 1, False), ("no HackRF", "no hackrf", ["--transmit", "cw"], 1, False),
          ("radio stops answering", "deaf", ["--transmit", "dstar"], 1, True), ("stopped from outside", "", ["--transmit", "dstar", "--seconds", "8"], 1, True))
@@ -116,6 +119,8 @@ def one(case, t, hack):
     good = (p.returncode != 0) == code and not r.tx and (r.longest > 0) == sent and r.longest < 4 and (r.now() == r.first or fault == "power stuck")
     if name == "named file":
         good = good and [f.name for f in Path(t, name).iterdir()] == ["dstar-gate.cs8"]
+    if name == "FM":
+        good = good and [f.name for f in Path(t, name).iterdir()] == ["fm-key.cs8"] and b"\x26\x00\x05\x00\x01" in r.log
     print(f"{'ok   ' if good else 'FAIL '} {name}: exit {p.returncode}, sent {r.longest:.1f} s, off {not r.tx}, settings back {r.now() == r.first}; {out.strip().splitlines()[-1][:110]}")
     return good
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Two recordings of a stock IC-9700 for notes/ic9700-dmr-tx.md: a D-STAR transmission and fast CW dots. The radio is run over USB
-(CI-V), a HackRF a few metres away records. DUMMY LOAD on the radio's 430 MHz connector; no cable between the two.
+"""Recordings of an IC-9700 for notes/ic9700-dmr-tx.md: a D-STAR transmission, fast CW dots, or FM for ../../tx-test. The radio is run
+over USB (CI-V), a HackRF a few metres away records. DUMMY LOAD on the radio's 430 MHz connector; no cable between the two.
 
     test/radio_capture.py --freq 434400000            shows the radio's state and the plan; nothing is changed or sent
-    test/radio_capture.py --freq 434400000 --transmit dstar|cw|both
+    test/radio_capture.py --freq 434400000 --transmit dstar|cw|both|fm
 
 Set by hand before (menu numbers differ between firmware versions, so they aren't touched here): CW rise time 2 ms, time-out timer
 3 min, USB SEND and USB keying off. Lowest power. The transmitter is switched off after --seconds, on any error, on Ctrl-C, and when the
@@ -19,7 +19,8 @@ from pathlib import Path
 import serial
 
 RATE, UP = 2880000, 500000
-DV, CW = b"\x17\x00\x01", b"\x03\x00\x01"                   # mode, data mode off, filter 1
+MODE = {"dstar": b"\x17\x00\x01", "cw": b"\x03\x00\x01", "fm": b"\x05\x00\x01"}      # mode, data mode off, filter 1
+TONES = {b"\x16\x42": "repeater tone", b"\x16\x43": "tone squelch", b"\x16\x4b": "DTCS", b"\x16\x5d": "tone function"}
 
 
 class Refused(Exception):
@@ -114,16 +115,21 @@ def restore(r, old):
 def one(r, a, kind):
     """One recording with one transmission in the middle."""
     r.ask(b"\x05" + bytes.fromhex(f"{a.freq:010d}")[::-1])
-    r.ask(b"\x26\x00" + (DV if kind == "dstar" else CW))
+    r.ask(b"\x26\x00" + MODE[kind])
     r.ask(b"\x14\x0a" + bcd(0))
     if kind == "cw":
         r.ask(b"\x14\x0c" + bcd(255))                       # 48 WPM: a dot is 25 ms
         r.ask(b"\x16\x47\x00")                              # break-in off: PTT holds the radio in transmit between the dots
     time.sleep(.3)
     now = state(r)
-    want = DV[0] if kind == "dstar" else CW[0]
-    if now["frequency"] != a.freq or now["mode"][0] != want or now["power"] != 0 or r.ask(b"\x1c\x00") != b"\x00":
+    if now["frequency"] != a.freq or now["mode"][0] != MODE[kind][0] or now["power"] != 0 or r.ask(b"\x1c\x00") != b"\x00":
         raise RuntimeError(f"the radio is not set as asked: {now}")
+    for command, name in TONES.items() if kind == "fm" else ():
+        try:
+            if r.ask(command).strip(b"\0"):
+                raise RuntimeError(f"{name} is on: it would be in the recording, switch it off first")
+        except Refused:                                     # not every model and version knows all four
+            pass
     out = a.out / f"{kind}{a.name and '-' + a.name}.cs8"
     total = a.seconds + 3.5
     hack = subprocess.Popen([a.hackrf, "-r", str(out), "-f", str(a.freq - UP), "-s", str(RATE), "-l", str(a.lna), "-g", str(a.vga), "-a", "0",
@@ -164,7 +170,7 @@ def one(r, a, kind):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--freq", type=int, required=True), p.add_argument("--transmit", choices=["dstar", "cw", "both"])
+    p.add_argument("--freq", type=int, required=True), p.add_argument("--transmit", choices=["dstar", "cw", "both", "fm"])
     p.add_argument("--port"), p.add_argument("--baud", type=int, default=115200), p.add_argument("--address", type=lambda v: int(v, 16), help="CI-V address in hex; found by itself when left out")
     p.add_argument("--seconds", type=float, default=10), p.add_argument("--out", type=Path, default=Path("scratch/dmr-tx/radio")), p.add_argument("--name", default="", help="added to the file name: gate -> dstar-gate.cs8")
     p.add_argument("--lna", type=int, default=16), p.add_argument("--vga", type=int, default=16), p.add_argument("--hackrf", default="hackrf_transfer")

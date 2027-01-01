@@ -47,7 +47,14 @@ More input than in the table above: a receiver takes the centre frequency from t
 
 - Bursts are easier than continuous sending: with the carrier off, the input can take any value and prepare the filter for the next burst.
 - **Open: the headroom, the weak point of this way.** 144 times is 43 dB, 466 times 53 dB, above an ordinary tone. How much input the FPGA takes before its filters is not known. The 24-bit link has room for 6 times the full scale of 16-bit sound (O).
-- The filter must be measured on the radio in question, to about 3 %.
+- The filter must be measured on the radio in question, to about 3 %. TX TEST's plan SOUND does that, with the headroom, in one transmission of 10 s (built, works in the emulator, not sent yet).
+
+**How an app gets its samples in (J 1.50, code; every sample checked in the emulator ✅):**
+
+- `DR_MOD` is SSIF0, DMA channel 4, buffer 0x204abd40: two halves of 576 bytes, each 36 samples (0.75 ms at 48 kHz) of four 32-bit words `w, 0, w, 0`. Status 0xe8200124 bit 7 tells which half is being sent; the other one is free.
+- The stock function that fills it (0x200e6f20) runs in the same timer interrupt as the `if.rx` hook of ic_cfw_apps, just before it. So a hook writes its 36 samples over stock's, cleans the cache, and nothing else has to be changed.
+- Stock's source is byte 0x204107c1: 0 silence, 1 the voice memory (16 kHz), 2 LAN (48 kHz, factor 10922, so full 16-bit sound is 1/6 of the 32-bit range).
+- Gains in FPGA word `+0x704`: byte 0 microphone, 1 `DR_MOD` (stock plays the voice memory with 0x80), 2 analogue inputs. 0x8000 = our samples only.
 
 ### B. The D-STAR input, `DR_DVTX`: the better way
 
@@ -122,6 +129,22 @@ So the time is exact enough for slots, but the level climbs through more than ha
 
 **What a ramp of 3.6 ms means:** between two bursts there are 2.5 ms. Either the edges of our own burst are weaker (a receiver that looks at frequency only hardly minds), or the other slot hears our ramp for up to 1 ms on each side. Fine for a hotspot or direct mode, not clean for a repeater.
 
+### Why the carrier climbs slowly in DV: not by the main CPU (J 1.50, emulator ✅)
+
+All words the main CPU sends to the FPGA in a transmission, compared for FM, DV, CW and USB. While the signal is on:
+
+| Word | FM | DV | CW |
+|---|---|---|---|
+| `+0x404` | 0x8200 | 0x38200 | 0x100200 |
+| `+0x600` | 0x01800010 | 0x00800010, later 0x01800010 | 0x01800016, **bit 4 on all the time, only bit 16 follows the key** |
+| `+0x620`, bits 16 to 23 = mode | 0x010c0003 | 0x01100003 | 0x01020003 |
+| `+0x704` | 0x00640080 | 0x00640080 | 0 |
+
+- Nothing is sent during the climb, and no word holds a time for it but the CW rise time, which does nothing in DV (M). So the ramp is the FPGA's own (I).
+- CW is fast because it doesn't use the gate at all: the gate stays open and the keying bit switches inside it (✅ for the words, I for the FPGA).
+- **Idea:** send the burst in FM or DV, and change only the mode in `+0x620` to CW around the gap, with the keying bit off in it. Then the edges should be CW's 1.3 and 1.6 ms. Whether the FPGA changes its mode without a jump in level, frequency or phase is not known.
+  TX TEST's plan KEY tries it in four ways (built, works in the emulator, not sent yet).
+
 ## Patent
 
 The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 and EP1748425, "expired", 26 March 2024. USA [US8359197](https://patents.google.com/patent/US8359197B2/en) "active" until 20 May 2028. So no built app with the encoder for others; build from source at home, as with the decoder's tables.
@@ -132,7 +155,8 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
    Also done: sent by a HackRF at its lowest gain, received by a handheld.
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
-   **Next:** (a) in the main CPU's code, what sets the speed of the climb, and what is different in CW; (b) the ceiling of B for certain: amplitude 0x7fff, and the second value, presumably an offset in the samples' own unit; (c) A: our signal through `DR_MOD` in FM. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+   Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
+4. **Next: TX TEST 0.2.0, three transmissions of 10 s into the dummy load.** KEY: does the CW mode give fast edges in FM. SOUND: filter and headroom of A. LEVEL: the ceiling of B for certain, with amplitude 0x7fff and the second value, presumably an offset in the samples' own unit. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 

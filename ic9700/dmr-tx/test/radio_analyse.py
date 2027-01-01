@@ -4,13 +4,19 @@
     test/radio_analyse.py dstar scratch/dmr-tx/radio/dstar.cs8      response of the modulator's D-STAR input, level within runs of equal bits
     test/radio_analyse.py cw    scratch/dmr-tx/radio/cw.cs8         edges of the dots, level during a dot, carrier left in the gaps
     test/radio_analyse.py gate  scratch/dmr-tx/radio/dstar-gate.cs8     does the carrier follow ../../tx-test's plan GATE: edges, timing, gaps
-    test/radio_analyse.py level scratch/dmr-tx/radio/dstar-level.cs8    deviation and centre over time, for its other plans
+    test/radio_analyse.py level scratch/dmr-tx/radio/dstar-level.cs8    deviation and centre over time, for its plan LEVEL
+    test/radio_analyse.py key   scratch/dmr-tx/radio/fm-key.cs8     the same as gate for its plan KEY, and the frequency and tone around the gaps
+    test/radio_analyse.py sound scratch/dmr-tx/radio/fm-sound.cs8   its plan SOUND: response of the FM path from DR_MOD, what is left of 30 Hz
 
 Only bits as they are on the air are looked at; no header, data or speech is decoded."""
 import sys
+from pathlib import Path
 
 import numpy as np
 import scipy.signal as sg
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tx-test"))
+import tones
 
 RATE, UP = 2880000, 500000
 dB = lambda v: 20 * np.log10(v)
@@ -106,43 +112,111 @@ def envelope(path, fs=96000):
     return a, on[0], on[-1]
 
 
+def edges(a, first, name, start, count, expect=(0, 30), fs=96000):
+    """one part of a plan: `count` gaps, every 60 ms from `start` s; expect = ms in the period at which off and on are sent.
+    -> ({what: value}, where it goes off, where on); ({}, [], []) = the carrier doesn't follow"""
+    begin, least = first + int((start - .02) * fs), count - 2
+    p = a[begin:begin + int((count * .06 + .03) * fs)]
+    clear = np.flatnonzero((p > .7) | (p < .3))                                          # noise on a slow edge crosses .5 more than once
+    turn = np.flatnonzero(np.diff((p[clear] > .5).astype(int)))
+    mid = np.array([(clear[i] + clear[i + 1]) // 2 if clear[i + 1] - clear[i] < 2 else clear[i] + int(np.median(np.flatnonzero(np.diff(np.sign(p[clear[i]:clear[i + 1] + 1] - .5))))) for i in turn], int)
+    falls = p[clear[turn]] > .5
+    up, dn = mid[~falls], mid[falls]
+    if len(up) < least or len(dn) < least:
+        print(f"{name}: the carrier doesn't follow ({len(dn)} gaps; level {np.percentile(p, 1):.2f} to {np.percentile(p, 99):.2f})")
+        return {}, [], []
+    n = min(len(up), len(dn), count)
+    dn, up = dn[:n], up[:n]
+    late = {}
+    for which, e, off in (("off", dn, expect[0]), ("on", up, expect[1])):
+        d = e / fs * 1e3 - 20 - off - 60 * np.arange(n)
+        late[which] = (np.median(d), d.min() - np.median(d), d.max() - np.median(d))
+    fall, rise, left = [], [], []
+    for d, u in zip(dn, up):
+        f, g = p[d - 960:d + 960], p[u - 960:u + 960]                                    # 10 ms on both sides
+        full_f, full_g = np.median(f[:192]), np.median(g[-192:])
+        fall.append(np.flatnonzero(f > .9 * full_f)[-1] - np.flatnonzero(f > .1 * full_f)[-1])
+        rise.append(np.argmax(g > .9 * full_g) - np.argmax(g > .1 * full_g))
+        left.append(np.mean(p[d + 1150:u - 770] ** 2))                                   # 12 ms after the one edge to 8 ms before the other
+    noise = np.mean(a[4800:first - 4800] ** 2)
+    o = dict(fall=np.median(np.abs(fall)) / fs * 1e3, rise=np.median(rise) / fs * 1e3, left=10 * np.log10(np.mean(left)), **late)
+    print(f"{name}: follows. 90 to 10 % {o['fall']:.2f} ms, 10 to 90 % {o['rise']:.2f} ms; in the gaps {o['left']:.1f} dB (noise alone {10 * np.log10(noise):.1f} dB)")
+    shape = np.median([p[u:u + 2400] for u in up], 0)
+    print("    level by ms after going on: " + " ".join(f"{m}:{shape[m * 96]:.2f}" for m in (1, 2, 3, 5, 8, 12, 16, 20, 24)))
+    for k, v in late.items():
+        print(f"    half level going {k}: {v[0]:+.2f} ms from the plan counted from the carrier's start, each within {v[1]:+.2f} to {v[2]:+.2f} ms")
+    return o, dn + begin, up + begin
+
+
 def gate(path):
     """the three parts of the plan; per part {what: value}, {} = the carrier doesn't follow"""
+    a, first, last = envelope(path)
+    print(f"carrier for {(last - first) / 96000:.2f} s")
+    return {name: edges(a, first, name, start, 33)[0] for name, start in (("bit 4", 1.), ("bit 16", 3.5), ("bit 4, rise time 8 ms", 6.))}
+
+
+def key(path):
+    """as gate, and the carrier's frequency right after going on against later: another mode may put it elsewhere. Last part: the tone"""
     fs, out = 96000, {}
     a, first, last = envelope(path, fs)
+    z = np.convolve(load(path, RATE // fs), sg.firwin(97, 12000, fs=fs), "same")
     print(f"carrier for {(last - first) / fs:.2f} s")
-    for name, start in (("bit 4", 1.), ("bit 16", 3.5), ("bit 4, rise time 8 ms", 6.)):
-        p = a[first + int((start - .02) * fs):first + int((start + 2.02) * fs)]
-        clear = np.flatnonzero((p > .7) | (p < .3))                                      # noise on a slow edge crosses .5 more than once
-        turn = np.flatnonzero(np.diff((p[clear] > .5).astype(int)))
-        mid = np.array([(clear[i] + clear[i + 1]) // 2 if clear[i + 1] - clear[i] < 2 else clear[i] + int(np.median(np.flatnonzero(np.diff(np.sign(p[clear[i]:clear[i + 1] + 1] - .5))))) for i in turn], int)
-        falls = p[clear[turn]] > .5
-        up, dn = mid[~falls], mid[falls]
-        if len(up) < 30 or len(dn) < 30:
-            print(f"{name}: the carrier doesn't follow ({len(dn)} gaps; level {np.percentile(p, 1):.2f} to {np.percentile(p, 99):.2f})")
-            out[name] = {}
+    turn = z[1:] * np.conj(z[:-1])
+    hz = lambda at, lo, hi: np.angle(sum(turn[i + int(lo * 96):i + int(hi * 96)].sum() for i in at)) * fs / 2 / np.pi
+    whole = hz([first + int(.3 * fs)], 0, 600)
+    f = np.convolve(np.angle(turn * np.exp(-2j * np.pi * whole / fs)) * fs / 2 / np.pi, sg.firwin(193, [700, 1300], fs=fs, pass_zero=False), "same")
+    for name, start, expect in (("bit 4", 1., (0, 30)), ("CW mode, no mark", 2.6, (0, 30)), ("CW mode and mark", 4.2, (2, 32)), ("and CW's other words", 5.8, (2, 32)), ("CW mode and mark, with a tone", 7.4, (2, 32))):
+        o, dn, up = edges(a, first, name, start, 20, expect)
+        out[name] = o
+        if not o:
             continue
-        dn, up = dn[:30], up[:30]                                                        # the last gap of the plan is shorter
-        late = {}
-        for which, e, off in (("off", dn, 0), ("on", up, 30)):
-            d = e / fs * 1e3 - 20 - off - 60 * np.arange(30)
-            late[which] = (np.median(d), d.min() - np.median(d), d.max() - np.median(d))
-        fall, rise, left = [], [], []
-        for d, u in zip(dn, up):
-            f, g = p[d - 960:d + 960], p[u - 960:u + 960]                                # 10 ms on both sides
-            full_f, full_g = np.median(f[:192]), np.median(g[-192:])
-            fall.append(np.flatnonzero(f > .9 * full_f)[-1] - np.flatnonzero(f > .1 * full_f)[-1])
-            rise.append(np.argmax(g > .9 * full_g) - np.argmax(g > .1 * full_g))
-            left.append(np.mean(p[d + 1150:u - 770] ** 2))                               # 12 ms after the one edge to 8 ms before the other
-        noise = np.mean(a[4800:first - 4800] ** 2)
-        out[name] = dict(fall=np.median(np.abs(fall)) / fs * 1e3, rise=np.median(rise) / fs * 1e3, left=10 * np.log10(np.mean(left)), **{k: v for k, v in late.items()})
-        o = out[name]
-        print(f"{name}: follows. 90 to 10 % {o['fall']:.2f} ms, 10 to 90 % {o['rise']:.2f} ms; in the gaps {o['left']:.1f} dB (noise alone {10 * np.log10(noise):.1f} dB)")
-        shape = np.median([p[u:u + 2400] for u in up], 0)
-        print("    level by ms after going on: " + " ".join(f"{m}:{shape[m * 96]:.2f}" for m in (1, 2, 3, 5, 8, 12, 16, 20, 24)))
-        for k, v in late.items():
-            print(f"    half level going {k}: {v[0]:+.2f} ms from the plan counted from the carrier's start, each within {v[1]:+.2f} to {v[2]:+.2f} ms")
+        if start < 7:
+            o["early"], o["later"], o["before"] = hz(up, 0, 1) - whole, hz(up, 8, 24) - whole, hz(dn, -1.5, -.5) - whole
+            print(f"    frequency against the steady carrier: first ms {o['early']:+.0f} Hz, 8 to 24 ms {o['later']:+.0f} Hz, last ms before the gap {o['before']:+.0f} Hz")
+        else:
+            t = np.arange(960)                                                           # 10 ms, ten periods
+            size = lambda at: 2 * abs(np.mean(f[at:at + 960] * np.exp(-2j * np.pi * 1000 * t / fs)))
+            o["tone"], o["steady"] = np.median([size(u + 960) for u in up]), np.median([size(first + int((7.22 + .01 * i) * fs)) for i in range(15)])
+            print(f"    1 kHz tone: {o['tone']:.0f} Hz deviation 10 to 20 ms after going on, {o['steady']:.0f} Hz before the gaps began")
     return out
+
+
+def sound(path):
+    """-> (Hz per tone and full scale of DR_MOD as complex numbers, without the delay; the part with 30 Hz)"""
+    fs, N = 48000, tones.N
+    z = np.convolve(load(path, RATE // fs), sg.firwin(193, 9000, fs=fs), "same")
+    a = np.abs(z)
+    on = np.flatnonzero(a > .5 * np.percentile(a, 70))[0]
+    f = np.angle(z[1:] * np.conj(z[:-1])) * fs / 2 / np.pi
+    X = lambda start, n: np.fft.rfft(f[on + int(start * fs):on + int(start * fs) + n * N].reshape(n, N).mean(0)) * 2 / N        # bin = 10 Hz
+    sent, at = np.fft.rfft(tones.many()) * 2 / N, tones.TONES // 10
+    other = np.setdiff1d(np.arange(1, 451), at)
+    spectra = []
+    for start, gain in ((1.2, 2731), (2.7, 10922), (4.2, 43690)):
+        x = X(start, 12)
+        spectra.append((x, x[at] / sent[at] / gain * 2. ** 31))
+        wave = f[on + int(start * fs):on + int(start * fs) + 12 * N]
+        rest = np.sqrt((np.abs(x[other]) ** 2).sum() / (np.abs(x[at]) ** 2).sum())
+        print(f"x {gain}: peaks {np.abs(wave - np.median(wave)).max():.0f} Hz; what is not in the tones {dB(rest):.1f} dB")
+    # the loudest one that isn't limited yet stands for the response: least noise
+    bend = np.median(np.abs(dB(np.abs(spectra[2][1] / spectra[1][1]))))
+    use = 2 if bend < .3 else 1
+    x, h = spectra[use]
+    d = np.arange(N)                                                                     # the delay that lines up neighbouring tones best
+    delay = d[np.argmax(np.abs(np.exp(2j * np.pi * np.outer(d, tones.TONES) / fs) @ (h / np.abs(h))))]
+    got = [s[1] * np.exp(2j * np.pi * tones.TONES * delay / fs) for s in spectra]
+    unsure = np.array([dB(1 + np.sqrt(np.mean(np.abs(x[other[np.argsort(np.abs(other - k))[:6]]]) ** 2)) / abs(x[k])) for k in at])     # from the empty places nearby
+    print(f"response from x {(2731, 10922, 43690)[use]} (x 43690 against x 10922: {bend:.2f} dB, the middle one of the changes)")
+    print("   Hz   kHz deviation at full scale  +- dB | x 2731, x 10922, x 43690 against it, dB | phase, degrees")
+    for i, t in enumerate(tones.TONES):
+        print(f"{t:5d} {abs(got[use][i]) / 1e3:14.2f} {unsure[i]:12.2f}    " + " ".join(f"{dB(abs(g[i] / got[use][i])):+8.2f}" for g in got) + f" {np.degrees(np.angle(got[use][i])):8.0f}")
+    low = []
+    print("1 kHz with 30 Hz below it:")
+    for start, gain in ((6.2, 4096), (7.2, 16384), (8.2, 60000)):
+        x = np.abs(X(start, 7))
+        low.append((x[3], x[100], np.hypot(x[97], x[103])))
+        print(f"  30 Hz x {gain}: {x[3]:.1f} Hz left of it, harmonics at 60 to 300 Hz {np.sqrt((x[6:31:3] ** 2).sum()):.1f} Hz; 1 kHz {x[100]:.0f} Hz, its sidebands at 30 Hz {np.hypot(x[97], x[103]):.1f} Hz")
+    return got[use], low
 
 
 def level(path):
@@ -163,4 +237,4 @@ def level(path):
 
 
 if __name__ == "__main__":
-    {"dstar": dstar, "cw": cw, "gate": gate, "level": level}[sys.argv[1]](sys.argv[2])
+    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound}[sys.argv[1]](sys.argv[2])
