@@ -28,7 +28,7 @@ ic9700/tx-test/build.sh
 ic9700/tx-test/test/run.sh                # in the emulator, about a minute; needs one run of ic9700/dmr-rx/test/emulator/run.sh before
 ```
 
-The radio keeps the program it got with DMR RX; the build script checks that it is the same. Copy `scratch/dmr-rx/card-txtest/IC-9700/MODS/` (the app and `LIST.TXT`) over the same folder on the card and switch the radio off and on. To remove it: delete `TXTEST.ICM` and its line in `LIST.TXT`.
+The radio keeps the program it got with DMR RX; the build script checks that it is the same. Copy `scratch/dmr-rx/card-txtest/IC-9700/MODS/` (the app and `LIST.TXT`) over the same folder on the card, then **cut the radio's DC power** (off with POWER first) and switch on again. POWER alone is only standby: the loader keeps the list of apps it read at the last real start (`make_list` in ic_cfw_apps' `sdk/src/loader.c`), and a new app doesn't show up. To remove it: delete `TXTEST.ICM` and its line in `LIST.TXT`.
 
 ## A measurement
 
