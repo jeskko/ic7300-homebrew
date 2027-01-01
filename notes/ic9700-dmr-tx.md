@@ -93,10 +93,16 @@ So the gap is clean and the edges fit between two bursts, if barely. The climb w
 Read in the listing of E 1.50; J has the same code 0x10 further on and the same RAM addresses ✅.
 
 - **Bit 16, CW mark:** copied from byte 0x204109ae (at 0x200fe350) without a look at the mode. But the only code that sets the byte (0x200ff71c) does so in CW and CW-R only. In CW with transmit held and no mark there is no carrier, in FM and DV there is one without the bit. So the FPGA looks at it in CW only (I).
-- **Bit 4:** set in every mode while the signal is on. In DV the word is 0x00800010 on the air and 0x00800000 just before and after (O, from traced overs); bit 24 is the voice modulator and stays 0 in DV. The time from the one to the other at the start is where TX Delay goes, "holds RF off". So bit 4 is presumably the gate (I).
+- **Bit 4:** set in every mode while the signal is on. In DV the word is 0x00800010 on the air and 0x00800000 just before and after (O, from traced overs; the same in our emulator ✅). Bit 24 is the voice modulator. O has it at 0 in DV; in our emulator stock sets it 0.22 s after bit 4, when byte 0x2041068e is set (0x200545fc) ✅, so a program has to take the word as stock sent it last. Not known if a radio does the same. The time from the one to the other at the start is where TX Delay goes, "holds RF off". So bit 4 is presumably the gate (I).
 - **M, from the end of our D-STAR recording:** the carrier goes down in a straight line, 3.6 ms from full to nothing. That is a made ramp, not a stage losing its supply. CW has the same straight line, 1.6 ms. The rise time was set to 2 ms both times, and stock sends that setting (`+0x620` bits 24 and 25) in all modes but one, so in DV the FPGA seems to use a ramp of its own.
 - **M, start of D-STAR:** the gate opens to about a third of the level, the power control needs another 12 ms to full.
 - **Timing:** words for the FPGA go through a queue (0x200fc584), one every 35 µs, by a timer interrupt ✅ (code). The stock main loop makes the word (0x200fe26c) and sends it only when it differs from what it sent last (0x200fd384). So an app can put its own values into the queue, followed by the stock "take over" step (0x200fd3bc), and stock doesn't undo them until something changes. Good enough for slots: 0.1 ms, plus what the FPGA's own processor takes (not known).
+
+### From PTT to the carrier (J 1.50, code and emulator ✅)
+
+- Byte 0x20410874 is the step: 0 receive, 1 asked, 2 and 3 on the way, 4 to 7 back (handlers in a table of pairs, at E 0x200f1a18; copy in 0x20479a3d). Step 1 stays as long as the check at 0x20025b8c (E 0x20025b34) says no.
+- One reason for no: the frequency is not in the list of transmit bands at 0x2047156c, pairs of first and last Hz, ended by 0xffffffff. The list comes from the SUB CPU; JJ1BBY's emulator has none, so there the radio never transmits. With the three amateur bands written into it, a D-STAR transmission runs from start to end: +0x600 = 0x00800000 at 5 ms, 0x00800010 at 8 ms after PTT; at the end 0x00800000, 5 ms later receive.
+- Low byte of `+0x610` = the RF POWER setting, 0 to 255, also at 0x20410624.
 
 **What a ramp of 3.6 ms means:** between two bursts there are 2.5 ms. Either the edges of our own burst are weaker (a receiver that looks at frequency only hardly minds), or the other slot hears our ramp for up to 1 ms on each side. Fine for a hotspot or direct mode, not clean for a repeater.
 
@@ -109,7 +115,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 1. **Done. On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
    Also done: sent by a HackRF at its lowest gain, received by a handheld.
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
-3. **Next. A small test app, same set-up, stock D-STAR as the signal:** (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three need the main CPU only. Then the rest: drive voltage, higher power.
+3. **Next. A small test app, same set-up, stock D-STAR as the signal. Built and working in the emulator ([ic9700/tx-test](../ic9700/tx-test/README.md)), not yet on the radio:** (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three need the main CPU only. Then the rest: drive voltage, higher power.
    If (c) fails, B is out without a change in the FPGA, and A remains. Not looked at: the DSP's own program and the FPGA's contents.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.

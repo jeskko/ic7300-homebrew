@@ -124,7 +124,7 @@ def one(r, a, kind):
     want = DV[0] if kind == "dstar" else CW[0]
     if now["frequency"] != a.freq or now["mode"][0] != want or now["power"] != 0 or r.ask(b"\x1c\x00") != b"\x00":
         raise RuntimeError(f"the radio is not set as asked: {now}")
-    out = a.out / f"{kind}.cs8"
+    out = a.out / f"{kind}{a.name and '-' + a.name}.cs8"
     total = a.seconds + 3.5
     hack = subprocess.Popen([a.hackrf, "-r", str(out), "-f", str(a.freq - UP), "-s", str(RATE), "-l", str(a.lna), "-g", str(a.vga), "-a", "0",
                              "-n", str(int(total * RATE))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -166,13 +166,15 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--freq", type=int, required=True), p.add_argument("--transmit", choices=["dstar", "cw", "both"])
     p.add_argument("--port"), p.add_argument("--baud", type=int, default=115200), p.add_argument("--address", type=lambda v: int(v, 16), help="CI-V address in hex; found by itself when left out")
-    p.add_argument("--seconds", type=float, default=10), p.add_argument("--out", type=Path, default=Path("scratch/dmr-tx/radio"))
+    p.add_argument("--seconds", type=float, default=10), p.add_argument("--out", type=Path, default=Path("scratch/dmr-tx/radio")), p.add_argument("--name", default="", help="added to the file name: gate -> dstar-gate.cs8")
     p.add_argument("--lna", type=int, default=16), p.add_argument("--vga", type=int, default=16), p.add_argument("--hackrf", default="hackrf_transfer")
     a = p.parse_args()
     if not 430000000 <= a.freq <= 440000000:
         p.error("70 cm only")
     if not 1 <= a.seconds <= 30:
         p.error("1 to 30 seconds")
+    if not a.name.replace("-", "").isalnum() and a.name:
+        p.error("a name of letters, digits and -")
     ports = [a.port] if a.port else sorted(glob.glob("/dev/serial/by-id/*IC-9700*A-if00*"))
     if len(ports) != 1:
         p.error(f"which port? {ports}")

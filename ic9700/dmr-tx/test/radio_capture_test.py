@@ -97,7 +97,7 @@ class Pretended:
                 os.write(self.fd, bytes([0xFE, 0xFE, 0, ADDRESS, 0, 0, 0xFD, 0xFE, 0xFE, 0xE0, ADDRESS]) + self.answer(f[4:]) + b"\xfd")
 
 
-CASES = (("only look", "", [], 0, False), ("address given", "", ["--address", "94"], 0, False), ("wrong address", "", ["--address", "a2"], 1, False), ("both", "", ["--transmit", "both"], 0, True), ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
+CASES = (("only look", "", [], 0, False), ("address given", "", ["--address", "94"], 0, False), ("wrong address", "", ["--address", "a2"], 1, False), ("both", "", ["--transmit", "both"], 0, True), ("named file", "", ["--transmit", "dstar", "--name", "gate"], 0, True), ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
          ("repeater shift found while sending", "shift", ["--transmit", "dstar"], 1, True), ("repeater shift set", "duplex", ["--transmit", "dstar"], 1, False),
          ("power can't be set", "power stuck", ["--transmit", "dstar"], 1, False), ("no HackRF", "no hackrf", ["--transmit", "cw"], 1, False),
          ("radio stops answering", "deaf", ["--transmit", "dstar"], 1, True), ("stopped from outside", "", ["--transmit", "dstar", "--seconds", "8"], 1, True))
@@ -114,6 +114,8 @@ def one(case, t, hack):
         p.send_signal(signal.SIGTERM)
     out = p.communicate(timeout=60)[0]
     good = (p.returncode != 0) == code and not r.tx and (r.longest > 0) == sent and r.longest < 4 and (r.now() == r.first or fault == "power stuck")
+    if name == "named file":
+        good = good and [f.name for f in Path(t, name).iterdir()] == ["dstar-gate.cs8"]
     print(f"{'ok   ' if good else 'FAIL '} {name}: exit {p.returncode}, sent {r.longest:.1f} s, off {not r.tx}, settings back {r.now() == r.first}; {out.strip().splitlines()[-1][:110]}")
     return good
 

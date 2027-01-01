@@ -3,6 +3,8 @@
 
     test/radio_analyse.py dstar scratch/dmr-tx/radio/dstar.cs8      response of the modulator's D-STAR input, level within runs of equal bits
     test/radio_analyse.py cw    scratch/dmr-tx/radio/cw.cs8         edges of the dots, level during a dot, carrier left in the gaps
+    test/radio_analyse.py gate  scratch/dmr-tx/radio/dstar-gate.cs8     does the carrier follow ../../tx-test's plan GATE: edges, timing, gaps
+    test/radio_analyse.py level scratch/dmr-tx/radio/dstar-level.cs8    deviation and centre over time, for its other plans
 
 Only bits as they are on the air are looked at; no header, data or speech is decoded."""
 import sys
@@ -96,5 +98,69 @@ def cw(path):
           f"all added in phase {dB(abs(left.mean()) / top):.1f} dB")
 
 
+def envelope(path, fs=96000):
+    """level (1 = full carrier), and where the carrier comes on and ends"""
+    a = np.abs(np.convolve(load(path, RATE // fs), sg.firwin(97, 12000, fs=fs), "same"))
+    a /= np.median(a[a > .5 * np.percentile(a, 60)])
+    on = np.flatnonzero(a > .5)
+    return a, on[0], on[-1]
+
+
+def gate(path):
+    """the three parts of the plan; per part {what: value}, {} = the carrier doesn't follow"""
+    fs, out = 96000, {}
+    a, first, last = envelope(path, fs)
+    print(f"carrier for {(last - first) / fs:.2f} s")
+    for name, start in (("bit 4", 1.), ("bit 16", 3.5), ("bit 4, rise time 8 ms", 6.)):
+        p = a[first + int((start - .02) * fs):first + int((start + 2.02) * fs)]
+        clear = np.flatnonzero((p > .7) | (p < .3))                                      # noise on a slow edge crosses .5 more than once
+        turn = np.flatnonzero(np.diff((p[clear] > .5).astype(int)))
+        mid = np.array([(clear[i] + clear[i + 1]) // 2 if clear[i + 1] - clear[i] < 2 else clear[i] + int(np.median(np.flatnonzero(np.diff(np.sign(p[clear[i]:clear[i + 1] + 1] - .5))))) for i in turn], int)
+        falls = p[clear[turn]] > .5
+        up, dn = mid[~falls], mid[falls]
+        if len(up) < 30 or len(dn) < 30:
+            print(f"{name}: the carrier doesn't follow ({len(dn)} gaps; level {np.percentile(p, 1):.2f} to {np.percentile(p, 99):.2f})")
+            out[name] = {}
+            continue
+        dn, up = dn[:30], up[:30]                                                        # the last gap of the plan is shorter
+        late = {}
+        for which, e, off in (("off", dn, 0), ("on", up, 30)):
+            d = e / fs * 1e3 - 20 - off - 60 * np.arange(30)
+            late[which] = (np.median(d), d.min() - np.median(d), d.max() - np.median(d))
+        fall, rise, left = [], [], []
+        for d, u in zip(dn, up):
+            f, g = p[d - 960:d + 960], p[u - 960:u + 960]                                # 10 ms on both sides
+            full_f, full_g = np.median(f[:192]), np.median(g[-192:])
+            fall.append(np.flatnonzero(f > .9 * full_f)[-1] - np.flatnonzero(f > .1 * full_f)[-1])
+            rise.append(np.argmax(g > .9 * full_g) - np.argmax(g > .1 * full_g))
+            left.append(np.mean(p[d + 1150:u - 770] ** 2))                               # 12 ms after the one edge to 8 ms before the other
+        noise = np.mean(a[4800:first - 4800] ** 2)
+        out[name] = dict(fall=np.median(np.abs(fall)) / fs * 1e3, rise=np.median(rise) / fs * 1e3, left=10 * np.log10(np.mean(left)), **{k: v for k, v in late.items()})
+        o = out[name]
+        print(f"{name}: follows. 90 to 10 % {o['fall']:.2f} ms, 10 to 90 % {o['rise']:.2f} ms; in the gaps {o['left']:.1f} dB (noise alone {10 * np.log10(noise):.1f} dB)")
+        shape = np.median([p[u:u + 2400] for u in up], 0)
+        print("    level by ms after going on: " + " ".join(f"{m}:{shape[m * 96]:.2f}" for m in (1, 2, 3, 5, 8, 12, 16, 20, 24)))
+        for k, v in late.items():
+            print(f"    half level going {k}: {v[0]:+.2f} ms from the plan counted from the carrier's start, each within {v[1]:+.2f} to {v[2]:+.2f} ms")
+    return out
+
+
+def level(path):
+    """every half second: the deviation exceeded 10 % of the time, and the centre. Bits, not speech: both are steady in stock"""
+    fs = 48000
+    z = np.convolve(load(path, 60), sg.firwin(97, 9000, fs=fs), "same")
+    on = np.flatnonzero(np.abs(z) > .5 * np.percentile(np.abs(z), 70))
+    f = np.angle(z[1:] * np.conj(z[:-1])) * fs / 2 / np.pi
+    out = []
+    for at in np.arange(.5, (on[-1] - on[0]) / fs - .5, .5):
+        q = f[on[0] + int((at + .06) * fs):on[0] + int((at + .44) * fs)]                 # clear of the changes at whole seconds
+        low, high = np.percentile(q, [10, 90])
+        out.append((at, (high - low) / 2, (high + low) / 2))
+    print("from s  deviation  centre, Hz")
+    for t, d, c in out:
+        print(f"{t:5.1f} {d:9.0f} {c:9.0f}")
+    return out
+
+
 if __name__ == "__main__":
-    {"dstar": dstar, "cw": cw}[sys.argv[1]](sys.argv[2])
+    {"dstar": dstar, "cw": cw, "gate": gate, "level": level}[sys.argv[1]](sys.argv[2])
