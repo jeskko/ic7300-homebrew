@@ -1,4 +1,4 @@
-/* DMR receiver for the 12 kHz IF of an IC-9700: from IF samples to "who talks to which group". No voice yet.
+/* DMR receiver for the 12 kHz IF of an IC-9700: from IF samples to "who talks to which group" and voice frames (voice.h).
  * Plain C, single-precision floating point, no allocation, no library but sinf/cosf/sqrtf/atan2f. MIT. */
 #ifndef DMR_H
 #define DMR_H
@@ -18,6 +18,8 @@ struct dmr_slot {
     uint32_t bursts, headers, voice, terminators, idle, csbk, data, bad;     /* counters */
     uint32_t emb_ok, emb_bad;            /* embedded LC: complete and right, or not */
     uint32_t last;                       /* dmr.time of the last burst, 24 kHz samples */
+    uint8_t  clear;                      /* voice of the present call is known to be unencrypted */
+    uint8_t  sound[216];                 /* the last voice burst: 3 frames of 72 bits, one per byte; new when .voice has changed */
     /* working state */
     uint8_t  emb[4][4], emb_have;
 };

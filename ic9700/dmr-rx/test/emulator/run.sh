@@ -19,12 +19,13 @@ export PYTHONPATH=$t/shim:$emu LIBUNICORN_PATH=$t/lib PYTHONDONTWRITEBYTECODE=1
 box=(); command -v bwrap >/dev/null && box=(bwrap --ro-bind / / --tmpfs /home --dev /dev --proc /proc --bind "$work" "$work" --unshare-net --unshare-pid --die-with-parent)
 py() { "${box[@]}" "$t/venv/bin/python" "$t/run.py" "$work" "$@"; }
 cd "$emu"
+gcc -O2 -I "$work/mbelib" -o "$t/dmr" "$here/../host.c" "$here"/../../src/{dmr,voice}.c -lm; VOICE=$t/voice_ "$t/dmr" "$wav" >"$t/host.log"      # to compare with
 py prepare
 fail=0
-for s in sides_nocard sides record screen receive swapped nocard; do             # the longest first, four at a time
+for s in sides_nocard voice sides record screen receive swapped nocard; do             # the longest first, four at a time
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || fail=1; done
     py $s >"$t/$s.log" 2>&1 &
 done
 while [ -n "$(jobs -rp)" ]; do wait -n || fail=1; done
-for s in receive swapped record screen sides sides_nocard nocard; do echo "== $s"; tail -n 12 "$t/$s.log"; done
-! grep -q "^WRONG\|^Traceback" "$t"/{receive,swapped,record,screen,sides,sides_nocard,nocard}.log && [ $fail = 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }
+for s in receive swapped voice record screen sides sides_nocard nocard; do echo "== $s"; tail -n 12 "$t/$s.log"; done
+! grep -q "^WRONG\|^Traceback" "$t"/{receive,swapped,voice,record,screen,sides,sides_nocard,nocard}.log && [ $fail = 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }

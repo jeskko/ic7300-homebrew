@@ -1,7 +1,10 @@
 /* DMR RX: the radio side of the DMR receiver. An app for JJ1BBY's ic_cfw_apps on an IC-9700 with Japanese firmware 1.50. MIT.
  *
- * if.rx (timer interrupt)  copies the receiver's IF from the DMA buffer into a ring, both words of each sample
- * the worker (own thread)  runs one receiver per word, and writes a short recording to the SD card when asked
+ * if.rx (timer interrupt)  copies the receiver's IF from the DMA buffer into a ring, both words of each sample,
+ *                          and hands decoded speech to the queue the radio's own voice player uses
+ * play.route (main loop)   answers "yes, a recording is being played" while there is speech
+ * the worker (own thread)  runs one receiver per word, decodes the speech of one call, and writes a short
+ *                          recording to the SD card when asked
  * ui.tick                  draws the lower 120 lines of the screen; integers only
  *
  * Receive only: no permission to transmit, tune or change a setting. */
@@ -10,6 +13,7 @@
 #include "ic705.h"
 #include "ic705_ui.h"
 #include "dmr.h"
+#include "voice.h"
 
 #define NOFPU __attribute__((target("general-regs-only")))       /* interrupts and ui.tick must leave the FPU alone */
 
@@ -18,16 +22,29 @@
 #define IF_BUFFER     0x204AC640u
 #define IF_HALF       0x240u
 #define IF_FRAMES     36u                                        /* 4 words each, sound in the top 16 bits of words 0 and 1 */
+/* DMA channel 9 = DR_PLY, the player's way to the FPGA: 16 kHz, two channels, 12 samples every 0.75 ms. Before it the stock
+ * queue of 13 such blocks; the player (0x200F5604) keeps at least 6 in it, so an empty queue is free for us. */
+#define DMA9_STATUS   (*(const volatile uint32_t *)0xE8200464u)
+#define PLY_QUEUE     0x204AD840u
+#define PLY_BLOCKS    13u
+#define PLY_BYTES     48u
+#define PLY_WR        (*(volatile uint8_t *)0x204ADAB0u)
+#define PLY_RD        (*(const volatile uint8_t *)0x204ADAB1u)
 #define TIMER_TICKS   (*(const volatile uint32_t *)0x20410008u)  /* the stock timer interrupt's counter, 250 us */
 
 #define RING          32768u                                     /* 0.68 s */
 #define BLOCK         960u                                       /* 20 ms */
 #define DUMP_FRAMES   (48000u * 4u)                              /* 4 s, 768 KB */
 
+#define PLAY          8192u                                      /* speech to play, 16 kHz: 0.5 s */
+#define LEAD          640u                                       /* silence before it, against gaps: 40 ms */
+#define HANG          24u                                        /* the speaker stays ours 24 blocks = 0.48 s after the last speech */
+
 #define TOP           152u
 #define ROW(n)        (TOP + 5u + 19u * (n))
 #define BUTTON_X      396u
 #define BUTTON_Y      246u
+#define VOICE_Y       218u
 #define GREY          IC_COL_TEXT_SUB
 #define HEARD         2u
 
@@ -35,10 +52,14 @@ static int16_t (*ring)[2], (*dump)[2];
 static struct dmr *rx;                                           /* one receiver for each word */
 static volatile uint32_t wr, on, missed, last_half = 2;
 static volatile uint32_t dump_state;                             /* 0 idle, 1 filling, 2 writing, 3 written, 4 failed */
+static int16_t *play;
+static struct voice *voice;
+static volatile uint32_t play_wr, play_rd, talking;              /* talking: speech is being decoded or played */
+static volatile uint32_t choice;                                 /* 0 whoever speaks first, 1 / 2 that slot, 3 silent */
 static uint32_t dump_n, started, epoch, shown, drawn_gen, touching;
 
 /* For tests and a debugger. status: 0 not started, 1 ready, 2 no memory */
-volatile uint32_t dmr_status, dmr_blocks;
+volatile uint32_t dmr_status, dmr_blocks, dmr_played, dmr_gaps;
 
 struct call { uint32_t target, source, secs; uint8_t slot, group, hh, mm; };
 struct view {
@@ -51,8 +72,31 @@ struct view {
 static struct view views[2];
 static volatile uint32_t gen;                                    /* views[gen & 1] is the finished one */
 
+NOFPU static void feed_player(void)
+{
+    if ((DMA9_STATUS & 0x41u) != 0x41u || !play || PLY_WR != PLY_RD)
+        return;
+    uint32_t rd = play_rd;
+    if (play_wr - rd < PLY_BYTES / 4u)
+        return;
+    const uint32_t w = PLY_WR;
+    if (w >= PLY_BLOCKS)
+        return;
+    volatile int16_t *q = (volatile int16_t *)(PLY_QUEUE + PLY_BYTES * w);
+    for (uint32_t i = 0; i < PLY_BYTES / 4u; i++, rd++)
+        q[2u * i] = q[2u * i + 1u] = play[rd % PLAY];
+    play_rd = rd;
+    PLY_WR = (uint8_t)(w + 1u == PLY_BLOCKS ? 0u : w + 1u);      /* the stock handler takes it right after this hook */
+    dmr_played++;
+}
+
+/* The radio asks here whether its voice player is on the screen, and sends the player's sound to the speaker if so. */
+NOFPU uint32_t on_route(void) { return on && talking; }
+
 NOFPU void on_if(void)
 {
+    if (on && talking)
+        feed_player();
     const uint32_t s = DMA8_STATUS;
     if ((s & 0x41u) != 0x41u || !on || !ring)
         return;
@@ -122,6 +166,78 @@ static void write_dump(void)
 }
 
 static int32_t whole(float x) { return (int32_t)(x < 0 ? x - 0.5f : x + 0.5f); }
+
+/* ---- speech ---- */
+
+struct speech { int32_t word, slot; uint32_t seen[2][2], quiet; int16_t old[16]; };
+
+static void queue(struct speech *s, const int16_t *x, uint32_t n)         /* 8 kHz -> 16 kHz */
+{
+    static const int16_t half[8] = {-26, 97, -236, 481, -893, 1618, -3178, 10329};       /* halfway between two samples, of 16384 */
+    uint32_t w = play_wr;
+    for (uint32_t i = 0; i < n; i++) {
+        memmove(s->old, s->old + 1, 15u * sizeof s->old[0]);
+        s->old[15] = x[i];
+        int32_t y = 0;
+        for (uint32_t k = 0; k < 8u; k++)
+            y += half[k] * (s->old[k] + s->old[15u - k]);
+        y >>= 14;
+        play[w++ % PLAY] = s->old[7];
+        play[w++ % PLAY] = (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : y);
+    }
+    __asm__ volatile("dmb" ::: "memory");
+    play_wr = w;
+}
+
+static void hush(struct speech *s)
+{
+    talking = 0;
+    s->slot = -1;
+    s->quiet = 0;
+}
+
+/* after each block: a new voice burst in the call we follow, or in any when we follow none */
+static void speak(struct speech *s)
+{
+    if (!play || !voice)
+        return;
+    if (s->slot >= 0 && ++s->quiet > HANG)
+        hush(s);
+    const uint32_t want = choice;
+    if (want == 3u || (s->slot >= 0 && want && (int32_t)want != s->slot + 1))
+        hush(s);
+    for (int32_t k = 0; k < 2; k++)
+        for (int32_t i = 0; i < 2; i++) {
+            const struct dmr_slot *q = &rx[k].slot[i];
+            if (q->voice == s->seen[k][i])
+                continue;
+            s->seen[k][i] = q->voice;
+            if (!q->clear || want == 3u || (want && (int32_t)want != i + 1) || (s->slot >= 0 && (s->word != k || s->slot != i)))
+                continue;
+            if (s->slot < 0) {
+                s->word = k;
+                s->slot = i;
+                voice_restart(voice);
+                memset(s->old, 0, sizeof s->old);
+                play_rd = play_wr;
+            }
+            s->quiet = 0;
+            uint32_t w = play_wr;
+            if (w == play_rd || w - play_rd < PLY_BYTES / 4u) {          /* the start, or the queue ran dry */
+                if (talking)
+                    dmr_gaps++;
+                for (uint32_t n = 0; n < LEAD; n++)
+                    play[w++ % PLAY] = 0;
+                play_wr = w;
+            }
+            for (uint32_t n = 0; n < 3u && play_wr - play_rd < PLAY - 2u * VOICE_FRAME; n++) {
+                int16_t x[VOICE_FRAME];
+                voice_frame(voice, q->sound + 72u * n, x);
+                queue(s, x, VOICE_FRAME);
+            }
+            talking = 1;
+        }
+}
 
 /* what the screen shows, from the receiver with the most recent sync */
 struct track { uint32_t start, counted; uint8_t on; };
@@ -198,6 +314,9 @@ static void worker(void *arg)
     (void)arg;
     uint32_t rd = 0, busy = 0, frames = 0, seen[2] = {0, 0}, peak[2] = {0, 0}, load = 0, hz = 0, running = 0, frames_load = 0;
     struct track track[2] = {{0, 0, 0}, {0, 0, 0}};
+    struct speech speech;
+    memset(&speech, 0, sizeof speech);
+    hush(&speech);
     rx = ic_alloc(2u * sizeof *rx);
     dump = ic_alloc(DUMP_FRAMES * 4u);
     int16_t (*r)[2] = ic_alloc(RING * 4u);
@@ -206,12 +325,19 @@ static void worker(void *arg)
         ic_log("dmr.no_memory");
         return;
     }
+    if (voice_available()) {
+        voice = ic_alloc(sizeof *voice);
+        play = ic_alloc(PLAY * 2u);
+        if (voice)
+            voice_init(voice);
+    }
     ring = r;
     dmr_status = 1;
     ic_log("dmr.ready");
     while (!ic_module_stopping()) {
         if (!on) {
             running = 0;
+            hush(&speech);
             ic_sleep_ms(50);
             continue;
         }
@@ -223,6 +349,8 @@ static void worker(void *arg)
                 seen[k] = 0;
             }
             track[0].on = track[1].on = 0;
+            memset(speech.seen, 0, sizeof speech.seen);
+            hush(&speech);
             rd = wr;
         }
         const uint32_t n = wr - rd;
@@ -252,6 +380,7 @@ static void worker(void *arg)
         const uint32_t t0 = TIMER_TICKS;
         for (uint32_t k = 0; k < 2u; k++)
             dmr_feed(&rx[k], &ring[at][k], 2, m);
+        speak(&speech);
         busy += TIMER_TICKS - t0;
         rd += m;
         frames += m;
@@ -266,6 +395,7 @@ static void worker(void *arg)
             publish(track, seen, load, peak);
         }
         if (dump_state == 2u) {
+            hush(&speech);
             write_dump();
             rd = wr;                                             /* the card took its time: not the receiver's fault */
             missed = 0;
@@ -275,9 +405,44 @@ static void worker(void *arg)
 
 /* ---- the screen ---- */
 
-NOFPU static uint32_t line(uint32_t x, uint32_t row, const char *s, uint32_t colour)
+/* What is on the screen, so that only characters that change are painted: wiping it all at each update would flicker. */
+#define WIDTH 65u
+static struct { char s[WIDTH]; uint32_t colour; } lines[7];
+static struct { const char *s; uint32_t colour; } buttons[2];
+
+NOFPU static void wipe(void)
 {
-    return ic_gfx_text(x, ROW(row), s, 2, colour);
+    ic_gfx_fill(0, TOP, IC_SCREEN_W, IC_SCREEN_H - TOP, IC_COL_BG);
+    ic_gfx_fill(0, TOP, IC_SCREEN_W, 1, IC_COL_FRAME);
+    for (uint32_t n = 0; n < 7u; n++)
+        for (uint32_t i = 0; i < WIDTH; i++)
+            lines[n].s[i] = ' ';
+    buttons[0].s = buttons[1].s = 0;
+}
+
+NOFPU static void line(uint32_t n, uint32_t y, const char *s, int scale, uint32_t colour)
+{
+    const uint32_t k = (uint32_t)scale, most = k == 2u ? 39u : WIDTH;
+    for (uint32_t i = 0; i < most; i++) {
+        const char c[2] = {*s ? *s++ : ' ', 0};
+        if (c[0] == lines[n].s[i] && (c[0] == ' ' || colour == lines[n].colour))
+            continue;
+        lines[n].s[i] = c[0];
+        ic_gfx_fill(4u + 6u * k * i, y, 6u * k, 7u * k, IC_COL_BG);
+        ic_gfx_text(4u + 6u * k * i, y, c, scale, colour);
+    }
+    lines[n].colour = colour;
+}
+
+NOFPU static void button(uint32_t n, uint32_t y, const char *s, uint32_t colour)
+{
+    if (buttons[n].s == s && buttons[n].colour == colour)
+        return;
+    buttons[n].s = s;
+    buttons[n].colour = colour;
+    ic_gfx_fill(BUTTON_X, y, 82, 24, IC_COL_BG);
+    ic_gfx_frame(BUTTON_X, y, 82, 24, 0, IC_COL_FRAME);
+    ic_gfx_text(BUTTON_X + 41u - 6u * (uint32_t)strlen(s) / 2u, y + 8u, s, 1, colour);
 }
 
 NOFPU static char *who(char *p, uint32_t group, uint32_t target, uint32_t source)
@@ -292,14 +457,12 @@ NOFPU static void draw(const struct view *v)
     static const char *const state[] = {"-", "IDLE", "CONTROL", "DATA", "CALL", "VOICE", "END"};
     static const char *const type[] = {"REPEATER", "HANDHELD", "DIRECT 1", "DIRECT 2"};
     char b[96], *p;
-    ic_gfx_fill(0, TOP, IC_SCREEN_W, IC_SCREEN_H - TOP, IC_COL_BG);
-    ic_gfx_fill(0, TOP, IC_SCREEN_W, 1, IC_COL_FRAME);
     p = put(num(put(num(put(b, "DMR "), (int32_t)(v->hz / 1000000u), 1), "."), (int32_t)(v->hz / 100u % 10000u), 4), "  ");
     if (v->colour >= 0)
         p = put(put(num(put(p, "CC "), v->colour, 1), "  "), v->type >= 0 && v->type < 4 ? type[v->type] : "");
     else
         p = put(p, "NO SIGNAL");
-    line(4, 0, b, v->colour >= 0 ? IC_COL_TEXT : GREY);
+    line(0, ROW(0), b, 2, v->colour >= 0 ? IC_COL_TEXT : GREY);
     for (uint32_t i = 0; i < 2u; i++) {
         const uint32_t s = v->slot[i].state;
         const int talk = s == DMR_VOICE || s == DMR_VOICE_HEADER;
@@ -310,48 +473,52 @@ NOFPU static void draw(const struct view *v)
             if (v->slot[i].encrypted)
                 p = put(p, " ENC");
         }
-        line(4, 1u + i, b, talk ? IC_COL_ORANGE : GREY);
+        line(1u + i, ROW(1u + i), b, 2, talk ? IC_COL_ORANGE : GREY);
     }
     for (uint32_t i = 0; i < HEARD; i++) {
         const struct call *h = &v->heard[i];
-        if (!h->slot)
+        if (!h->slot) {
+            line(3u + i, ROW(3) + 10u * i, "", 1, IC_COL_TEXT);
             continue;
+        }
         p = put(num(put(num(b, h->hh, 2), ":"), h->mm, 2), " S");
         p = who(put(num(p, h->slot, 1), " "), h->group, h->target, h->source);
         p = put(num(put(p, " "), (int32_t)h->secs, 1), "S");
         *p = 0;
-        ic_gfx_text(4, ROW(3) + 10u * i, b, 1, IC_COL_TEXT);
+        line(3u + i, ROW(3) + 10u * i, b, 1, IC_COL_TEXT);
     }
     p = num(put(b, "OFFSET "), v->offset, 1);
     p = num(put(p, "  DEV "), v->deviation, 1);
     p = put(num(put(p, "  ERROR "), v->error, 1), "%");
     p = num(put(num(put(p, "  LC "), (int32_t)v->emb_ok, 1), "/"), (int32_t)v->emb_bad, 1);
     num(put(p, "  BAD "), (int32_t)v->bad, 1);
-    ic_gfx_text(4, ROW(3) + 24u, b, 1, GREY);
+    line(5, ROW(3) + 24u, b, 1, GREY);
     p = num(put(b, "WORD "), (int32_t)v->word, 1);
     p = num(put(num(put(p, "  SYNC "), (int32_t)v->syncs[0], 1), "/"), (int32_t)v->syncs[1], 1);
     p = num(put(num(put(p, "  PEAK "), (int32_t)v->level[0], 1), "/"), (int32_t)v->level[1], 1);
     p = put(num(put(p, "  LOAD "), (int32_t)v->load, 1), "%");
     num(put(p, "  LOST "), (int32_t)v->missed, 1);
-    ic_gfx_text(4, ROW(3) + 36u, b, 1, v->missed ? IC_COL_WARN : GREY);
-    static const char *const button[] = {"RECORD", "...", "WRITING", "SAVED", "FAILED"};
+    line(6, ROW(3) + 36u, b, 1, v->missed ? IC_COL_WARN : GREY);
+    static const char *const record[] = {"RECORD", "...", "WRITING", "SAVED", "FAILED"};
     const uint32_t ds = dump_state;
-    if (dump) {
-        ic_gfx_frame(BUTTON_X, BUTTON_Y, 82, 24, 0, IC_COL_FRAME);
-        ic_gfx_text(BUTTON_X + 41u - 6u * (uint32_t)strlen(button[ds]) / 2u, BUTTON_Y + 8u, button[ds], 1, ds == 4u ? IC_COL_WARN : IC_COL_TEXT);
-    }
+    if (dump)
+        button(0, BUTTON_Y, record[ds], ds == 4u ? IC_COL_WARN : IC_COL_TEXT);
+    static const char *const sound[] = {"VOICE AUTO", "VOICE S1", "VOICE S2", "VOICE OFF"};
+    if (play && voice)
+        button(1, VOICE_Y, sound[choice & 3u], talking ? IC_COL_ORANGE : IC_COL_TEXT);
 }
 
 NOFPU static int hidden(void) { return ic_ui_two_bands() || ic_launcher_open(); }
 
 NOFPU void on_tick(void)
 {
-    static uint32_t drawn_dump;
+    static uint32_t drawn_dump, drawn_voice;
+    const uint32_t v = choice | talking << 2;
     if (!started) {
         started = 1;
         if (!ic_overlay_open(0, IC_SCREEN_H))
             ic_log("dmr.no_overlay");
-        ic_log_u32("dmr.thread", ic_thread_start(worker, 0, 8192));
+        ic_log_u32("dmr.thread", ic_thread_start(worker, 0, 16384));
     }
     if (ic_launcher_epoch() != epoch) {
         epoch = ic_launcher_epoch();
@@ -364,14 +531,16 @@ NOFPU void on_tick(void)
         return;
     }
     const uint32_t g = gen;
-    if (shown && g == drawn_gen && dump_state == drawn_dump)
+    if (shown && g == drawn_gen && dump_state == drawn_dump && v == drawn_voice)
         return;
     drawn_gen = g;
     drawn_dump = dump_state;
-    if (dmr_status == 2u) {
-        ic_gfx_fill(0, TOP, IC_SCREEN_W, IC_SCREEN_H - TOP, IC_COL_BG);
-        line(4, 0, "DMR: NO MEMORY", IC_COL_WARN);
-    } else
+    drawn_voice = v;
+    if (!shown)
+        wipe();
+    if (dmr_status == 2u)
+        line(0, ROW(0), "DMR: NO MEMORY", 2, IC_COL_WARN);
+    else
         draw(&views[g & 1u]);
     if (!shown) {
         ic_overlay_window(TOP, IC_SCREEN_H - TOP);
@@ -385,10 +554,13 @@ NOFPU void on_touch(void)
     uint32_t x, y;
     const uint32_t t = (uint32_t)ic_touch(&x, &y), press = t && !touching;
     touching = t;
-    if (press && on && shown && !hidden() && x >= BUTTON_X && y >= BUTTON_Y && dump && (dump_state == 0u || dump_state > 2u)) {
+    if (!press || !on || !shown || hidden() || x < BUTTON_X)
+        return;
+    if (y >= BUTTON_Y && dump && (dump_state == 0u || dump_state > 2u)) {
         dump_n = 0;
         dump_state = 1;
-    }
+    } else if (y >= VOICE_Y && y < BUTTON_Y && play && voice)
+        choice = (choice + 1u) & 3u;
 }
 
 NOFPU void on_launch(void)

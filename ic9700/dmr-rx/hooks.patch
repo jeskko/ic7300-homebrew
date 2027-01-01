@@ -1,6 +1,6 @@
 --- a/core/profiles/9700-1.50.toml
 +++ b/core/profiles/9700-1.50.toml
-@@ -402,6 +402,20 @@
+@@ -402,6 +402,36 @@
  description = "36 receive-audio samples of the MAIN band (48 kHz, signed 16-bit, IC_AUDIO_RX_BLOCK) from an interrupt handler. Copy them and return: no waiting, no long work."
  permissions = ["audio.read"]
  
@@ -18,13 +18,30 @@
 +description = "Every 0.25 ms in the timer interrupt, before the firmware takes a finished half of the receiver IF buffer. Copy and return."
 +permissions = ["audio.read"]
 +
++# Main loop, once per pass and receiver: is the voice player on the screen (0x70, 0x7F, 0xB3)? The answer goes to
++# 0x20479EB4 / 0x20479EF0 and from there to bit 27 of the FPGA's speaker words (+0x684, +0x6C4): the sound of DR_PLY
++# is heard. Not while transmitting; the firmware sees to that itself.
++[sites.play_route]
++at = 0x20054F40
++original = 0x200D8268
++context = "task"
++
++[hooks."play.route"]
++site = "play_route"
++kind = "guard"
++held_result = 1
++signature = "uint32_t (void)"
++description = "Not 0: the speaker gets what is in the voice player's queue, as if a recording were played. Called all the time: no waiting."
++permissions = ["audio.read"]
++
  [sites.preset_read]
  at = 0x200AE854
  original = 0x20051D28
 --- a/sdk/abi/hooks.txt
 +++ b/sdk/abi/hooks.txt
-@@ -14,3 +14,4 @@
+@@ -14,3 +14,5 @@
  11 gps.nmea
  12 dv.slowdata
  13 dial.hide
 +14 if.rx
++15 play.route

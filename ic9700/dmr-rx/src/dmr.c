@@ -182,6 +182,7 @@ static void link_control(struct dmr_slot *s, const uint8_t *w)
     s->target = (uint32_t)w[3] << 16 | w[4] << 8 | w[5];
     s->source = (uint32_t)w[6] << 16 | w[7] << 8 | w[8];
     s->lc_ok = 1;
+    s->clear = !s->encrypted;
 }
 
 /* the demodulated signal at t + frac, -1 < frac < 1: a cubic through four samples */
@@ -214,6 +215,11 @@ static void embedded(struct dmr *d, struct dmr_slot *s, const uint8_t *u)
         return;
     }
     d->colour = (int16_t)(e >> 3);
+    if (e >> 2 & 1)
+        s->encrypted = 1;
+    else if (!s->lc_ok)
+        s->encrypted = 0;                                       /* joined in the middle of a call */
+    s->clear = !s->encrypted;
     int lcss = e & 3;                                           /* 1 first, 3 middle, 2 last, 0 single */
     if (lcss == 1)
         s->emb_have = 0;
@@ -270,8 +276,10 @@ static void burst(struct dmr *d, uint32_t at, float frac, float mid, float step,
     s->bursts++;
     s->last = d->time;
     if (voice) {
-        s->voice++;
         s->state = DMR_VOICE;
+        memcpy(s->sound, u, 108);
+        memcpy(s->sound + 108, u + 156, 108);
+        s->voice++;
         if (follow) {
             embedded(d, s, u);
         } else {                                                /* burst A: B-F follow every 60 ms without a sync */
@@ -305,6 +313,7 @@ static void burst(struct dmr *d, uint32_t at, float frac, float mid, float step,
         else
             s->terminators++;
         s->state = t == 1 ? DMR_VOICE_HEADER : DMR_END;
+        s->clear = 0;
         if (bad || !rs129(w))
             s->bad++;
         else
@@ -315,7 +324,7 @@ static void burst(struct dmr *d, uint32_t at, float frac, float mid, float step,
     } else if (t == 9) {
         s->idle++;
         s->state = DMR_IDLE;
-        s->lc_ok = 0;
+        s->lc_ok = s->clear = 0;
     } else {
         s->data++;
         s->state = DMR_DATA;

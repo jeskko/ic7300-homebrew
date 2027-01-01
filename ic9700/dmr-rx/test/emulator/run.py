@@ -60,6 +60,20 @@ def shot(r, name):
     Image.fromarray(np.array(img)).save(T / f"{name}.png")
 
 
+def steady(r, name):
+    """The two slot lines just after each of 8 updates: the fewest lit points, and the most."""
+    lit = []
+    for _ in range(8):
+        g = app(r, "gen")
+        while app(r, "gen") == g:
+            r.run_for(0.001)
+        for _ in range(12):
+            r.run_for(0.001)
+            shot(r, name)
+            lit.append(int((np.array(Image.open(T / f"{name}.png").convert("L"))[174:208, :390] > 90).sum()))
+    return min(lit), max(lit)
+
+
 def key(r, name, hold, after=0.3):
     r.key(name, True)
     r.run_for(hold)
@@ -167,6 +181,67 @@ def swapped():
     r, _ = running(recording()[:, ::-1])
     r.run_for(6)
     received(view(r), 1)
+
+
+def spoken(path):
+    return np.frombuffer(Path(path).read_bytes()[44:], "<i2").astype(float)
+
+
+def levels(x, n):
+    return np.log10(x[:len(x) // n * n].reshape(-1, n).std(1) + 30)
+
+
+def alike(x, ref):
+    """best correlation of the 20 ms levels of x (8 kHz) with a stretch of ref, and the gain there in dB"""
+    a = levels(x, 160)
+    best = (-1, 0)
+    for shift in range(0, 160, 40):
+        b = levels(ref[shift:], 160)
+        for i in range(len(b) - len(a) + 1):
+            best = max(best, (np.corrcoef(a, b[i:i + len(a)])[0, 1], 20 * (a - b[i:i + len(a)]).mean()))
+    return best
+
+
+def speaker(r):
+    """what the radio tells the FPGA: the player's sound to the speaker, MAIN and SUB"""
+    return [u32(r, 0x04000000 + a) >> 27 & 1 for a in (0x684, 0x6C4)]
+
+
+def voice():
+    x = recording()
+    r, _ = running(x[:int(14.3 * RATE)])
+    check("before any speech: the speaker as always", speaker(r) == [0, 0] or app(r, "talking") == 1)
+    r.run_for(2)
+    check("speech: switched to the player's sound", app(r, "talking") == 1 and speaker(r) == [1, 1])
+    gaps, blocks, missed = (app(r, n) for n in ("dmr_gaps", "dmr_played", "missed"))
+    r.run_for(6)
+    s = np.array(r.m.bus.ssif.sinks[3][-int(5.5 * RATE):]) >> 8
+    n = app(r, "dmr_played") - blocks
+    check(f"played without gaps ({n} blocks of 0.75 ms in 6 s)", app(r, "dmr_gaps") == gaps and 7950 <= n <= 8050)
+    check("nothing lost", app(r, "missed") == missed and view(r)["load"] < 35)
+    print("     load", view(r)["load"])
+    phase = int(np.argmax([np.abs(s[k::3, 0]).sum() for k in range(3)]))
+    y = s[phase::3]
+    check("both channels the same", (y[:, 0] == y[:, 1]).all())
+    c, g = max(alike(y[k::2, 0].astype(float)[:40000], spoken(T / "voice_2.wav")) for k in (0, 1))
+    check(f"the same speech as on the PC (levels: correlation {c:.3f}, {g:+.1f} dB)", c > 0.95 and abs(g) < 1.5)
+    low, high = steady(r, "voice")
+    check(f"the screen doesn't flicker ({low} to {high} points lit)", low > 0.8 * high > 400)
+    tap(r, 437, 230)                                     # AUTO -> S1: nobody talks there
+    r.run_for(1)
+    check("button to slot 1: silent, speaker given back", app(r, "choice") == 1 and app(r, "talking") == 0 and speaker(r) == [0, 0])
+    tap(r, 437, 230)
+    r.run_for(1)
+    check("slot 2: speaks again", app(r, "choice") == 2 and app(r, "talking") == 1 and speaker(r) == [1, 1])
+    feed(r, x * 0)
+    r.run_for(1.5)
+    check("end of the signal: speaker given back", app(r, "talking") == 0 and speaker(r) == [0, 0])
+    feed(r, x[:int(14.3 * RATE)])
+    r.run_for(3)
+    talked = app(r, "talking")
+    choose(r)
+    r.run_for(0.5)
+    check("app stopped while speaking: speaker given back", talked == 1 and speaker(r) == [0, 0])
 
 
 def record():

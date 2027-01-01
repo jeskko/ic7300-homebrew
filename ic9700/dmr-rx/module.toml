@@ -3,10 +3,10 @@ models = ["ic9700"]
 id = "io.github.jeskko.dmr-rx"
 name = "DMR RX"
 short = "DMRRX"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["ic7300-homebrew contributors"]
 license = "MIT"
-description = "Receives DMR from the receiver's IF: colour code, both time slots, group and radio numbers. No voice yet. Receive only."
+description = "Receives DMR from the receiver's IF: colour code, both time slots, group and radio numbers, and the voice. Receive only."
 sdk = ">=0.2.2, <0.3"
 
 [firmware]
@@ -14,6 +14,7 @@ supports = ["9700-1.50-J"]
 
 [hooks]
 "if.rx" = "on_if"
+"play.route" = "on_route"
 "ui.tick" = "on_tick"
 "touch.event" = "on_touch"
 
@@ -25,7 +26,7 @@ order = 60
 modes = ["any"]
 
 [resources]
-code_bytes = 20480
+code_bytes = 49152
 ram_bytes = 1024
 
 # receive only: no "tx", "radio.tune", "radio.preset" or "settings"

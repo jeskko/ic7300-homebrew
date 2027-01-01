@@ -115,17 +115,18 @@ Debug UART pads: CP7603 `DB_TXD` (ball B11), CP7604 `DB_RXD` (A12) (N).
 ### Could it do DMR? Receive works on a PC
 
 ✅ **Tried on the user's own IC-9700, stock firmware, 2026-12-31.** 20 seconds of a DMR repeater, recorded from the radio's USB sound card with "USB AF/IF Output" set to IF (FM, FIL1), decode with
-`tools/dmr/dmr_if.py`: 447 of 447 frame syncs in step, colour code the same in all 403 data frames, call headers readable, and 783 voice frames without one bit error through mbelib. Outer deviation 1947 Hz (standard: 1944), frequency
+`tools/dmr/dmr_if.py`: 447 of 447 frame syncs in step, colour code the same in all 403 data frames, call headers readable, and speech clear: all 780 voice frames that `dmr-rx` takes from it arrive without one bit error. (The tool swapped two bits of each voice frame until 2027-01-01; the error correction hid it.) Outer deviation 1947 Hz (standard: 1944), frequency
 offset 10 Hz, symbol error 13 % of what a wrong decision takes. The FIL1 filter is flat over 12 kHz ± 8.5 kHz. Left channel = MAIN, right = SUB.
 
-So the receiver and its filter pass DMR without harm. A receive-only app for inside the radio exists since the same day, without voice and so far only run in an emulator: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). The pieces of a whole DMR mode:
+So the receiver and its filter pass DMR without harm. A receive-only app for inside the radio exists, with voice since 2027-01-01 and so far only run in an emulator: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). The pieces of a whole DMR mode:
 
 | Piece | State |
 |---|---|
 | 4-level FSK, 4800 symbols/s, 12.5 kHz | the radio path is wide enough for FM and DV. Own code on the main CPU or in IC502 |
 | Samples for the main CPU | ✅ the 12 kHz IF arrives there all the time, on `DX_IF` (next section). No FPGA or DSP change needed for receive |
 | Transmit audio from the main CPU (`DR_MOD`) | not flat: OpenHamShack measured pre-emphasis, nothing below about 100 Hz and a limiter (their radio, December 2026). They got 4-level FSK through it to a handheld with a correction filter, at about 2 % bit errors. The D-STAR input from the DSP (`DR_DVTX`) is the candidate for a clean path; not measured |
-| AMBE+2 | needs other software: mbelib decodes. Encoding is harder; patents and licences need checking |
+| AMBE+2 | decoding: done in `dmr-rx` with mbelib's tables and an own synthesis. Encoding is harder. A US patent on this codec (8,359,197) was filed in 2003 and granted in 2013; one list gives May 2028 as its end, not checked |
+| Speaker | ✅ in the emulator: the voice player's path, `DR_PLY` (below) |
 | Transmitting in time slots, 27.5 ms on, 32.5 ms off | the open question: how fast the FPGA and the power stages switch. Continuous transmission, as a repeater or hotspot does, avoids it |
 
 ### `DX_IF`: the receiver's IF at the main CPU (firmware 1.50)
@@ -143,6 +144,20 @@ Read from the listing of E 1.50 on 2026-12-31 (J 1.50: [ic9700-firmware.md](ic97
 
 **For an app:** replace the call at 0x20005cf0 with a wrapper. It reads channel 8's status (0xe8200424: bit 6 = a half is ready, bit 7 = which one) before calling the stock handler, which clears bit 6, and copies that half into a queue for a task.
 [ic9700/dmr-rx](../ic9700/dmr-rx/README.md) does this for J 1.50 and decodes DMR from our recording: ✅ in JJ1BBY's emulator (2026-12-31), 48,000 samples a second, none lost. Not tried on a radio. The same interrupt calls the receive audio's handler (0x20005cec) just before, so the stack and the rules are those of a receive audio hook.
+
+### `DR_PLY`: sound from the main CPU to the speaker (firmware 1.50)
+
+How the stock firmware plays its recordings. Read from the listing of J 1.50 and watched in JJ1BBY's emulator on 2027-01-01; addresses J.
+
+- **Wire** (N): CPU ball F22, P4_15 (set to its function 6 at 0x200e5a4c, beside `DX_IF` on P4_14) → R169 → FPGA ball J11. `DR_MOD` (ball E19, SSIF0, DMA channel 4) is the other output, for transmit audio.
+- **Transfer** ✅: DMA channel 9 to SSIF3, buffers 0x204acac0 and 0x204acd00. Its handler 0x200e73e4 (called at 0x20005cf4, right after the one of `DX_IF`) takes 12 stereo samples of 16 bits, 16 kHz, from a queue every 0.75 ms and puts
+  them into every third 48 kHz frame. An empty queue gives silence.
+- **Queue** ✅: 13 blocks of 48 bytes at 0x204ad840, write index 0x204adab0, read index 0x204adab1. The only writer is the voice player's task (0x200f5604), which keeps at least 6 blocks in it.
+- **Switch to the speaker** ✅ (code and emulator): bit 27 of FPGA word +0x684 (MAIN) and +0x6c4 (SUB), the only FPGA words that change when a recording starts. The main loop asks at 0x20054f40 whether the player is on the screen
+  (0x200d8268: screens 0x70, 0x7f, 0xb3) and stores the answer in 0x20479eb4 and 0x20479ef0; 0x200fe178 makes the bit from it, except while transmitting. The squelch gates (+0x738) stay as they are, so the sound comes past the squelch (I).
+- 🟡 Open: whether the FPGA mixes this sound with the received one or replaces it.
+
+**For an app:** put blocks into the queue when it is empty and answer "yes" at 0x20054f40. [ic9700/dmr-rx](../ic9700/dmr-rx/README.md) does so; ✅ in the emulator, not heard on a radio.
 
 ## Sub CPU IC311
 

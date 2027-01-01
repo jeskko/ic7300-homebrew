@@ -50,7 +50,7 @@ for p,k,r in hits:
     s=sym(SY[k]);v=f[p:p+231:10]; A=np.polyfit(s,v,1); res.append((A[1],A[0]*3,np.sqrt(np.mean((v-np.polyval(A,s))**2))/A[0]))
 res=np.array(res);print('offset Hz %.0f, outer deviation %.0f Hz, symbol error rms %.3f (of 1; limit 1)'%tuple(np.median(res,0)))
 from collections import defaultdict
-rW=[0,1]*9+[0,2]*9
+rW=[0,1]*11+[0,2]*7
 rX=[23,10,22,9,21,8,20,7,19,6,18,5,17,4,16,3,15,2,14,1,13,0,12,10,11,9,10,8,9,7,8,6,7,5,6,4]
 rY=[0,2]*4+[0,3]*2+[1,3]*12
 rZ=[5,3,4,2,3,1,2,0,1,13,0,12,22,11,21,10,20,9,19,8,18,7,17,6,16,5,15,4,14,3,13,2,12,1,11,0]
