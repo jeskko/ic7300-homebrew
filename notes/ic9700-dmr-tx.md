@@ -5,7 +5,7 @@ Desk study, PC chain and measurements on a real IC-9700, 2027-01-01. The IC-9700
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
 
-**Short answer:** by calculation yes, through the FM sound path, with about 1 % of the speech frames lost. Our own sound goes out through it, and its filter and its largest input are measured (M); no DMR has gone that way yet. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but ends at 1.45 kHz where DMR needs 3.2 (M). So the sound path (A) is the way; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
+**Short answer:** by calculation yes, through the FM sound path, with about 1 % of the speech frames lost, if one more effect can be corrected: the path changes with the CW mode that makes the fast edges (M, "CW's edges in FM"). Our own sound goes out through it, and its filter and its largest input are measured (M); no DMR has gone that way yet. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but ends at 1.45 kHz where DMR needs 3.2 (M). So the sound path (A) is the way; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
 
 | Piece | State |
 |---|---|
@@ -34,7 +34,7 @@ Main CPU only, nothing else to replace. But it is made for speech. O-radio: 6 dB
 - **The largest input is 1/6 of full scale** (0.1675, fitted from where the overload falls), the same as stock's own full-scale 16-bit sound. Above it the numbers wrap around; they aren't just cut, so an overload is heard as loud bursts. That is **26 times a 1 kHz tone with 1944 Hz**. Whether the gains in `+0x704` come before or after that place isn't known.
 - The limiter behind it is at 4.39 kHz. It works like an automatic gain: a sine comes out as a sine, and after an overload it stays turned down for a while.
 
-**What that means for DMR (S, `ic9700/dmr-tx/test/fm_path.py`: a whole voice call of 13 s through the measured path, heard by our own receiver; one computer voice):**
+**What that means for DMR, as long as the FPGA stays in FM (S, `ic9700/dmr-tx/test/fm_path.py`: a whole voice call of 13 s through the measured path, heard by our own receiver; one computer voice):**
 
 | | Bad bursts of 226 | Call data right / wrong | Speech frames lost of 666 |
 |---|---|---|---|
@@ -164,7 +164,21 @@ All words the main CPU sends to the FPGA in a transmission, compared for FM, DV,
 - **So it works:** edges nearly as in CW, nothing left in the gaps (-42.5 dB, the receiver's noise), each edge within 0.04 ms, the carrier's frequency the same before and after within 1 Hz.
 - **The jump:** going back to FM, the level drops to nothing for about 0.1 to 0.2 ms, 2 ms after the edge. 25 kHz beside the channel the worst millisecond is then -32 dB instead of -38 dB (the HackRF's own noise). It belongs in the rise, before the first symbol; how early FM can come back is the next plan's question.
 - **The climb of 3.3 dB over 17 ms stays.** CW has the same. It looks like the power control (I). A receiver for frequency only doesn't mind.
-- **The 1 kHz tone of the last part wasn't there** (below 1 Hz), and with 0.2.1 the whole plan SOUND wasn't either: the gain word, see A. (0.2.0 had a second fault: it could write its samples just before stock wiped the buffer. Forced in the emulator that is silent too ✅, but it wasn't the reason.) With 0.2.2 the sound goes out; KEY still has to be run again with it.
+- **The 1 kHz tone of the last part wasn't there** (below 1 Hz), and with 0.2.1 the whole plan SOUND wasn't either: the gain word, see A. (0.2.0 had a second fault: it could write its samples just before stock wiped the buffer. Forced in the emulator that is silent too ✅, but it wasn't the reason.) With 0.2.2 it is there, next table.
+
+**How early FM can come back, and the sound across the gaps (M, TX TEST 0.2.2, KEY again):**
+
+| FM after the keying bit | On, 10 to 90 % | Highest level in the first 3 ms | Dropout |
+|---|---|---|---|
+| 0.5 ms | 0.5 ms | 1.77 times full level | none, but the level jumps from a fifth |
+| 1 ms | 1.0 ms | 1.58 | 0.10 ms |
+| 1.5 ms | 1.5 ms | 1.19 | 0.09 ms |
+| **2 ms** | 1.8 ms | 0.97 | 0.09 ms |
+
+- **2 ms is the best of them:** earlier, the level shoots over. The frequency is right about 0.5 ms after FM is back, in all of them, and stays within 1 Hz.
+- **The sound goes on through the gaps, but not unchanged.** A 1 kHz tone (louder than the limiter allows) is there at once when FM is back, but with 0.81 of its level and 30 degrees behind. 22 ms after FM came back there is a second jolt of about 2 ms, and then it is as before the gaps.
+- Likely reason (I): the sound path has a delay of about 22 ms in the FPGA (the tone also begins about 23 to 25 ms after the app writes it), and a stage before that delay works differently in CW mode. So what comes out in the first 22 ms of a burst was treated as in CW, the rest as in FM.
+- **For DMR this matters:** a burst is 27.5 ms long, so the change falls into it, and the correction calculated above is for the FM part only. That the path runs on in the gap is good, the correction needs that. The CW part's filter and the jolt must be measured with a signal below the limiter; if all of it is linear, the same fixed matrix can correct it, because it repeats with every burst.
 
 ## Patent
 
@@ -177,7 +191,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** **Next:** KEY again with 0.2.2: how early FM can come back, and the tone across the gaps. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. **Next:** many tones or noise below the limiter across the gaps, to measure the path as it is in bursts. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 5. A finished call from a file, corrected on the PC, through `DR_MOD` with the gaps: bursts into the dummy load, recorded and decoded by our receiver, then by a handheld. This is the proof of A.
 6. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 

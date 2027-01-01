@@ -194,6 +194,13 @@ def key(path):
             size = lambda at: 2 * abs(np.mean(f[at:at + 960] * np.exp(-2j * np.pi * 1000 * t / fs)))
             o["tone"], o["steady"] = np.median([size(u + 960) for u in up]), np.median([size(first + int((7.22 + .01 * i) * fs)) for i in range(15)])
             print(f"    1 kHz tone: {o['tone']:.0f} Hz deviation 10 to 20 ms after going on, {o['steady']:.0f} Hz before the gaps began")
+            e = np.exp(-2j * np.pi * np.arange(96) / 96)                                 # a period of 60 ms holds 60 of the tone: all gaps alike
+            wide_f = np.convolve(np.angle(turn * np.exp(-2j * np.pi * whole / fs)) * fs / 2 / np.pi, sg.firwin(65, 9000, fs=fs), "same")
+            at = lambda s: np.mean(wide_f[s:s + 96] * e) * 2
+            base = first + int(start * fs)
+            before = np.mean([at(base - 9600 + 96 * i) for i in range(90)])
+            o["by_ms"] = [np.median([at(base + 5760 * g + 96 * m) for g in range(1, 19)]) / before if m > 35 else 0 for m in range(60)]
+            print("    tone by ms of the period, level and degrees against before the gaps: " + " ".join(f"{m}:{abs(c):.2f}/{np.degrees(np.angle(c)):+.0f}" for m, c in enumerate(o["by_ms"]) if m > 35))
     return out
 
 
