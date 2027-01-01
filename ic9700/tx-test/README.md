@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **GATE, LEVEL (0.1.0) and KEY (0.2.0) ran on a radio, 2027-01-01. Version 0.2.1 has run in the emulator only.**
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **GATE (0.1.0), LEVEL (both) and KEY (0.2.0) ran on a radio, 2027-01-01. Version 0.2.1 has run in the emulator only.**
 
 **The app can't key the radio.** It waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -66,6 +66,8 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | Bit 16, rise time | no effect in DV |
 | First value | the amplitude: 0x3000 instead of 0x6000 halves the deviation, 1092 to 551 Hz, at once |
 | Third value | no effect (its plans are gone in 0.2.0) |
+
+**LEVEL of 0.2.0:** at 0x7fff the samples overflow, and the deviation never passes about 1.45 kHz. The second value does nothing.
 
 **KEY of 0.2.0** (gaps by bit 4, by CW mode without and with the mark): CW's edges work in FM, 1.2 ms off and 2.0 ms on, with a jump of 0.1 to 0.2 ms where FM comes back. The tone was missing, most likely because of the fault fixed in 0.2.1.
 

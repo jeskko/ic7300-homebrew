@@ -5,7 +5,7 @@ Desk study, PC chain and two measurements on a real IC-9700, 2027-01-01. The IC-
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
 
-**Short answer:** probably yes, with two things to solve: the D-STAR input has too little deviation for DMR as it is, and the carrier comes on too slowly in DV (both M). The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but reaches 1.45 kHz where DMR needs 3.2 (the limit itself is a conclusion, not measured), and needs an own program in the D-STAR DSP. So the sound path (A) leads now; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
+**Short answer:** probably yes, through the FM sound path, if it takes our signal: not measured yet, and the last big question. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but ends at 1.45 kHz where DMR needs 3.2 (M). So the sound path (A) is the way; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
 
 | Piece | State |
 |---|---|
@@ -56,7 +56,7 @@ More input than in the table above: a receiver takes the centre frequency from t
 - Stock's source is byte 0x204107c1: 0 silence, 1 the voice memory (16 kHz), 2 LAN (48 kHz, factor 10922, so full 16-bit sound is 1/6 of the 32-bit range).
 - Gains in FPGA word `+0x704`: byte 0 microphone, 1 `DR_MOD` (stock plays the voice memory with 0x80), 2 analogue inputs. 0x8000 = our samples only.
 
-### B. The D-STAR input, `DR_DVTX`: the better way
+### B. The D-STAR input, `DR_DVTX`: flat, but too small
 
 O: the D-STAR DSP (IC502) sends the modulator finished frequency samples, 16 bits, 48,000 a second, past the speech chain. D-STAR's 4800 symbols a second are also DMR's. So the DSP would only have to make four levels instead of two, with DMR's filter.
 
@@ -66,8 +66,10 @@ O: the D-STAR DSP (IC502) sends the modulator finished frequency samples, 16 bit
 - **The path is flat (M).** 10 s of stock D-STAR, 48,071 bits: the response is that of ideal GMSK (BT 0.5) within 0.1 dB from 8 Hz to 3.2 kHz, only 0.8 dB lower in all (1090 Hz deviation instead of 1200). Runs of up to 13 equal bits keep their deviation; the normal path's 200 Hz high-pass would pull them down within a few bits. DMR's signal ends at 2.9 kHz. So no correction, and no headroom problem as in A. (The sum of DSP and FPGA was measured. That one undoes a filter in the other is unlikely, not excluded.)
 - **Open: the range.** DMR's outer symbols are at 1944 Hz, its peaks at about 3.2 kHz (99.9 % of the time below) and 3.7 kHz at most (S). D-STAR as measured has 1090 Hz.
   The main CPU sends the DSP its output settings once at start, command `12 30` (O and icom-emu): six 16-bit values 0x6000, 0, 0x2af8 (11000), 10, 80, 80, then three more. OpenHamShack: this command sets amplitude, offset and polarity. **M: the first is the amplitude** (0x3000 halves the deviation, 1092 → 551 Hz; the third does nothing up to 32767, also during a transmission):
-  0x6000 makes 1092 Hz, so 0x7fff makes 1.45 kHz, and DMR's peaks of 3.2 kHz don't fit (I: if the value is signed and the samples have the same full scale).
-- **That can be tried without an own DSP program:** the stock firmware has a function for each of these values (first 0x2020d2c0, third 0x2020d320 in J 1.50), which it never calls itself. Change one, send stock D-STAR into the dummy load, measure the deviation.
+  0x6000 makes 1092 Hz.
+- **M: the ceiling is about 1.45 kHz, too little for DMR.** With the amplitude at 0x7fff the steady parts get higher, but the peaks run over the 16 bits and come out on the other side: the bits are spoilt, and the frequency never leaves
+  ±1.45 kHz (99.9 % within 1.4 kHz). Where the overflow happens, in the DSP or after it, doesn't matter: a sample can't carry more. The second value does nothing (0x1000 and 0x4000, centre the same within 15 Hz).
+  So B needs another scale for this input inside the FPGA; no word for that is known.
 
 ## Time slots
 
@@ -169,7 +171,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **KEY done: CW's edges work in FM.** **Next, TX TEST 0.2.1:** KEY again: how early FM can come back, and the tone. SOUND: filter and headroom of A. LEVEL: the ceiling of B for certain, with amplitude 0x7fff and the second value, presumably an offset in the samples' own unit. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+4. **KEY done: CW's edges work in FM.** **Next, TX TEST 0.2.1:** KEY again: how early FM can come back, and the tone. SOUND: filter and headroom of A. **LEVEL done: B ends at 1.45 kHz.** Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 
