@@ -1,7 +1,7 @@
 # DMR RX for the IC-9700
 
 Shows who talks on a DMR channel (colour code, both time slots, group and radio numbers, privacy flag) and plays the speech. **Receive only.**
-**Runs on a real IC-9700** (Japanese, 1.50) since 2027-01-01: installing, receiving, speech and the way back to stock work. The speech was choppy, because the first version needed more CPU time than there is; the present one is faster, but tried in an emulator only.
+**Runs on a real IC-9700** (Japanese, 1.50) since 2027-01-01: installing, receiving, smooth speech, RECORD and the way back to stock work.
 
 For **Japanese firmware 1.50** only, because it is an app for JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps), which is made for that version. E radios and 1.60 don't take it.
 
@@ -53,9 +53,9 @@ Hold QUICK for a second and choose DMR RX; choose it again to stop. Mode FM, fil
 
 ## On a radio: what is known and what is not
 
-First try, 2027-01-01, on a repeater with a strong signal: symbol error 3 %, all 281 embedded messages right, deviation 1945 Hz.
+Tried 2027-01-01 on repeaters on 2 m and 70 cm, both strong: symbol error 3 %, all embedded messages right, deviation 1945 Hz.
 
-- **CPU:** the first version took 113 % where the emulator said 16 %, and lost samples. The emulator counts instructions; it knows nothing of waiting for memory. Likely causes, not measured one by one: the voice decoder's data was in memory without cache (`ic_alloc` gives pieces under 32 KiB from there), the second, silent word was decoded too, and everything was compiled for size.
+- **CPU:** 30 % for the receiver and 12 % for the voice, nothing lost, no gaps. The emulator says 3 % and 2 %. The first version took 113 % (emulator: 16 %), lost samples and sounded choppy. The emulator counts instructions; it knows nothing of waiting for memory. Likely causes, not measured one by one: the voice decoder's data was in memory without cache (`ic_alloc` gives pieces under 32 KiB from there), the second, silent word was decoded too, and everything was compiled for size.
 - **Speaker:** the radio plays our sound instead of its own: the buzz was heard only between calls.
 - **New app, same firmware:** as long as `hooks.patch` and ic_cfw_apps stay the same, a new build needs only its `MODS` folder on the card, no firmware update.
 - **The word that carries MAIN** is the first, as in the stock code; the second is all zeros with one band on the screen. Others saw MAIN in the second, so the app listens to both.
