@@ -45,6 +45,7 @@ Hold QUICK for a second and choose DMR RX; choose it again to stop. Mode FM, fil
 - **HOLD** stays on the group that is heard, or was heard last, on its slot, until it is pressed again or the frequency changes. It goes before the filter below. On a private call it holds the two stations.
 - **Orange** lines are calls you may hear; **white** ones are filtered out.
 - **VOICE** button: AUTO plays the slot where somebody talks first, S1 and S2 only that slot, OFF nothing. Orange while it plays. Encrypted calls stay silent.
+- A touch on the app's half of the screen stays in the app: the radio's own screen under it, such as the full spectrum scope, doesn't get it. Keys, dials and the upper half work as usual.
 - **While a DMR signal is there, the radio's own sound is off**, so the undecoded buzz isn't heard between calls. Without a DMR signal, and with VOICE OFF, the radio sounds as always.
 - **RECORD** saves 4 seconds of both words to the card as `IC-9700/IFhhmmss.RAW` (16 bit, 48 kHz, 2 channels), for the PC.
 
@@ -96,6 +97,7 @@ When the app comes into the middle of a call, the group is known after about hal
 | Emulator, same recording | the same call; no sample lost; speech to the speaker's queue without a gap, the same as on the PC; speaker given back at the end of a call and when the app stops; 5 % of the emulated CPU with one band on the screen (the first version: 16 %). A real Cortex-A9 needs more time per instruction than the emulator counts |
 | Names | 8,235 users of the real list looked up on a PC, all right; damaged files and a slow card do no harm. In the emulator with a made-up list; on the radio with the real ones |
 | Filter, priority, HOLD | in the emulator, with two made-up calls at once; not yet on a radio |
+| Touches | in the emulator with the full scope under the app: taps on the buttons and the text change neither the frequency nor the scope (before the fix they did, as a user saw on a radio) |
 | Way back | POWER held at switch-on: back in stock, and it stays so after a power cut. Same with the app on side B and stock on A, and the other way round; boot loader and both sides unchanged. That is the emulator; on the radio it worked too |
 
 ## On a radio: what is known and what is not

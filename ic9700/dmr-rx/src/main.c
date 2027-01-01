@@ -735,12 +735,24 @@ NOFPU void on_tick(void)
     }
 }
 
+/* A touch that begins on the app's rows is not for the radio's screen below them (the full spectrum
+ * scope: a tap tunes, and its buttons are under ours). Holding the input for one reading is enough: the
+ * SDK then keeps that finger from the radio until it is lifted, and the keys and dials stay the radio's. */
 NOFPU void on_touch(void)
 {
+    static uint32_t holding;
     uint32_t x, y;
     const uint32_t t = (uint32_t)ic_touch(&x, &y), press = t && !touching;
     touching = t;
-    if (!press || !on || !shown || hidden() || x < BUTTON_X)
+    if (holding) {
+        ic_input_grab(0);
+        holding = 0;
+    }
+    if (!press || !on || !shown || hidden() || y < TOP)
+        return;
+    ic_input_grab(1);
+    holding = 1;
+    if (x < BUTTON_X)
         return;
     if (y >= BUTTON_Y && dump && (dump_state == 0u || dump_state > 2u)) {
         dump_n = 0;

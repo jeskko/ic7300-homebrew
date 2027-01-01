@@ -23,7 +23,7 @@ cd "$emu"
 gcc -O2 -I "$work/mbelib" -o "$t/dmr" "$here/../host.c" "$here"/../../src/{dmr,voice}.c -lm; VOICE=$t/voice_ "$t/dmr" "$wav" >"$t/host.log"      # to compare with
 py prepare
 fail=0
-all=(${SCENARIOS:-sides_nocard sides_reversed_nocard voice names priority filtered sides sides_reversed record screen receive swapped nocard})     # the longest first, four at a time
+all=(${SCENARIOS:-sides_nocard sides_reversed_nocard voice names priority filtered sides sides_reversed record screen touch receive swapped nocard})     # the longest first, four at a time
 for s in "${all[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || fail=1; done
     py $s >"$t/$s.log" 2>&1 &

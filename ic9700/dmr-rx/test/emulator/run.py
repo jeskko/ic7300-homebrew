@@ -398,6 +398,63 @@ def screen():
     check("and on again", app(r, "on") == 1 and view(r)["sync0"] > 0)
 
 
+def touch():
+    """The full spectrum scope lies under the app: a tap on it tunes, and its buttons are under ours."""
+    r, _ = running(recording())
+    hz = lambda: u32(r, 0x2041063C)                     # the radio's own, also while the app is off
+    places = {"HOLD": (437, 202), "VOICE": (437, 230), "RECORD": (437, 258), "text": (100, 200), "scope button": (150, 258)}
+
+    def moved(x, y):
+        """two taps (the first may only enlarge the scope): did the frequency change?"""
+        was = hz()
+        tap(r, x, y)
+        tap(r, x, y)
+        r.run_for(0.3)
+        return hz() != was
+    key(r, "M.SCOPE", 1.3, 2)
+    shot(r, "touch")
+    start = hz()
+    title_and_keys = lambda: np.concatenate([(a := np.array(frame(r.m)))[154:164], a[244:270]])      # the radio's own layer
+    for name, at in places.items():
+        was = title_and_keys()
+        check(f"{name}: the radio does not tune", not moved(*at))
+        check(f"{name}: nothing else changes under the app", (title_and_keys() == was).all())
+    check("the app's buttons work", app(r, "choice") == 2 and app(r, "dump_state") != 0 and hz() == start)
+    r.touch(100, 200, True)
+    r.run_for(0.1)
+    r.touch(100, 120, True)
+    r.run_for(0.5)
+    r.turn("MAIN", 20)
+    r.run_for(0.5)
+    check("a dial works, also while a finger is on the app", hz() != start)
+    r.touch(100, 120, False)
+    r.run_for(0.3)
+    choose(r)
+    r.run_for(0.5)
+    shot(r, "touch_below")
+    below = [name for name in ("HOLD", "text") if moved(*places[name])]
+    check("with the app off the same taps do tune", not app(r, "on") and below == ["HOLD", "text"])
+    choose(r)
+    key(r, "M.SCOPE", 0.1, 1)                           # the small scope, above the app
+    shot(r, "touch_small")
+    check("a key works; a tap above the app is the radio's", app(r, "shown") == 1 and moved(100, 120))
+    was, n = hz(), app(r, "choice")
+    r.touch(100, 200, True)
+    r.run_for(0.1)
+    r.touch(100, 120, True)
+    r.run_for(0.3)
+    r.touch(100, 120, False)
+    r.run_for(0.5)
+    check("a finger that slides up from the app stays hidden", hz() == was)
+    r.touch(100, 120, True)
+    r.run_for(0.1)
+    r.touch(437, 230, True)
+    r.run_for(0.3)
+    r.touch(437, 230, False)
+    r.run_for(0.3)
+    check("a finger that slides down onto a button does not press it", app(r, "choice") == n)
+
+
 SIDE = {"A": (0x10000, 0x800000), "B": (0x800000, 0xFF0000)}
 MARK = 0xFF0000                                         # the firmware's version text here: B starts; erased: A
 
