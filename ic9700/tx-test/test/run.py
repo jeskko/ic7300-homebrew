@@ -292,6 +292,56 @@ def sound(late=False):
     let_go(r)
 
 
+def bursts():
+    """gate and noise of BURSTS, and that both keep step to the sample. The emulator's DMA doesn't count down within a half: done here"""
+    sys.path.insert(0, str(WORK / "ic_cfw_apps/mods/tx-test"))
+    import tones
+    noise = tones.noise()
+    r = start(4, mode=5)
+    ssif = r.b.ssif
+    half = ssif.frame_ticks(36)
+
+    def left():
+        r.b.dmac.compare_state()                         # fetches the times from the C part
+        return 16 * min(36, max(1, int(np.ceil(36 * (r.b.dmac.streams[4]["due"] - r.b.ticks) / half))))
+    r.b.on_read(0xE8200120, 4, left)
+    r.ptt(1)
+    ssif.sink_limit = 96000 * 21
+    ssif.sinks[0].clear()
+    place = []                                           # at each mode word: time, and the sample leaving then
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: place.append((r.now(), len(ssif.sinks[0]) + 36 - left() // 16)), None, 0x04000620, 0x04000620)
+    r.run(19.3)
+    x = np.array(ssif.sinks[0])[:, 0]
+    r.ptt(0)
+    r.run(.8)
+    t0 = onair(r)
+    good, first = 0, None
+    mode = lambda a, v: v if a != 0x620 else v >> 16 & 0xFF
+    fm = 0x01800016
+    want = [(0, 0x600, fm), (0, 0x620, 2), (29.5, 0x600, fm | MARK), (31.5, 0x600, fm | MARK), (31.5, 0x620, 0xC)]
+    for i in range(280):
+        p = 2 + .06 * i
+        got = [((t - t0 - p) * 1e3, a, mode(a, v)) for t, a, v in r.log if a in (0x600, 0x620) and p - .0005 < t - t0 < p + .059]
+        good += len(got) == 5 and all(g[1:] == w[1:] and abs(g[0] - w[0]) < .5 and abs(g[0] - got[0][0] - w[0]) < .1 for g, w in zip(got, want))
+        if good <= i:
+            print("     period", i, [(round(g[0], 2), hex(g[1]), hex(g[2])) for g in got])
+            break
+    check(f"{good} of 280 bursts as planned", good == 280)
+    check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x600, 0x620, 0x704)]))
+    on = np.flatnonzero(x)[0]
+    n = np.arange(48 * 17800)
+    meant = noise[n % tones.LONG] * np.where(n < 48 * 14200, 600, 300)
+    on -= next(k for k in range(100) if noise[k] * 600 >> 8)
+    check(f"noise: every one of {len(n)} samples right, silence before and after", (x[on:on + len(n)] == meant >> 8).all() and not x[:on].any() and not x[on + len(n):].any())
+    gaps = [k for t, k in place if t - t0 > 1.9][::2][:280]
+    off = np.array(gaps) - on - 48000 - 2880 * np.arange(280)
+    check(f"at each gap's start the sample meant for it leaves, within {off.min()} to {off.max()} samples", len(gaps) == 280 and -3 <= off.min() and off.max() <= 3)
+    check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 25000 and r.app("tx_lost") == 0)
+    held = [v for t, v in r.words(0x704) if t < t0 + 19]
+    check(f"gain word on the air {held[-1]:#x}", held[-1] == 0x80FF)
+    let_go(r)
+
+
 def refuse():
     """transmissions it must not touch"""
     r = start(power=1)

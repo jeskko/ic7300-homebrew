@@ -8,6 +8,8 @@
     test/radio_analyse.py key   scratch/dmr-tx/radio/fm-key.cs8     the same as gate for its plan KEY (0.2.1), and the jump where FM comes back
     test/radio_analyse.py sound scratch/dmr-tx/radio/fm-sound.cs8   its plan SOUND: response of the FM path from DR_MOD, what is left of 30 Hz,
                                                                     the largest sample it takes; a third argument writes the response to that file
+    test/radio_analyse.py bursts scratch/dmr-tx/radio/fm-bursts.cs8 scratch/dmr-tx/bursts.npz    its plan BURSTS (0.3.0): the path at each
+                                                                    moment of a burst, into that file; how well it predicts other bursts
 
 Only bits as they are on the air are looked at; no header, data or speech is decoded."""
 import sys
@@ -281,6 +283,80 @@ def sound(path, table=None):
     return got[use], low, limit
 
 
+def bursts(path, save=None):
+    """The path from DR_MOD to the carrier's frequency, apart for each moment of a burst: 336 filters of 192 points at 12 kHz.
+    -> {what: value}; `save` gets kernels[moment, point], first (ms in the period), lead (samples before the sound's own time), delay (ms)"""
+    fs, step, L, out = 48000, 2880, tones.LONG, {}
+    x = tones.noise() / 2. ** 31
+    a = envelope(path)[0]
+    begin = np.flatnonzero(a > .5)[0] + int(1.2 * 96000)
+    fall = begin + np.argmax(a[begin:] < .5)                                             # the first gap's start, sent at 2 s
+    z = np.convolve(load(path, RATE // fs), sg.firwin(129, 9000, fs=fs), "same")
+    f = np.r_[0, np.angle(z[1:] * np.conj(z[:-1]))] * fs / 2 / np.pi
+    zero = fall // 2 - fs                                                                # where the noise's first sample leaves, if nothing took time
+    f -= np.median(f[zero - fs // 2:zero - fs // 10])
+    f = np.where(a[::2][:len(f)] > .3, np.clip(f, -5000, 5000), 0)
+    at = zero + int(.15 * fs)
+    y = np.fft.rfft(f[at:at + 8 * L].reshape(8, L).mean(0))
+    hz = np.arange(L // 2 + 1) * fs / L
+    sent = np.fft.rfft(np.roll(x, -(at - zero))) * 600
+    k = np.flatnonzero((hz > 65) & (hz < 3290))
+    h = y[k] / sent[k]
+    d = np.arange(L)
+    delay = d[np.argmax(np.abs(np.exp(2j * np.pi * np.outer(d, k) / L) @ (h / np.abs(h))))]
+    H = np.zeros(len(hz), complex)
+    H[k] = h
+    steady = np.fft.irfft(H, L)
+    spent = np.sqrt(np.mean((np.fft.irfft(H * sent, L) - f[at:at + 8 * L].reshape(8, L)) ** 2))
+    table = np.loadtxt(Path(__file__).resolve().parents[3] / "tools/dmr/ic9700_fm_path.txt").T
+    there = (hz[k] > 150) & (hz[k] < 3000)
+    out["delay"], out["like table"] = delay / 48, np.abs(dB(np.abs(h[there]) / np.interp(hz[k][there], table[0], np.hypot(table[1], table[2])))).max()
+    print(f"steady carrier: delay {delay / 48:.2f} ms; level against tools/dmr/ic9700_fm_path.txt within {out['like table']:.2f} dB; noise {spent:.0f} Hz")
+    lead, points = 48, 192                                                               # 4 ms before the delay to 12 ms after
+    lag = (np.arange(points) - lead) * 4 + delay
+    first, moments = 32., 336                                                            # 32 to 60 ms after the gap began, which is when the level was at half
+    f4 = np.convolve(f, sg.firwin(33, 5000, fs=fs), "same")
+    where = np.arange(moments) * 4 + int(first * 48) + fs
+    g = np.array([steady[lag % L]] * moments) * 4                                        # at 12 kHz a sample counts for four
+    X = lambda i: x[(where[:, None] - lag + i * step) % L]                                # moments x points; 1 s of steady noise comes before
+    Y = lambda i: f4[zero + where + i * step]
+    many, few = list(range(1, 219)), list(range(222, 279))
+    test = many[::6]
+    learn = [i for i in many if i not in test]
+    A, B = {i: X(i) * 600 for i in many}, {i: Y(i) for i in many}
+    A |= {i: X(i) * 300 for i in few}
+    B |= {i: Y(i) for i in few}
+    flat = lambda g, which: np.array([B[i] - (A[i] * g).sum(1) for i in which])
+    size = np.sqrt(np.mean([B[i] ** 2 for i in test], 0))
+    size4 = np.sqrt(np.mean([B[i] ** 2 for i in few], 0))
+    r, As = flat(g, learn), np.array([A[i] for i in learn])
+    best = None
+    for weight in (1e-1, 1e-2, 1e-3, 1e-4):                                              # as near to the steady filter as the bursts allow
+        new = g.copy()
+        for m in range(moments):
+            q = As[:, m]
+            c = q @ q.T
+            new[m] += q.T @ np.linalg.solve(c + np.eye(len(c)) * weight * np.trace(c) / len(c), r[:, m])
+        e = np.sqrt(np.mean(flat(new, test) ** 2))
+        if best is None or e < best[0]:
+            best = e, weight, new
+    _, weight, new = best
+    rms = lambda v: np.sqrt(np.mean(v ** 2, 0))
+    old, now, half = rms(flat(g, test)), rms(flat(new, test)), rms(flat(new, few))
+    print(f"in bursts (weight {weight:g}), error in % of the noise's own size, {len(test)} bursts that weren't used to find the filters:")
+    print("    ms  steady filter  own filters  the same at half the level | own filter at 300, 1000, 2500 Hz against the steady one, dB / degrees")
+    wave = np.exp(-2j * np.pi * np.outer(lag / 48000, (300, 1000, 2500)))
+    for m in range(0, moments, 12):
+        s = slice(m, m + 12)
+        ratio = (new[s].mean(0) @ wave) / (g[0] @ wave)
+        print(f"{first + m / 12:6.0f} {100 * rms(old[s] / size[s]):10.1f} {100 * rms(now[s] / size[s]):13.1f} {100 * rms(half[s] / size4[s]):15.1f}            | "
+              + "  ".join(f"{dB(abs(v)):+6.1f}/{np.degrees(np.angle(v)):+4.0f}" for v in ratio))
+    out["steady"], out["own"], out["half"] = old / size, now / size, half / size4
+    if save:
+        np.savez(save, kernels=new, steady=g[0], first=first, lead=lead, delay=delay / 48)
+    return out
+
+
 def level(path):
     """every half second: the deviation exceeded 10 % of the time, and the centre. Bits, not speech: both are steady in stock"""
     fs = 48000
@@ -299,4 +375,4 @@ def level(path):
 
 
 if __name__ == "__main__":
-    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound}[sys.argv[1]](*sys.argv[2:])
+    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound, "bursts": bursts}[sys.argv[1]](*sys.argv[2:])

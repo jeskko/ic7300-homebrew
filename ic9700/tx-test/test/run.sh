@@ -13,7 +13,7 @@ cd "$work/ic705-emulator"
 have=$(cat "$work"/ic_cfw_apps/work/out/dmr/{flash_a.bin,MODS/DMRRX.ICM} "$work"/card-txtest/IC-9700/MODS/* "$t/eeprom.bin" "$u/run.py" | sha256sum)
 if [ -f "$u/main.snap" ] && [ "$have" = "$(cat "$u/prepared" 2>/dev/null)" ]; then echo "same program, apps and test as last time: no new boot"
 else rm -f "$u/prepared"; py prepare; echo "$have" >"$u/prepared"; fi
-fail=0; read -ra all <<<"${SCENARIOS:-early gate key sound late level stop refuse idle}"
+fail=0; read -ra all <<<"${SCENARIOS:-bursts early gate key sound late level stop refuse idle}"
 for s in "${all[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || fail=1; done
     py "$s" >"$u/$s.log" 2>&1 &

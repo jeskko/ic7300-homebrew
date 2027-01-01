@@ -1,11 +1,11 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All four plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2.**
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All four plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS (0.3.0) has run in the emulator only.**
 
 **The app can't key the radio.** It waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
 - after ARM was pressed, for one transmission, and for 3 minutes at most;
-- while the radio sends DV (GATE, LEVEL) or FM (KEY, SOUND), with MAIN between 430 and 440 MHz;
+- while the radio sends DV (GATE, LEVEL) or FM (KEY, SOUND, BURSTS), with MAIN between 430 and 440 MHz;
 - with RF POWER at 0. At any other power it lets go at once.
 
 | Plan | Seconds after the carrier came on | What |
@@ -21,8 +21,13 @@ Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how
 | | 7.4 to 8.6 | 1.5 ms again, with a 1 kHz tone on the carrier (7.2 to 8.8) |
 | SOUND | 1 to 2.5, 2.5 to 4, 4 to 5.5 | 69 tones at once, 20 Hz to 4.5 kHz ([tones.py](tones.py)), at 1/24, 1/6 and 2/3 of the 32-bit range |
 | | 6 to 7, 7 to 8, 8 to 9 | a small 1 kHz tone with 30 Hz below it at 1/16, 1/4 and 11/12 of the range |
+| BURSTS, needs 20 s | 1 to 2 | noise below the limiter, 10 Hz to 3.3 kHz, steady carrier |
+| | 2 to 15.2 | 220 bursts as DMR needs them, one every 60 ms: CW mode and mark off, 29.5 ms later the mark on, 2 ms later FM for 28.5 ms. The noise goes on all the time |
+| | 15.2 to 18.8 | 60 more, with the noise at half the level |
 
-KEY and SOUND switch the microphone and the analogue inputs off for the time. In both, the screen counts the blocks of sound (`SOUND`) and those that stock wrote over (`LOST`, must be 0).
+KEY, SOUND and BURSTS switch the microphone and the analogue inputs off for the time. In all three, the screen counts the blocks of sound (`SOUND`) and those that stock wrote over (`LOST`, must be 0).
+
+In BURSTS the samples are tied to the gaps: the app reads from the DMA's counter which sample is leaving at 0.9 s and counts from there. Timer and sound clock agree within about 2 ppm (KEY's recording), so they stay together.
 
 At the end, on STOP and when the app is closed, everything is as stock had it. None of it is stored; switching the radio off clears it too.
 
@@ -41,8 +46,8 @@ The radio keeps the program it got with DMR RX; the build script checks that it 
 Set-up as for the first two recordings: dummy load on the 430 MHz connector, HackRF with a small antenna a few metres away, no cable between them.
 
 1. Close DMR RX. QUICK held, TX TEST. Choose the plan, press ARM.
-2. `ic9700/dmr-tx/test/radio_capture.py --freq 434400000 --transmit dstar --name gate` (or `level`; for KEY and SOUND `--transmit fm --name key`, `sound`) keys the radio for 10 s and records. It sets the mode and the lowest power before, and the old settings after. In FM it refuses while a repeater tone, tone squelch or DTCS is on.
-3. `ic9700/dmr-tx/test/radio_analyse.py gate scratch/dmr-tx/radio/dstar-gate.cs8`, and the same with `level`, `key` (`fm-key.cs8`) and `sound` (`fm-sound.cs8`).
+2. `ic9700/dmr-tx/test/radio_capture.py --freq 434400000 --transmit dstar --name gate` (or `level`; for KEY and SOUND `--transmit fm --name key`, `sound`; for BURSTS `--transmit fm --name bursts --seconds 20`) keys the radio for 10 s and records. It sets the mode and the lowest power before, and the old settings after. In FM it refuses while a repeater tone, tone squelch or DTCS is on.
+3. `ic9700/dmr-tx/test/radio_analyse.py gate scratch/dmr-tx/radio/dstar-gate.cs8`, and the same with `level`, `key` (`fm-key.cs8`) `sound` (`fm-sound.cs8`) and `bursts` (`fm-bursts.cs8`, and a file for the filters it finds).
 
 ## Checked in the emulator, 2027-01-01
 
@@ -52,6 +57,7 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | LEVEL | the DSP is sent exactly the values of the table, and stock's at the end |
 | KEY | 100 periods in five parts, each word at its time, followed by its commit word |
 | SOUND | every sample at the `DR_MOD` output is the one meant, silence before, between and after; the same when the buffer's half always changes at the worst moment (`late`; 0.2.0 was silent then) |
+| BURSTS | 280 bursts, each word at its time; each of 854,400 samples right; at each gap's start the sample meant for it is leaving, within 3 |
 | The transmission ends while we switch, at 8 points | no carrier after stock has closed it |
 | STOP, or closed from the menu, while we switch | stock's carrier is back at once |
 | Armed without a transmission | nothing is sent; off after 3 minutes |

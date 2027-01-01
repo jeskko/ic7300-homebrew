@@ -16,6 +16,9 @@
  *   SOUND  FM  own samples into DR_MOD, the FPGA's input for the main CPU's sound (48 kHz), everything else silent:
  *              1 - 2.5    many tones at once (tones.py), full scale of 16 bits / 4; 2.5 - 4 full scale; 4 - 5.5 times 4
  *              6 - 9      1 kHz small, with 30 Hz at 1/16, 1/4 and nearly all of 32 bits, 1 s each
+ *   BURSTS FM  a transmission of 20 s: noise below the limiter (tones.py), 1 - 2 with a steady carrier, then bursts as DMR
+ *              needs them, every 60 ms: CW mode and mark off, 29.5 ms later the mark, 2 ms after it FM for 28.5 ms:
+ *              2 - 15.2   220 bursts      15.2 - 18.8   60 bursts, noise at half the level. Its samples are tied to the gaps
  *
  * It acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. It lets go at
  * the end of the transmission, or when any of that stops being true; then it must be armed again.
@@ -44,6 +47,7 @@
 #define MODE        0xFF0000u
 #define CW          0x020000u
 #define DMA4_STATUS (*(const volatile uint32_t *)0xE8200124u)    /* DR_MOD; bit 7 = which half is being sent, bit 6 = one is done and stock hasn't seen it */
+#define DMA4_LEFT   (*(const volatile uint32_t *)0xE8200120u)    /* bytes of that half still to go */
 #define MOD_BUFFER  0x204ABD40u                                  /* two halves of 36 samples, 4 words each: w, 0, w, 0 */
 #define queue       ((void (*)(uint32_t value, uint32_t address))0x200FC584u)
 #define set_first   ((void (*)(uint32_t))0x2020D2C0u)            /* command 12 30, sent from the main loop */
@@ -56,7 +60,7 @@
 #define HALF        MS(30u)
 #define PATIENCE    MS(180000u)                                  /* armed, and nobody transmits */
 
-enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLANS };
+enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLANS };
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t on, plan, state, now;                   /* now: ticks since the carrier came on */
@@ -69,7 +73,7 @@ static int32_t ours_first, ours_last;                            /* in the half 
 static uint32_t shown, started, epoch, touching;
 
 /* for the test and the screen */
-volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost;
+volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost, tx_zero;    /* tx_zero: the sample that left at 0.9 s, BURSTS */
 
 /* ---- the FPGA, from the timer interrupt ---- */
 
@@ -149,9 +153,25 @@ NOFPU static uint32_t key_state(void)
     return what;
 }
 
+/* BURSTS. The carrier's first edge comes from the mark, its second from CW mode without the mark */
+NOFPU static uint32_t burst_state(void)
+{
+    uint32_t what = TONE;                                        /* our sound all the time, or silence of ours */
+    if (now >= MS(2000u) && now < MS(18800u)) {
+        const uint32_t t = (now - MS(2000u)) % MS(60u);
+        what |= (t < MS(31u) + 2u ? AS_CW : 0u) | (t < MS(29u) + 2u ? NO_MARK : 0u);
+    }
+    return what;
+}
+
 NOFPU static void key_plan(void)
 {
-    const uint32_t what = key_state(), diff = what ^ last_gate;
+    const uint32_t what = plan == PLAN_BURSTS ? burst_state() : key_state();
+    uint32_t diff = what ^ last_gate;
+    if (plan == PLAN_BURSTS && (!changed || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
+        seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* all of it, at the start and should stock send its own in between */
+        diff = AS_CW | NO_MARK | TONE;
+    }
     if (!diff)
         return;
     if (diff & (AS_CW | NO_MARK)) {
@@ -176,6 +196,10 @@ NOFPU static void key_plan(void)
 NOFPU static int32_t sound(uint32_t n)                           /* sample n of our sound, at this moment of the plan */
 {
     const int32_t t = (int32_t)(now / 4u), low = sine[n * 3u % 4800u], tone = sine[n * 100u % 4800u];
+    if (plan == PLAN_BURSTS) {
+        const int32_t k = (int32_t)(n - tx_zero) - 4800;         /* from 1 s on, counted in samples: now only says when to begin */
+        return !tx_zero || k < 0 || k >= 48 * 17800 ? 0 : noise[(uint32_t)k % 4769u] * (k < 48 * 14200 ? 600 : 300);
+    }
     if (plan == PLAN_KEY)
         return t >= 7200 && t < 8800 ? tone * 2731 : 0;
     if (t >= 1000 && t < 5500)
@@ -183,6 +207,18 @@ NOFPU static int32_t sound(uint32_t n)                           /* sample n of 
     if (t >= 6000 && t < 9000)
         return tone * 2731 + low * (t < 7000 ? 4096 : t < 8000 ? 16384 : 60000);
     return 0;
+}
+
+/* which of our samples is leaving right now: `at` is the one after the half we filled last */
+NOFPU static uint32_t leaving(void)
+{
+    uint32_t left, status;
+    do {
+        status = DMA4_STATUS;
+        left = DMA4_LEFT;
+    } while ((DMA4_STATUS ^ status) & 0x80u);
+    const uint32_t sent = (576u - left) / 16u;
+    return at - (last_half == (status >> 7 & 1u) ? 36u : 72u) + sent;    /* the half we filled last is the one on its way, if it changed just now */
 }
 
 /* Stock fills a half with zeros when it sees "one is done", and clears that bit. It runs before us in the same interrupt, but the
@@ -238,13 +274,13 @@ NOFPU void on_time(void)
     if (s == ARMED) {
         now = last_gate = at = 0;
         last_half = 2;
-        tx_halves = tx_lost = 0;
+        tx_halves = tx_lost = tx_zero = 0;
         tx_runs++;
         state = RUNNING;
     }
     if (plan == PLAN_GATE)
         gate_plan();
-    else if (plan == PLAN_KEY)
+    else if (plan == PLAN_KEY || plan == PLAN_BURSTS)
         key_plan();
     else if (plan == PLAN_SOUND && (!(changed & 8u) || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
         seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* again, should stock send its own in between */
@@ -255,6 +291,8 @@ NOFPU void on_time(void)
     }
     if (plan >= PLAN_KEY)
         fill();
+    if (plan == PLAN_BURSTS && now == MS(900u))
+        tx_zero = leaving();
     now++;
 }
 
@@ -339,7 +377,7 @@ NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, ui
 
 NOFPU static void draw(void)
 {
-    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND"};
+    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS"};
     const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;

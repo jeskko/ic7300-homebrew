@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The sounds of TX TEST's plan SOUND, for the app (tones.py > tones.h) and for ../dmr-tx/test/radio_analyse.py. 48 kHz, 0.1 s, endless."""
+"""The sounds of TX TEST's plans SOUND and BURSTS, for the app (tones.py > tones.h) and for ../dmr-tx/test/radio_analyse.py. 48 kHz, 0.1 s, endless."""
 import numpy as np
 
 N, RATE = 4800, 48000
@@ -18,7 +18,24 @@ def sine():
     return np.rint(32767 * np.sin(2 * np.pi * np.arange(N) / N)).astype(int)
 
 
+LONG = 4769                                             # so that the bursts, 60 ms apart, get pieces spread evenly over all of it
+
+
+def noise():
+    """for BURSTS: a tone every 10 Hz up to 3.3 kHz, random phases. As the FM path makes it: about even from 300 Hz on, less below"""
+    f = np.arange(1, LONG // 2 + 1) * RATE / LONG
+    size = np.where(f < 3300, 1 / np.maximum(f, 250), 0)
+    best = None
+    for seed in range(200):                                                         # the one with the lowest peak
+        phase = np.random.default_rng(seed).uniform(0, 2 * np.pi, len(f))
+        x = np.fft.irfft(np.r_[0, size * np.exp(1j * phase)], LONG)
+        peak = np.abs(x).max() / x.std()
+        if best is None or peak < best[0]:
+            best = peak, x
+    return np.rint(best[1] / np.abs(best[1]).max() * 32767).astype(int)
+
+
 if __name__ == "__main__":
     print("/* made by tones.py */")
-    for name, x in (("many", many()), ("sine", sine())):
-        print(f"static const int16_t {name}[{N}] = {{" + ",".join(map(str, x)) + "};")
+    for name, x in (("many", many()), ("sine", sine()), ("noise", noise())):
+        print(f"static const int16_t {name}[{len(x)}] = {{" + ",".join(map(str, x)) + "};")
