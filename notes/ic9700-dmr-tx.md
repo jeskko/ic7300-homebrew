@@ -5,7 +5,7 @@ Desk study, PC chain and measurements on a real IC-9700, 2027-01-01. The IC-9700
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
 
-**Short answer:** by calculation yes, through the FM sound path, with about 1 % of the speech frames lost, if one more effect can be corrected: the path changes with the CW mode that makes the fast edges (M, "CW's edges in FM"). Our own sound goes out through it, and its filter and its largest input are measured (M); no DMR has gone that way yet. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but ends at 1.45 kHz where DMR needs 3.2 (M). So the sound path (A) is the way; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
+**Short answer:** by calculation yes, through the FM sound path, without losing speech. The path's behaviour within a burst is measured (M, plan BURSTS) and can be corrected. Our own sound goes out through it, and its filter and its largest input are measured (M); no DMR has gone that way yet. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but ends at 1.45 kHz where DMR needs 3.2 (M). So the sound path (A) is the way; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
 
 | Piece | State |
 |---|---|
@@ -178,7 +178,48 @@ All words the main CPU sends to the FPGA in a transmission, compared for FM, DV,
 - **2 ms is the best of them:** earlier, the level shoots over. The frequency is right about 0.5 ms after FM is back, in all of them, and stays within 1 Hz.
 - **The sound goes on through the gaps, but not unchanged.** A 1 kHz tone (louder than the limiter allows) is there at once when FM is back, but with 0.81 of its level and 30 degrees behind. 22 ms after FM came back there is a second jolt of about 2 ms, and then it is as before the gaps.
 - Likely reason (I): the sound path has a delay of about 22 ms in the FPGA (the tone also begins about 23 to 25 ms after the app writes it), and a stage before that delay works differently in CW mode. So what comes out in the first 22 ms of a burst was treated as in CW, the rest as in FM.
-- **For DMR this matters:** a burst is 27.5 ms long, so the change falls into it, and the correction calculated above is for the FM part only. That the path runs on in the gap is good, the correction needs that. The CW part's filter and the jolt must be measured with a signal below the limiter; if all of it is linear, the same fixed matrix can correct it, because it repeats with every burst.
+- **For DMR this matters:** a burst is 27.5 ms long, so the change falls into it, and the correction calculated above is for the FM part only. That the path runs on in the gap is good, the correction needs that. Measured since, next section.
+
+### The sound path within a burst (M, TX TEST 0.3.0, plan BURSTS: noise across 280 gaps; error = what the found filters don't predict)
+
+Time from the gap's start; the keying bit comes at 29.5 ms, FM at 31.5 ms (the jump in level is seen at 30.8, because the gap is counted from half level).
+
+| ms | What the path does | Error |
+|---|---|---|
+| to about 33 | settles after FM came back | 100 Hz |
+| 33 to 52 | **CW mode's filter: the same path without pre-emphasis** | 28 Hz, the receiver's noise |
+| 52 to 54 | change to FM's filter | 250 to 280 Hz on average, most of it within 0.5 ms |
+| 54 to 59 | FM's filter, as with a steady carrier | 50 to 80 Hz |
+
+- The idea from KEY holds: the sound is filtered first, then delayed by 21.7 ms. What went in during CW mode comes out without pre-emphasis.
+- **CW's filter is better for DMR.** At 100 Hz it passes 10 times as much as FM's, at 200 Hz 5 times; the same at 1 kHz; 0.4 times at 2.5 kHz. So most of a burst keeps its mean frequency, which was the weak point of pure FM.
+
+| Hz | 60 | 80 | 100 | 150 | 200 | 300 | 500 | 1000 | 1500 | 2000 | 2500 | 3000 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| CW mode, kHz deviation at full scale | 11 | 45 | 106 | 200 | 262 | 291 | 280 | 310 | 372 | 423 | 420 | 356 |
+| FM | 0 | 5 | 10 | 31 | 54 | 89 | 141 | 304 | 544 | 817 | 991 | 991 |
+
+- It is linear: filters found at one level predict the bursts at half of it as well.
+- The change at 53 ms depends on the sound up to 60 ms before. Half a millisecond of it isn't predicted, 2 or 3 of 132 symbols. The cause isn't known; the jitter of the FM command (0.07 ms in all) doesn't explain it.
+- **The call of 13 s again (S), with these filters, one fixed matrix, and the recorded errors of the change added:** 226 bursts, none bad, call data 37 right and 0 wrong, **0 of 666 speech frames lost**, 319 bits corrected (139 without the change's errors). Not balanced: 2 lost. The largest input is 0.4 of what the path takes. Our own receiver, one computer voice. The script is not in the repository yet; it comes with the plan that sends the call.
+- **Timing to be settled:** FM must be back about 2.3 ms before the first symbol, and with the keying bit 2 ms before that the carrier comes up about 4 ms before the burst. The other slot's burst ends 2.5 ms before ours begins, so on a repeater that overlaps by 1 to 2 ms. FM 1 ms after the keying bit saves one of them, with an overshoot of 1.6 times.
+
+## Listening: does the repeater take us?
+
+What a well-behaved handheld does (from memory of ETSI TS 102 361-1 and -2, to be checked there), and what this radio can do:
+
+| When | What | Here |
+|---|---|---|
+| Before the call | hear the repeater's signal; right colour code; our slot free (its bursts are idle, and the CACH's first bit, AT, says whether the slot is busy on the way in) | yes, `dmr-rx` decodes all of it but AT, which is in the bits it already reads |
+| Before the call, repeater asleep | send a short wake-up burst (CSBK), stop, listen for its signal, try a few times, else give up | should work: stock takes 15 to 100 ms to key up and 15 to 50 ms to release (O) |
+| Start of our slot | taken from the repeater's signal | yes |
+| **Between our bursts** | the repeater sends all the time; it repeats our call with our ID in it, and could tell us to stop (reverse channel, an option) | **not as it is.** The antenna switch stays in transmit. On 70 cm it is diodes, fast enough by themselves, but its line `UTXS` comes from the sub CPU IC311 (N), whose program we don't change. On 2 m it is a relay. SUB can't receive on the band MAIN sends on |
+| Once in a longer call | let go for 120 to 180 ms (2 or 3 bursts of speech lost), look whether the repeater sends our ID, go on | possible (I) |
+| After each over | the repeater's hang time: does it carry our ID? Then it took us | yes |
+
+Open: whether anything of a strong repeater gets through the switch's leakage in the gaps, and whether the FPGA receives while it sends. A test for later, with an antenna.
+
+**So the app must:** refuse to send without the repeater's signal, the right colour code and a free slot; give up after a few wake-ups; stop after a fixed time; say after each over whether the repeater took it.
 
 ## Patent
 
@@ -191,8 +232,8 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. **Next: TX TEST 0.3.0's plan BURSTS** (built, works in the emulator, not sent yet): noise below the limiter across 280 gaps, which gives the path's filter for each moment of a burst. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
-5. A finished call from a file, corrected on the PC, through `DR_MOD` with the gaps: bursts into the dummy load, recorded and decoded by our receiver, then by a handheld. This is the proof of A.
+4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. BURSTS done: the path's filters within a burst, good for DMR by calculation. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+5. **Next:** a finished call from a file, corrected on the PC, through `DR_MOD` with the gaps: bursts into the dummy load, recorded and decoded by our receiver, then by a handheld. This is the proof of A.
 6. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 
 The transmit app should be separate from `dmr-rx`, which has no transmit permission and should stay so. Needed from the user: own DMR ID in the settings, and a yes before each new kind of transmission.

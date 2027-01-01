@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All four plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS (0.3.0) has run in the emulator only.**
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0.**
 
 **The app can't key the radio.** It waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -82,6 +82,8 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 **SOUND of 0.2.2:** our sound goes out. Nothing below 70 Hz and above 3.4 kHz; samples above 1/6 of full scale wrap around, 26 times what a 1 kHz tone with DMR's deviation needs. Enough for DMR by calculation. 
 
 **KEY of 0.2.2:** FM 2 ms after the mark is best; earlier, the level shoots over by up to 1.8 times. The tone goes on through the gaps, but for 22 ms after FM is back it has 0.81 of its level and is 30 degrees late: the sound path works differently in CW mode.
+
+**BURSTS of 0.3.0:** for 21.7 ms after FM is back the sound comes out without pre-emphasis, then there is a change of half a millisecond that can't be predicted, then FM's filter. All of it is linear. Good enough for DMR by calculation, without losing speech.
 
 Everything was back to stock afterwards. What it means: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
 
