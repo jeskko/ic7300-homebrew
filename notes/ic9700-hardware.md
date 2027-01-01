@@ -223,13 +223,17 @@ JJ1BBY's emulator runs the IC-705's real sub CPU program, for the IC-9700 only a
 
 ### J against E
 
-Compared 2027-01-01, from the files only.
+Compared 2027-01-01, and again word by word 2027-01-02 (main programs J 1.50 and E 1.50, branches and pointers followed to their targets).
 
 - **One sub CPU program for all E versions** ✅: flash image and RAM program are the same bytes in all 19 E files, 1.05 to 1.60. Every J main program from 1.02 to 1.60 asks for `2.10-J00`, so Icom presumably never changed the J one either (I).
-- **The main CPU talks to it the same way in J and E** ✅ (1.50 and 1.60, `tools/fw_diff.py`): updater, loader protocol, link driver and the code that builds the frames differ only by moved addresses. J still contains the whole updater, though no J file gives it anything to send.
-- **Two differences around it:** the version text expected at switch-on (`2.10-J00` / `2.10-E00`), and what is done with the region diodes the sub CPU reports: E uses the four band-plan bits, J skips them.
+- **The code that talks to it is the same in J and E** ✅ (1.50): normal driver (1,084 words), updater (2,156) and the caller in the main loop (55) have no difference but moved addresses. That shows only that both speak the same protocol. J still contains the whole updater, though no J file gives it anything to send, so nothing shows that J's sub CPU ever answers it.
+- **Three differences in what is done with the answers** ✅ (every use of the received data listed in both, also by base address plus offset; addresses calculated at run time would be missed):
+  - the version text expected at switch-on (`2.10-J00` / `2.10-E00`);
+  - the region diodes: E uses the four band-plan bits, J skips them;
+  - **J takes band edges from the sub CPU** (missed until 2027-01-02): bytes 17–40 of the report (counted from 0, `FC` included) are three pairs of 32-bit frequencies. The real J chip sends 144–146, 430–440 and 1260–1300 MHz. J's 0x20084698 builds a list only from these, its own table there is empty; E has seven tables of its own, one per region, and ignores the bytes. E's tables look like the transmit bands (Italy: 430–434, 435–438, 1240–1245, 1270–1298), so J's are too (I). In all 20 J main programs, in none of the 19 E ones.
 - **In the E sub CPU program** the version texts go only into the reports (three references); the only comparisons with a region letter are in the loader's version reader, which takes `A`, `E` and `J` alike. So loader and protocol were written for all regions.
-- **Doubtful since the tries on the radio** (see above; I): the J program is the E program with another version text. Then J's loader is E's, the way in above would work, and an E image with the text changed to `2.10-J00` could serve as a replacement (the text it reports is the one at 0x08005360; the one at 0x08005378 isn't reported ✅). Only reading the chip can show it.
+- **The J sub CPU program is another build, not E's with another text** ✅: E's program fills those 24 bytes with zeros in fixed code (0x08004088). The same three pairs lie unused in its flash (0x08005320), so both come from one source (I). How far the rest differs, loader included, only reading the chip can show; the tries on the radio (above) speak against E's way into the loader.
+- ⚠ **So an E image with the text changed to `2.10-J00` is no full replacement**: J's main program would accept it, but get no band edges and probably not transmit (I). It would also have to send the table at 0x08005320. (The version text it reports is the one at 0x08005360; the one at 0x08005378 isn't reported ✅.)
 
 ## Region diodes
 

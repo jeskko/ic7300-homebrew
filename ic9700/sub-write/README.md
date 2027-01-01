@@ -32,7 +32,7 @@ ic9700/sub-write/card.py 9700E150.dat SUBWRITE.BIN --from SUBCPU1.BIN     # what
 ic9700/sub-write/card.py 9700E150.dat SUBWRITE.BIN                        # without that: E's program with the version text 2.10-J00
 ```
 
-The second one is a guess: that J's program is E's with another text is likely, not proven. In the emulator J's main program accepts it. Both contain Icom's programs: **don't pass them on.**
+⚠ The second one is **not a full replacement** (found 2027-01-02): J's own program also sends the Japanese band edges, and J's main program builds one of its band lists (probably transmit) from nothing else; E's sends zeros. In the emulator J's main program accepts it, but the radio would probably not transmit. Both contain Icom's programs: **don't pass them on.**
 
 ## Build and test
 
