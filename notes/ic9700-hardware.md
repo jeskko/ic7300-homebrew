@@ -125,9 +125,9 @@ So the receiver and its filter pass DMR without harm. A receive-only app for ins
 | 4-level FSK, 4800 symbols/s, 12.5 kHz | the radio path is wide enough for FM and DV. Own code on the main CPU or in IC502 |
 | Samples for the main CPU | ✅ the 12 kHz IF arrives there all the time, on `DX_IF` (next section). No FPGA or DSP change needed for receive |
 | Transmit audio from the main CPU (`DR_MOD`) | not flat: OpenHamShack measured pre-emphasis, nothing below about 100 Hz and a limiter (their radio, December 2026). They got 4-level FSK through it to a handheld with a correction filter, at about 2 % bit errors. The D-STAR input from the DSP (`DR_DVTX`) is the candidate for a clean path; not measured |
-| AMBE+2 | decoding: done in `dmr-rx` with mbelib's tables and an own synthesis. Encoding is harder. A US patent on this codec (8,359,197) was filed in 2003 and granted in 2013; one list gives May 2028 as its end, not checked |
+| AMBE+2 | decoding: done in `dmr-rx` with mbelib's tables and an own synthesis. Encoding: mbelib-neo has an encoder since October 2026 (GPL). Patent: expired in Europe in March 2024, in the USA listed until May 2028 |
 | Speaker | ✅ on the radio: the voice player's path, `DR_PLY` (below) |
-| Transmitting in time slots, 27.5 ms on, 32.5 ms off | the open question: how fast the FPGA and the power stages switch. Continuous transmission, as a repeater or hotspot does, avoids it |
+| Transmitting | desk study: [ic9700-dmr-tx.md](ic9700-dmr-tx.md). Open: a clean way into the modulator, and switching the carrier every 30 ms |
 
 ### `DX_IF`: the receiver's IF at the main CPU (firmware 1.50)
 

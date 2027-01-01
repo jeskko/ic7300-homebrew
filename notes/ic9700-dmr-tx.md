@@ -1,0 +1,74 @@
+# IC-9700: could it transmit DMR voice?
+
+Desk study, 2027-01-01. Nothing here was transmitted. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
+
+Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
+S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
+
+**Short answer:** probably yes. The sound and the call data are ordinary software. Two things need a measurement first: a clean way into the modulator, and switching the carrier on and off in 60 ms steps.
+
+| Piece | State |
+|---|---|
+| Microphone samples at the main CPU | there: `DX_MIC`, SSIF4 (O) |
+| Speech encoder (AMBE+2) | exists: [mbelib-neo](https://github.com/arancormonk/mbelib-neo) has one since October 2026, GPL, "on-air interoperability has not been verified". Load on the radio's CPU not known |
+| Call set-up, error correction, framing | known from the receiver; the other direction is easier |
+| Into the modulator | two ways, below |
+| Time slots | possible in principle, below |
+| Time of our slot | taken from the repeater's signal before the call. Same clock for both directions, so it stays in step for a call of a minute (I) |
+| Repeater shift, permission to transmit | the radio's own |
+
+## Into the modulator
+
+### A. The normal path, `DR_MOD`
+
+Main CPU only, nothing else to replace. But it is made for speech. O-radio: 6 dB per octave pre-emphasis, high-pass at about 200 Hz, low-pass at about 3 kHz, limiter at 4.4 kHz; FM-D is the same. They sent 4-level FSK with a correction to a commercial handheld, at about 2 % bit errors.
+
+S, with a model fitted to their numbers within 0.8 dB. Error in % of what a wrong decision takes; "input" against a 1 kHz tone with 1944 Hz deviation:
+
+| | Error | Wrong symbols | Largest input |
+|---|---|---|---|
+| Not corrected | 158 % | 48 % (they saw about 45 %) | 2 |
+| Continuous, corrected down to 50 Hz | 33 % | 0.2 % | 66 |
+| Continuous, corrected down to 20 Hz | 21 % | 0 | 740 |
+| **Bursts of 27.5 ms** | 2 % to 11 % | | 40 to 110 |
+| Bursts, filter known to 3 % only | 8 % to 14 % | | the same |
+| Bursts, filter known to 10 % only | 22 % to 26 % | | the same |
+
+- Bursts are easier than continuous sending: with the carrier off, the input can take any value and prepare the filter for the next burst.
+- **Open: the headroom.** How much input the FPGA takes before its filters is not known. The 24-bit link has room for 6 times the full scale of 16-bit sound (O).
+- The filter must be measured on the radio in question, to about 3 %.
+
+### B. The D-STAR input, `DR_DVTX`
+
+O: the D-STAR DSP (IC502) sends the modulator finished frequency samples, 16 bits, 48,000 a second, past the speech chain. D-STAR's 4800 symbols a second are also DMR's. So the DSP would only have to make four levels instead of two, with DMR's filter.
+
+- Needs an own DSP program, or a change to Icom's, in flash IC331. The stock update file carries that part too. It lies apart from the FPGA's, and a bad one should cost only the DV mode (I, never tried).
+- Not possible from the main CPU alone: no stock command sends own samples or four levels (O). The command link is fast enough for 9600 bit/s of symbols.
+- The codec part of Icom's DSP program isn't needed and stays untouched: its licence forbids taking it apart.
+- **Open: whether the FPGA passes this input unfiltered.** One recording of a stock D-STAR transmission answers that.
+
+## Time slots
+
+A handheld sends 27.5 ms, then is silent for 32.5 ms so that the other slot is free. On a repeater this is a must: a continuous signal would block the other slot's users.
+
+- **The antenna switch stays in transmit** for the whole call. On 2 m it is a mechanical relay (RL401), on 70 cm diodes, 1.2 GHz has RL51 (N). A relay can't follow 17 changes a second for long. Key-up takes about 15–100 ms and release 15–50 ms in O's traces, too slow for slots anyway.
+- **So only the carrier is switched.** Candidates:
+  1. The CW keying in the FPGA (word `+0x600`, bit 16; O). Icom's rise times are 2, 4, 6 and 8 ms, and the fastest dots last 25 ms, about one burst. Open: does it also work in FM or DV mode?
+  2. The drive voltage `DRIV`: filtered by 47 kΩ and 10 nF, so 0.5 ms (N). Open: how far down it takes the carrier.
+  3. The DAC's enable pin `DATXE`, from the FPGA (ball K7, N). No known command.
+- DMR allows 1.5 ms for the rise and the fall (from memory of ETSI TS 102 361-1), a little less than CW's fastest.
+- The power control loop would see the carrier go every 60 ms; whether it overshoots on return is open.
+
+## Patent
+
+The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 and EP1748425, "expired", 26 March 2024. USA [US8359197](https://patents.google.com/patent/US8359197B2/en) "active" until 20 May 2028. So no built app with the encoder for others; build from source at home, as with the decoder's tables.
+
+## Order of work
+
+1. **On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
+2. **Stock firmware, dummy load, lowest power, second receiver recording IQ:** (a) D-STAR: do long runs of equal bits keep their deviation? That decides between A and B. (b) CW at 48 WPM with 2 ms rise time: shape of the edges, and what is left of the carrier in the gaps.
+3. Own app, same set-up: response of path A, its headroom, the three ways to switch the carrier.
+4. Bursts into the dummy load, decoded by another DMR receiver.
+5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
+
+The transmit app should be separate from `dmr-rx`, which has no transmit permission and should stay so. Needed from the user: own DMR ID in the settings, and a yes before each new kind of transmission.

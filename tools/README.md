@@ -75,7 +75,7 @@ tools/
   fw_diff.py           what changed between two releases' main program
   extract_icons.py     decode the UI icon table from body.bin (see /notes/bitmaps.md)
   label_icons.py       icon contact sheets with the ids printed
-  dmr/                 decode DMR from the radio's 12 kHz IF over USB (see /notes/ic9700-hardware.md)
+  dmr/                 decode DMR from the radio's 12 kHz IF over USB (see /notes/ic9700-hardware.md); tx_path_sim.py: DMR through the transmit audio path, calculated
   symbols/             names found for firmware 1.42 (below)
   ghidra_scripts/      apply names, repair ARM/Thumb mode and missing functions
   schematic/           netlist from the schematic PDF (below)

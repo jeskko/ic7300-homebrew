@@ -82,7 +82,7 @@ firmware runs in its own simulator, and every signal between CPU, DSP and FPGA i
 - IC-9700 (different radio, side investigation): the container is solved ([ic9700-container-format.md](ic9700-container-format.md), tool `tools/icom_fw/ic9700.py`). 1.60 is signed (ECDSA P-384), but only
   the updater inside 1.60 checks it, not the boot loader and not 1.50. J and E differ in identity text and band plans only ([ic9700-firmware.md](ic9700-firmware.md)).
   Netlist from its service manual, boot and debug connectors, FPGA loading: [ic9700-hardware.md](ic9700-hardware.md)
-  First own app for it: a DMR receiver with voice on the 12 kHz IF, J 1.50, runs on a real radio since 2027-01-01 ([ic9700/dmr-rx](../ic9700/dmr-rx/README.md))
+  First own app for it: a DMR receiver with voice on the 12 kHz IF, J 1.50, runs on a real radio since 2027-01-01 ([ic9700/dmr-rx](../ic9700/dmr-rx/README.md)). Transmitting: desk study, two measurements needed first ([ic9700-dmr-tx.md](ic9700-dmr-tx.md))
 
 ## Emulation
 
