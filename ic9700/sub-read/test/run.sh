@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../.." && pwd)
 sub=$(realpath "$1"); work=$(realpath "${2:-$repo/scratch/dmr-rx}"); t=$work/test; u=$work/test-sub; mkdir -p "$u"; cp "$here"/*.py "$u/"; cp "$sub" "$u/sub_flash.bin"
 [ -f "$t/eeprom.bin" ] && [ -f "$t/lib/libunicorn.so.2" ] || { echo "run ic9700/dmr-rx/test/emulator/run.sh first"; exit 1; }
 [ -f "$u/libsub9700.so" ] || { echo "run ic9700/sub-read/test/chip/build.sh first"; exit 1; }
-export PYTHONPATH=$t/shim:$work/ic705-emulator LIBUNICORN_PATH=$t/lib PYTHONDONTWRITEBYTECODE=1
+export APP=subread PYTHONPATH=$t/shim:$work/ic705-emulator LIBUNICORN_PATH=$t/lib PYTHONDONTWRITEBYTECODE=1
 box=(); command -v bwrap >/dev/null && box=(bwrap --ro-bind / / --tmpfs /home --dev /dev --proc /proc --bind "$work" "$work" --unshare-net --unshare-pid --die-with-parent)
 py() { "${box[@]}" "$t/venv/bin/python" "$u/run.py" "$work" "$1" "$u/sub_flash.bin" "$u/libsub9700.so"; }
 cd "$work/ic705-emulator"

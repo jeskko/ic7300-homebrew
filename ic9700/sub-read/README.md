@@ -13,7 +13,7 @@ Icom's loader can't be asked to read, and it erases the program before it starts
 | | |
 |---|---|
 | The J loader differs | CHECK stops at the first unexpected answer and resets the chip. If it greets the same but its insides differ, most likely our program doesn't start: after 30 s the app resets the chip |
-| **It erases after all** | The radio then lacks its sub CPU program: no temperatures, no transmission, perhaps no reception. The loader itself stays. No J file could repair it, and **no restore tool exists yet**; with E's loader in the chip one is possible ([notes](../../notes/ic9700-hardware.md#if-the-program-in-the-chip-is-wiped)). In a simulator of the E loader: none of 1,490 broken-off uploads erased, none of 400 with a byte lost or doubled, 3 of 480 with one wrong bit. What a different J loader would do, nobody can say |
+| **It erases after all** | The radio then lacks its sub CPU program: no temperatures, no transmission, perhaps no reception. The loader itself stays. No J file could repair it, and [SUB WRITE](../sub-write/README.md) is made for that: it works if the chip's loader is like E's. Have it and its file on the card before READ. In a simulator of the E loader: none of 1,490 broken-off uploads erased, none of 400 with a byte lost or doubled, 3 of 480 with one wrong bit. What a different J loader would do, nobody can say |
 | Power fails meanwhile | Harmless: nothing is being written |
 | The reset doesn't work | The app says SUB CPU SILENT. Switch off, cut the DC power, switch on |
 

@@ -1,0 +1,32 @@
+[module]
+models = ["ic9700"]
+id = "io.github.jeskko.sub-write"
+name = "SUB WRITE"
+short = "SUBWRITE"
+version = "0.1.0"
+authors = ["ic7300-homebrew contributors"]
+license = "MIT"
+description = "Fills the sub CPU (IC311) again if its program was wiped, from a file on the SD card, through the loader the radio's own updater uses. Refuses a sub CPU whose program runs."
+sdk = ">=0.2.2, <0.3"
+
+[firmware]
+supports = ["9700-1.50-J"]
+
+[hooks]
+"ui.tick" = "on_tick"
+"touch.event" = "on_touch"
+
+[launcher]
+name = "SUB WRITE"
+entry = "on_launch"
+stop = "on_stop"
+order = 64
+modes = ["any"]
+
+[resources]
+code_bytes = 40960
+ram_bytes = 1024
+
+# no "tx": the app can't key the radio
+[permissions]
+list = ["heap", "thread", "libc", "log", "ui.draw", "ui.input", "radio.read", "sd"]
