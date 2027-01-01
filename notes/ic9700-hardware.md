@@ -172,18 +172,21 @@ Reads the region diodes, power amplifier temperatures, paddle and transmit lines
 
 J files carry no sub CPU program (all 20 local ones, 1.02 to 1.60: version field zeros, length 0; E150 is longer than J150 by exactly the 15,961 bytes of that part). So the only copy of `2.10-J00` is in the radio. **An app for it exists: [ic9700/sub-read](../ic9700/sub-read/README.md)**, tested in the emulator against the real E program; the addresses are from the E program `2.10-E00` (2027-01-01).
 
-**On the real J radio (2027-01-01, SUB READ 0.2.0 and 0.3.0): no answer from the loader ❓.** Link, reset, `FB 01 FE` and the reports work from an app ✅ (the full report carries the region diodes `E1 17 03`, `210J00` and `100J00`).
+**On the real J radio (2027-01-01, SUB READ 0.2.0 to 0.4.0): the order `FB 02 FE` doesn't bring up a loader.** Link, reset, `FB 01 FE` and the reports work from an app ✅ (the full report carries the region diodes `E1 17 03`, `210J00` and `100J00`). Afterwards it is the ordinary *program* that listens, by its timing (I, two CHECKs with 0.4.0 alike):
 
-| | J chip, measured | E's code in the chip model |
+| | J chip, measured (turns of about 5 µs) | E's code in the chip model at 8 instructions per µs |
 |---|---|---|
-| awake, then `FB 02 FE` (twice) | no report any more, not woken by `FB 01 FE`; `ICOM3913S` taken, no answer | loader: 55. If the letters arrive spoilt: exactly as measured |
-| asleep, then `FB 02 FE` (once) | goes on sleeping, `FB 01 FE` wakes it | loader: 55 |
-| letters without a pause, after the order | one, sometimes two, of nine taken | loader takes all nine; the *program* takes one |
-| asleep, no order | nine taken with 1 ms between, `FB 01 FE` wakes it | the same |
+| awake, then `FB 02 FE` | `0/16 5/- 0/37 2/- 0/32`, name without a pause: 1 letter | program awake: `0/16 18/- 0/15 18/- 0/23`, 1 letter |
+| asleep, with or without the order | `0/18 -/0 1/- 0/18 -/0 1/-`, 1 or 2 letters | program asleep: `0/13 -/0 1/- 0/13 -/0 1/-`, 1 letter |
+| E's loader, for comparison | never seen | `0/8 1/15 1/16`: ready every time, all letters |
 
-So the order takes the running program somewhere that isn't the program (✅), probably a loader (I) that doesn't know the name, or gets it spoilt. Two lines don't fit E's code, so the J chip may hold other code than E's (I); that weakens the guess that only the version text differs. A European radio's CHECK would separate the chip from our app. The emulator's main CPU waits longer for the sub CPU than the real one.
+- Asleep, the J chip ignores the order; E's code enters the loader from there too. So the J program is likely not E's (I).
+- Awake, it sends no more reports after the order and the letters, though E's program would after letters alone. Which of the two silences it isn't known: a control without the order is missing.
+- An earlier reading ("a loader that doesn't know the name, or gets it spoilt") is withdrawn.
+- **Timing:** one turn of stock's delay 0x20063118 takes about 5 µs on the radio (0.8 in the emulator), so stock waits about 1 ms for an answer; the chip answers several times slower than the model at 48 instructions per µs.
+- Other orders than `FB 01`, `FB 02` and `FC` aren't known. Trying some out on the only copy of the program would be a gamble: don't.
 
-**Does stock firmware talk in between?** Unlikely (listing, J 1.50): only the normal driver (0x20104xxx, one caller in the main loop) and the updater's routines use `SCIF3` and the link's lines; the driver looks at the state byte 0x204b806e each round and leaves the link alone unless it is 0. One gap: it looks first and sends up to a few hundred instructions later, then sets the state to 0. Since SUB READ 0.4.0 / SUB WRITE 0.1.2 our apps wait 30 ms after taking the link, look again, and stop if the state ever changes.
+**Does stock firmware talk in between?** No: 0.4.0 would have noticed, in two CHECKs it never did ✅. Listing, J 1.50: only the normal driver (0x20104xxx, one caller in the main loop) and the updater's routines use `SCIF3` and the link's lines; the driver looks at the state byte 0x204b806e each round and leaves the link alone unless it is 0. One gap: it looks first and sends up to a few hundred instructions later, then sets the state to 0. Since SUB READ 0.4.0 / SUB WRITE 0.1.2 our apps wait 30 ms after taking the link, look again, and stop if the state ever changes.
 
 **How the sub CPU is updated** ✅ (listing, and E's loader run in a Cortex-M0 simulator): the E part unpacks to a full 32 KB flash image and a 1,288-byte program for RAM. The loader sits in the first 8 KB, the program behind it from 0x08002000.
 The main CPU sends `ICOM3913S`, a start value, a type byte (99 = take any version), 8 characters of version, a 16-bit length, then the RAM program, scrambled. The loader stores it from 0x20000008 on, **erases 0x08002000–0x08007fff**, and only then starts it.

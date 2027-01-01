@@ -2,7 +2,7 @@
 
 Japanese update files carry no program for the sub CPU (IC311, an STM32F030C6), so the only copy of `2.10-J00` is in the radio. This app reads it out through the chip's own boot loader. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps).
 
-⚠ **Doesn't work on a real radio yet.** 2027-01-01, J 1.50: CHECK gets no answer from the loader, on any of four ways. The order to enter it does work on the running program: that is gone afterwards, and something takes all nine letters of the name without answering. Whether the J chip differs or the app does something wrong isn't known; a CHECK on a European radio, whose loader is known, would tell. READ hasn't been run. In the emulator it reads the real E program (`2.10-E00`) byte for byte. Nobody has seen the J chip's loader: that it is the same is likely, not proven.
+⚠ **Doesn't work on the real radio it was made for.** 2027-01-01, J 1.50: CHECK gets no answer from a loader, on any of four ways. By its timing the chip's ordinary program goes on listening after the order to enter the loader, so the J program likely isn't E's. Stock firmware doesn't disturb the link (checked). A CHECK on a European radio, whose program is known, would confirm that the app itself works. READ hasn't been run. In the emulator it reads the real E program (`2.10-E00`) byte for byte. Nobody has seen the J chip's loader: that it is the same is likely, not proven.
 
 ## How it works
 
