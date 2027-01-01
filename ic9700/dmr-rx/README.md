@@ -1,7 +1,7 @@
 # DMR RX for the IC-9700
 
 Shows who talks on a DMR channel (colour code, both time slots, group and radio numbers, privacy flag) and plays the speech. **Receive only.**
-**Not tried on a radio.** Tested on a PC and in an emulator, with one recording from a real IC-9700. Nobody has heard it from the radio's speaker yet.
+**Runs on a real IC-9700** (Japanese, 1.50) since 2027-01-01: installing, receiving, speech and the way back to stock work. The speech was choppy, because the first version needed more CPU time than there is; the present one is faster, but tried in an emulator only.
 
 For **Japanese firmware 1.50** only, because it is an app for JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps), which is made for that version. E radios and 1.60 don't take it.
 
@@ -37,9 +37,9 @@ A recording is the radio's USB sound with "USB AF/IF Output" set to IF (48 kHz, 
 Hold QUICK for a second and choose DMR RX; choose it again to stop. Mode FM, filter FIL1. Dualwatch must be off: with two bands on the screen the app has no room.
 
 - **Top line:** frequency, colour code, repeater or handheld. **S1, S2:** the slots. Below: the last two calls.
-- **Small print:** frequency offset (Hz), deviation (1944 is right), symbol error, embedded messages right/wrong, bad bursts. Then the word that carries the signal, syncs and peak level of both words, CPU time used, samples lost. Tuning starts the counters again.
+- **Small print:** frequency offset (Hz), deviation (1944 is right), symbol error, embedded messages right/wrong, bad bursts. Then the word that carries the signal, syncs and peak level of both words, CPU time used (receiver + voice), samples lost. GAPS counts holes in the speech. Tuning starts the counters again.
 - **VOICE** button: AUTO plays the slot where somebody talks first, S1 and S2 only that slot, OFF nothing. Orange while it plays. Encrypted calls stay silent.
-- With the squelch open you may also hear the undecoded buzz: whether the FPGA replaces the received sound with ours or adds them is not known. If it adds them, close the squelch or set a tone squelch (TSQL); as far as we can tell the app receives all the same.
+- **While a DMR signal is there, the radio's own sound is off**, so the undecoded buzz isn't heard between calls. Without a DMR signal, and with VOICE OFF, the radio sounds as always.
 - **RECORD** saves 4 seconds of both words to the card as `IC-9700/IFhhmmss.RAW` (16 bit, 48 kHz, 2 channels), for the PC.
 
 ## Results so far (2027-01-01)
@@ -48,16 +48,20 @@ Hold QUICK for a second and choose DMR RX; choose it again to stop. Mode FM, fil
 |---|---|
 | PC, recording of 20 s | all 43 embedded messages and 3 headers right, symbol error 0.10; no sync in 2 minutes of noise |
 | Voice, PC | 780 frames, no bit to correct. Close to what [mbelib-neo](https://github.com/arancormonk/mbelib-neo) makes of the same frames (loudness over time: correlation 0.97). With strong noise added, 338 bits corrected in 675 frames and one frame repeated |
-| Emulator, same recording | the same call; no sample lost; speech to the speaker's queue without a gap, the same as on the PC; speaker given back at the end of a call and when the app stops; 16 % of the emulated CPU for two receivers and the voice. A real Cortex-A9 needs more time per instruction than the emulator counts |
-| Way back | POWER held at switch-on: back in stock, and it stays so after a power cut. Same with the app on side B and stock on A, and the other way round; boot loader and both sides unchanged. In the emulator only |
+| Emulator, same recording | the same call; no sample lost; speech to the speaker's queue without a gap, the same as on the PC; speaker given back at the end of a call and when the app stops; 5 % of the emulated CPU with one band on the screen (the first version: 16 %). A real Cortex-A9 needs more time per instruction than the emulator counts |
+| Way back | POWER held at switch-on: back in stock, and it stays so after a power cut. Same with the app on side B and stock on A, and the other way round; boot loader and both sides unchanged. That is the emulator; on the radio it worked too |
 
 ## On a radio: what is known and what is not
 
-- **The word that carries MAIN** differs between the stock code (first) and what others saw on a radio (second), so the app listens to both.
-- **Speaker:** the app uses the way the stock voice player takes. In the emulator the FPGA gets the same commands as for a stock recording; what the FPGA does with them is not known.
-- ic_cfw_apps has been written to one real IC-9700, by its author, from a build slightly different from the public one.
+First try, 2027-01-01, on a repeater with a strong signal: symbol error 3 %, all 281 embedded messages right, deviation 1945 Hz.
+
+- **CPU:** the first version took 113 % where the emulator said 16 %, and lost samples. The emulator counts instructions; it knows nothing of waiting for memory. Likely causes, not measured one by one: the voice decoder's data was in memory without cache (`ic_alloc` gives pieces under 32 KiB from there), the second, silent word was decoded too, and everything was compiled for size.
+- **Speaker:** the radio plays our sound instead of its own: the buzz was heard only between calls.
+- **New app, same firmware:** as long as `hooks.patch` and ic_cfw_apps stay the same, a new build needs only its `MODS` folder on the card, no firmware update.
+- **The word that carries MAIN** is the first, as in the stock code; the second is all zeros with one band on the screen. Others saw MAIN in the second, so the app listens to both.
+- ic_cfw_apps had been written to one real IC-9700 before, by its author, from a build slightly different from the public one.
 - **Write it from stock 1.50**, never from the modified side: the update overwrites the side that is not running. Don't use the build options that change the boot loader; `build.sh` doesn't.
-- **Back to stock:** switch off, switch on with POWER held until about 3 s after the screen appears. Leave the SD card in: without one the switch is made, but the radio restarts only after up to a minute (cutting its DC power then does the same). Its author has not tried this on a real IC-9700. The pin is right: P1_5 is `PWRK` in the schematic.
+- **Back to stock:** switch off, switch on with POWER held until about 3 s after the screen appears. Leave the SD card in: without one the switch is made, but the radio restarts only after up to a minute (cutting its DC power then does the same). Works on a real IC-9700 (2027-01-01). The pin is right: P1_5 is `PWRK` in the schematic.
 - It doesn't matter which side stock is on when you install: the way back works in both directions.
 - The boot loader in the built firmware is the same as in stock 1.50, so the update should leave it alone.
 - If the modified side doesn't reach the main screen, there is no known way back without opening the radio.

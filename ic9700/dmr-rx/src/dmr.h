@@ -1,5 +1,5 @@
 /* DMR receiver for the 12 kHz IF of an IC-9700: from IF samples to "who talks to which group" and voice frames (voice.h).
- * Plain C, single-precision floating point, no allocation, no library but sinf/cosf/sqrtf/atan2f. MIT. */
+ * Plain C, single-precision floating point, no allocation, no library but sinf/cosf/sqrtf. MIT. */
 #ifndef DMR_H
 #define DMR_H
 #include <stdint.h>

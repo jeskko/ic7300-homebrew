@@ -3,6 +3,9 @@
 #include <math.h>
 #include <string.h>
 
+#pragma GCC optimize("O2")                          /* the radio's apps are built for size, with every library call a real one */
+#define fabsf __builtin_fabsf
+
 #define PI 3.14159265358979f
 #define SPS 5                                       /* samples per symbol at 24 kHz */
 #define RATE 24000.0f
@@ -63,10 +66,9 @@ void dmr_init(struct dmr *d)
 
 static unsigned ones(uint32_t v)
 {
-    unsigned n = 0;
-    for (; v; v &= v - 1)
-        n++;
-    return n;
+    v -= v >> 1 & 0x55555555;
+    v = (v & 0x33333333) + (v >> 2 & 0x33333333);
+    return ((v + (v >> 4)) & 0x0f0f0f0f) * 0x01010101u >> 24;
 }
 
 static uint32_t get(const uint8_t *b, unsigned at, unsigned n)  /* n bits, one per byte, first = highest */
@@ -331,15 +333,20 @@ static void burst(struct dmr *d, uint32_t at, float frac, float mid, float step,
     }
 }
 
-/* The sum of a[i] * b[i]; n a multiple of 4. The histories are kept twice in a row, so that b never wraps. */
+/* The sums of a[i] * b[i]; n a multiple of 4. The histories are kept twice in a row, so that b never wraps. */
 #ifdef __arm__
 #include <arm_neon.h>
 __attribute__((target("fpu=neon"), optimize("O2")))
 static float dot(const float *a, const float *b, unsigned n)
 {
-    float32x4_t s = vdupq_n_f32(0);
-    for (; n; n -= 4, a += 4, b += 4)
+    float32x4_t s = vdupq_n_f32(0), t = s;                      /* two sums: each step needs the one before it finished */
+    for (; n >= 8; n -= 8, a += 8, b += 8) {
         s = vmlaq_f32(s, vld1q_f32(a), vld1q_f32(b));
+        t = vmlaq_f32(t, vld1q_f32(a + 4), vld1q_f32(b + 4));
+    }
+    if (n)
+        s = vmlaq_f32(s, vld1q_f32(a), vld1q_f32(b));
+    s = vaddq_f32(s, t);
     float32x2_t h = vadd_f32(vget_low_f32(s), vget_high_f32(s));
     return vget_lane_f32(vpadd_f32(h, h), 0);
 }
@@ -382,6 +389,20 @@ static float correlate(struct dmr *d, uint32_t t, int *kind, float *mean, float 
         }
     }
     return best;
+}
+
+static float angle(float y, float x)                            /* atan2f to 0.0003 rad = 1 Hz */
+{
+    float ax = fabsf(x), ay = fabsf(y), most = ax > ay ? ax : ay;
+    if (most <= 0)
+        return 0;
+    float a = (ax > ay ? ay : ax) / most, s = a * a;
+    float r = ((-0.0464964749f * s + 0.15931422f) * s - 0.327622764f) * s * a + a;
+    if (ay > ax)
+        r = PI / 2 - r;
+    if (x < 0)
+        r = PI - r;
+    return y < 0 ? -r : r;
 }
 
 static void sample(struct dmr *d, float hz)
@@ -471,6 +492,6 @@ void dmr_feed(struct dmr *d, const int16_t *x, unsigned stride, unsigned n)
         float re = i * d->pi + q * d->pq, im = q * d->pi - i * d->pq;
         d->pi = i;
         d->pq = q;
-        sample(d, re || im ? atan2f(im, re) * (RATE / 2 / PI) : 0);
+        sample(d, angle(im, re) * (RATE / 2 / PI));
     }
 }

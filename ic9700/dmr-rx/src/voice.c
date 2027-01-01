@@ -5,6 +5,9 @@
 #include <math.h>
 #include <string.h>
 
+#pragma GCC optimize("O2")                          /* as in dmr.c */
+#define fabsf __builtin_fabsf
+
 #define PI 3.14159265358979f
 #define N VOICE_FRAME
 

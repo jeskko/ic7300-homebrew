@@ -47,9 +47,9 @@ def view(r):
     """struct view of main.c, without the numbers of radios"""
     at, size = APP["views"]
     d = bytes(r.m.uc.mem_read(at + (app(r, "gen") & 1) * (size // 2), size // 2))
-    v = dict(zip("hz sync0 sync1 peak0 peak1 word load lost colour type offset deviation error".split(), struct.unpack_from("<8I5i", d)))
+    v = dict(zip("hz sync0 sync1 peak0 peak1 word load lost speech gaps colour type offset deviation error".split(), struct.unpack_from("<10I5i", d)))
     for i in (0, 1):
-        state, ok, group, _, target = struct.unpack_from("<4BI", d, 52 + 16 * i)
+        state, ok, group, _, target = struct.unpack_from("<4BI", d, 60 + 16 * i)
         v[f"slot{i + 1}"] = STATES[state]
         v[f"group{i + 1}"] = target if ok and group else None
     return v
@@ -208,9 +208,8 @@ def speaker(r):
 
 
 def voice():
-    x = recording()
+    x = recording() * [1, 0]                             # the second word is silent on a radio with one band on the screen
     r, _ = running(x[:int(14.3 * RATE)])
-    check("before any speech: the speaker as always", speaker(r) == [0, 0] or app(r, "talking") == 1)
     r.run_for(2)
     check("speech: switched to the player's sound", app(r, "talking") == 1 and speaker(r) == [1, 1])
     gaps, blocks, missed = (app(r, n) for n in ("dmr_gaps", "dmr_played", "missed"))
@@ -218,8 +217,8 @@ def voice():
     s = np.array(r.m.bus.ssif.sinks[3][-int(5.5 * RATE):]) >> 8
     n = app(r, "dmr_played") - blocks
     check(f"played without gaps ({n} blocks of 0.75 ms in 6 s)", app(r, "dmr_gaps") == gaps and 7950 <= n <= 8050)
-    check("nothing lost", app(r, "missed") == missed and view(r)["load"] < 35)
-    print("     load", view(r)["load"])
+    v = view(r)
+    check(f"nothing lost, load {v['load']} + {v['speech']} %", app(r, "missed") == missed and v["load"] + v["speech"] < 8)
     phase = int(np.argmax([np.abs(s[k::3, 0]).sum() for k in range(3)]))
     y = s[phase::3]
     check("both channels the same", (y[:, 0] == y[:, 1]).all())
@@ -229,10 +228,17 @@ def voice():
     check(f"the screen doesn't flicker ({low} to {high} points lit)", low > 0.8 * high > 400)
     tap(r, 437, 230)                                     # AUTO -> S1: nobody talks there
     r.run_for(1)
-    check("button to slot 1: silent, speaker given back", app(r, "choice") == 1 and app(r, "talking") == 0 and speaker(r) == [0, 0])
+    quiet = not np.array(r.m.bus.ssif.sinks[3][-RATE // 2:]).any()
+    check("button to slot 1: silence instead of the buzz", app(r, "choice") == 1 and app(r, "talking") == 0 and speaker(r) == [1, 1] and quiet)
     tap(r, 437, 230)
     r.run_for(1)
     check("slot 2: speaks again", app(r, "choice") == 2 and app(r, "talking") == 1 and speaker(r) == [1, 1])
+    tap(r, 437, 230)
+    r.run_for(1)
+    check("OFF: the radio's own sound", app(r, "choice") == 3 and app(r, "talking") == 0 and speaker(r) == [0, 0])
+    tap(r, 437, 230)
+    r.run_for(1)
+    check("AUTO: speaks again", app(r, "choice") == 0 and app(r, "talking") == 1 and speaker(r) == [1, 1])
     feed(r, x * 0)
     r.run_for(1.5)
     check("end of the signal: speaker given back", app(r, "talking") == 0 and speaker(r) == [0, 0])

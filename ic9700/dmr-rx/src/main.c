@@ -2,8 +2,9 @@
  *
  * if.rx (timer interrupt)  copies the receiver's IF from the DMA buffer into a ring, both words of each sample,
  *                          and hands decoded speech to the queue the radio's own voice player uses
- * play.route (main loop)   answers "yes, a recording is being played" while there is speech
- * the worker (own thread)  runs one receiver per word, decodes the speech of one call, and writes a short
+ * play.route (main loop)   answers "yes, a recording is being played" while there is a DMR signal: the radio then plays our
+ *                          queue instead of its own sound, which would be the buzz of the undecoded signal
+ * the worker (own thread)  runs one receiver per word that isn't silent, decodes the speech of one call, and writes a short
  *                          recording to the SD card when asked
  * ui.tick                  draws the lower 120 lines of the screen; integers only
  *
@@ -37,7 +38,8 @@
 #define DUMP_FRAMES   (48000u * 4u)                              /* 4 s, 768 KB */
 
 #define PLAY          8192u                                      /* speech to play, 16 kHz: 0.5 s */
-#define LEAD          640u                                       /* silence before it, against gaps: 40 ms */
+#define LEAD          1600u                                      /* silence before it, against gaps: 100 ms */
+#define STILL         50u                                        /* a word is left alone after 50 blocks = 1 s of nothing but zeros */
 #define HANG          24u                                        /* the speaker stays ours 24 blocks = 0.48 s after the last speech */
 
 #define TOP           152u
@@ -54,7 +56,7 @@ static volatile uint32_t wr, on, missed, last_half = 2;
 static volatile uint32_t dump_state;                             /* 0 idle, 1 filling, 2 writing, 3 written, 4 failed */
 static int16_t *play;
 static struct voice *voice;
-static volatile uint32_t play_wr, play_rd, talking;              /* talking: speech is being decoded or played */
+static volatile uint32_t play_wr, play_rd, talking, signal;      /* talking: speech is being decoded or played; signal: DMR is received */
 static volatile uint32_t choice;                                 /* 0 whoever speaks first, 1 / 2 that slot, 3 silent */
 static uint32_t dump_n, started, epoch, shown, drawn_gen, touching;
 
@@ -63,7 +65,7 @@ volatile uint32_t dmr_status, dmr_blocks, dmr_played, dmr_gaps;
 
 struct call { uint32_t target, source, secs; uint8_t slot, group, hh, mm; };
 struct view {
-    uint32_t hz, syncs[2], level[2], word, load, missed;
+    uint32_t hz, syncs[2], level[2], word, load, missed, speech, gaps;
     int32_t  colour, type, offset, deviation, error;
     struct { uint8_t state, lc_ok, group, encrypted; uint32_t target, source, secs; } slot[2];
     uint32_t emb_ok, emb_bad, bad;
@@ -90,8 +92,9 @@ NOFPU static void feed_player(void)
     dmr_played++;
 }
 
-/* The radio asks here whether its voice player is on the screen, and sends the player's sound to the speaker if so. */
-NOFPU uint32_t on_route(void) { return on && talking; }
+/* The radio asks here whether its voice player is on the screen, and sends the player's sound to the speaker if so, in place
+ * of the received one. An empty queue is silence. VOICE OFF = the radio's own sound. */
+NOFPU uint32_t on_route(void) { return on && play && choice != 3u && (talking || signal); }
 
 NOFPU void on_if(void)
 {
@@ -169,22 +172,25 @@ static int32_t whole(float x) { return (int32_t)(x < 0 ? x - 0.5f : x + 0.5f); }
 
 /* ---- speech ---- */
 
-struct speech { int32_t word, slot; uint32_t seen[2][2], quiet; int16_t old[16]; };
+struct speech { int32_t word, slot; uint32_t seen[2][2], quiet; int16_t old[15 + VOICE_FRAME]; };
 
 static void queue(struct speech *s, const int16_t *x, uint32_t n)         /* 8 kHz -> 16 kHz */
 {
     static const int16_t half[8] = {-26, 97, -236, 481, -893, 1618, -3178, 10329};       /* halfway between two samples, of 16384 */
     uint32_t w = play_wr;
+    for (uint32_t i = 0; i < n; i++)
+        s->old[15u + i] = x[i];
     for (uint32_t i = 0; i < n; i++) {
-        memmove(s->old, s->old + 1, 15u * sizeof s->old[0]);
-        s->old[15] = x[i];
+        const int16_t *o = s->old + i;
         int32_t y = 0;
         for (uint32_t k = 0; k < 8u; k++)
-            y += half[k] * (s->old[k] + s->old[15u - k]);
+            y += half[k] * (o[k] + o[15u - k]);
         y >>= 14;
-        play[w++ % PLAY] = s->old[7];
+        play[w++ % PLAY] = o[7];
         play[w++ % PLAY] = (int16_t)(y > 32767 ? 32767 : y < -32768 ? -32768 : y);
     }
+    for (uint32_t i = 0; i < 15u; i++)
+        s->old[i] = s->old[n + i];
     __asm__ volatile("dmb" ::: "memory");
     play_wr = w;
 }
@@ -241,7 +247,7 @@ static void speak(struct speech *s)
 
 /* what the screen shows, from the receiver with the most recent sync */
 struct track { uint32_t start, counted; uint8_t on; };
-static void publish(struct track *t, uint32_t *seen, uint32_t busy, uint32_t *peak)
+static void publish(struct track *t, uint32_t *seen, uint32_t load, uint32_t speech, uint32_t *peak)
 {
     const struct view *old = &views[gen & 1u];
     struct view *v = &views[(gen + 1u) & 1u];
@@ -249,7 +255,9 @@ static void publish(struct track *t, uint32_t *seen, uint32_t busy, uint32_t *pe
     *v = *old;
     v->hz = ic_frequency_hz();
     v->missed = missed;
-    v->load = busy;
+    v->load = load;
+    v->speech = speech;
+    v->gaps = dmr_gaps;
     for (uint32_t k = 0; k < 2u; k++) {
         if (rx[k].syncs != seen[k] && !(k != v->word && rx[v->word].syncs != seen[v->word]))
             v->word = k;
@@ -312,12 +320,16 @@ static void publish(struct track *t, uint32_t *seen, uint32_t busy, uint32_t *pe
 static void worker(void *arg)
 {
     (void)arg;
-    uint32_t rd = 0, busy = 0, frames = 0, seen[2] = {0, 0}, peak[2] = {0, 0}, load = 0, hz = 0, running = 0, frames_load = 0;
+    uint32_t rd = 0, busy = 0, busy2 = 0, frames = 0, seen[2] = {0, 0}, peak[2] = {0, 0}, still[2] = {STILL, STILL}, load = 0, load2 = 0, hz = 0, running = 0, frames_load = 0;
     struct track track[2] = {{0, 0, 0}, {0, 0, 0}};
     struct speech speech;
     memset(&speech, 0, sizeof speech);
     hush(&speech);
-    rx = ic_alloc(2u * sizeof *rx);
+    /* One piece: ic_alloc gives less than 32 KiB from memory without cache, which the emulator
+     * doesn't show: the first version ran out of time on a radio. */
+    struct memory { struct dmr rx[2]; struct voice voice; int16_t play[PLAY]; } *all = ic_alloc(sizeof *all);
+    _Static_assert(sizeof *all >= 32768u, "must come from cached memory");
+    rx = all ? all->rx : 0;
     dump = ic_alloc(DUMP_FRAMES * 4u);
     int16_t (*r)[2] = ic_alloc(RING * 4u);
     if (!rx || !r) {
@@ -326,17 +338,16 @@ static void worker(void *arg)
         return;
     }
     if (voice_available()) {
-        voice = ic_alloc(sizeof *voice);
-        play = ic_alloc(PLAY * 2u);
-        if (voice)
-            voice_init(voice);
+        voice = &all->voice;
+        voice_init(voice);
+        play = all->play;
     }
     ring = r;
     dmr_status = 1;
     ic_log("dmr.ready");
     while (!ic_module_stopping()) {
         if (!on) {
-            running = 0;
+            running = signal = 0;
             hush(&speech);
             ic_sleep_ms(50);
             continue;
@@ -348,6 +359,7 @@ static void worker(void *arg)
                 dmr_init(&rx[k]);
                 seen[k] = 0;
             }
+            signal = 0;
             track[0].on = track[1].on = 0;
             memset(speech.seen, 0, sizeof speech.seen);
             hush(&speech);
@@ -364,13 +376,18 @@ static void worker(void *arg)
             continue;
         }
         const uint32_t at = rd % RING, m = RING - at < BLOCK ? RING - at : BLOCK;      /* even: RING and BLOCK are */
-        for (uint32_t i = 0; i < m; i++)
-            for (uint32_t k = 0; k < 2u; k++) {
+        for (uint32_t k = 0; k < 2u; k++) {
+            uint32_t most = 0;
+            for (uint32_t i = 0; i < m; i++) {
                 const int32_t x = ring[at + i][k];
                 const uint32_t a = (uint32_t)(x < 0 ? -x : x);
-                if (a > peak[k])
-                    peak[k] = a;
+                if (a > most)
+                    most = a;
             }
+            if (most > peak[k])
+                peak[k] = most;
+            still[k] = most ? 0 : still[k] < STILL ? still[k] + 1u : STILL;
+        }
         if (dump_state == 1u) {
             const uint32_t room = DUMP_FRAMES - dump_n, take = room < m ? room : m;
             memcpy(dump[dump_n], ring[at], take * 4u);
@@ -378,21 +395,31 @@ static void worker(void *arg)
                 dump_state = 2;
         }
         const uint32_t t0 = TIMER_TICKS;
-        for (uint32_t k = 0; k < 2u; k++)
+        uint32_t heard = 0;
+        for (uint32_t k = 0; k < 2u; k++) {
+            if (still[k] >= STILL)
+                continue;
             dmr_feed(&rx[k], &ring[at][k], 2, m);
+            for (uint32_t i = 0; i < 2u; i++)
+                heard |= rx[k].slot[i].bursts && rx[k].time - rx[k].slot[i].last < 9600u;      /* 0.4 s */
+        }
+        signal = heard;
+        const uint32_t t1 = TIMER_TICKS;
         speak(&speech);
-        busy += TIMER_TICKS - t0;
+        busy += t1 - t0;
+        busy2 += TIMER_TICKS - t1;
         rd += m;
         frames += m;
         frames_load += m;
         dmr_blocks++;
         if (frames_load >= 48000u) {                             /* 1 s = 4000 ticks */
             load = busy * 1200u / frames_load;
-            busy = frames_load = 0;
+            load2 = busy2 * 1200u / frames_load;
+            busy = busy2 = frames_load = 0;
         }
         if (frames >= 12000u) {
             frames = 0;
-            publish(track, seen, load, peak);
+            publish(track, seen, load, load2, peak);
         }
         if (dump_state == 2u) {
             hush(&speech);
@@ -491,12 +518,13 @@ NOFPU static void draw(const struct view *v)
     p = num(put(p, "  DEV "), v->deviation, 1);
     p = put(num(put(p, "  ERROR "), v->error, 1), "%");
     p = num(put(num(put(p, "  LC "), (int32_t)v->emb_ok, 1), "/"), (int32_t)v->emb_bad, 1);
-    num(put(p, "  BAD "), (int32_t)v->bad, 1);
+    p = num(put(p, "  BAD "), (int32_t)v->bad, 1);
+    num(put(p, "  GAPS "), (int32_t)v->gaps, 1);
     line(5, ROW(3) + 24u, b, 1, GREY);
     p = num(put(b, "WORD "), (int32_t)v->word, 1);
     p = num(put(num(put(p, "  SYNC "), (int32_t)v->syncs[0], 1), "/"), (int32_t)v->syncs[1], 1);
     p = num(put(num(put(p, "  PEAK "), (int32_t)v->level[0], 1), "/"), (int32_t)v->level[1], 1);
-    p = put(num(put(p, "  LOAD "), (int32_t)v->load, 1), "%");
+    p = put(num(put(num(put(p, "  LOAD "), (int32_t)v->load, 1), "+"), (int32_t)v->speech, 1), "%");
     num(put(p, "  LOST "), (int32_t)v->missed, 1);
     line(6, ROW(3) + 36u, b, 1, v->missed ? IC_COL_WARN : GREY);
     static const char *const record[] = {"RECORD", "...", "WRITING", "SAVED", "FAILED"};

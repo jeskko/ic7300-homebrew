@@ -118,7 +118,7 @@ Debug UART pads: CP7603 `DB_TXD` (ball B11), CP7604 `DB_RXD` (A12) (N).
 `tools/dmr/dmr_if.py`: 447 of 447 frame syncs in step, colour code the same in all 403 data frames, call headers readable, and speech clear: all 780 voice frames that `dmr-rx` takes from it arrive without one bit error. (The tool swapped two bits of each voice frame until 2027-01-01; the error correction hid it.) Outer deviation 1947 Hz (standard: 1944), frequency
 offset 10 Hz, symbol error 13 % of what a wrong decision takes. The FIL1 filter is flat over 12 kHz ± 8.5 kHz. Left channel = MAIN, right = SUB.
 
-So the receiver and its filter pass DMR without harm. A receive-only app for inside the radio exists, with voice since 2027-01-01 and so far only run in an emulator: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). The pieces of a whole DMR mode:
+So the receiver and its filter pass DMR without harm. A receive-only app for inside the radio exists, with voice, on the user's radio since 2027-01-01: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). The pieces of a whole DMR mode:
 
 | Piece | State |
 |---|---|
@@ -126,7 +126,7 @@ So the receiver and its filter pass DMR without harm. A receive-only app for ins
 | Samples for the main CPU | ✅ the 12 kHz IF arrives there all the time, on `DX_IF` (next section). No FPGA or DSP change needed for receive |
 | Transmit audio from the main CPU (`DR_MOD`) | not flat: OpenHamShack measured pre-emphasis, nothing below about 100 Hz and a limiter (their radio, December 2026). They got 4-level FSK through it to a handheld with a correction filter, at about 2 % bit errors. The D-STAR input from the DSP (`DR_DVTX`) is the candidate for a clean path; not measured |
 | AMBE+2 | decoding: done in `dmr-rx` with mbelib's tables and an own synthesis. Encoding is harder. A US patent on this codec (8,359,197) was filed in 2003 and granted in 2013; one list gives May 2028 as its end, not checked |
-| Speaker | ✅ in the emulator: the voice player's path, `DR_PLY` (below) |
+| Speaker | ✅ on the radio: the voice player's path, `DR_PLY` (below) |
 | Transmitting in time slots, 27.5 ms on, 32.5 ms off | the open question: how fast the FPGA and the power stages switch. Continuous transmission, as a repeater or hotspot does, avoids it |
 
 ### `DX_IF`: the receiver's IF at the main CPU (firmware 1.50)
@@ -139,11 +139,11 @@ Read from the listing of E 1.50 on 2026-12-31 (J 1.50: [ic9700-firmware.md](ic97
 - **What the stock firmware does with it** ✅: only "LAN Output Select" (byte 0x20481235, CI-V `1A 05 0110`). AF = the handler of `DX_AF` (0x200e6d60) feeds the LAN sender, IF = this one does. With IF the LAN squelch setting is skipped (0x20054fc0).
 - **The setting stays in the CPU** ✅ (code): it is copied to the parameter block (0x20479f1f), but no reader was found there. The USB and ACC selections are read and become bits 9 and 4 of an FPGA register for each receiver (0x200fe950, 0x200fe764). So `DX_IF` doesn't depend on the menu.
 - **Content**: a real IF around 12 kHz. OpenHamShack recorded it over the LAN on their radio and decoded 4-level FSK (C4FM) without errors. Not measured on ours; our recording is the USB output, which is chosen inside the FPGA.
-- 🟡 **Which word is MAIN**: the stock code treats the first as MAIN. OpenHamShack's own DMA set-up on a radio found MAIN in the second. An app must find out for itself; ours listens to both.
+- **Which word is MAIN**: the first, as in the stock code ✅ (the user's radio, 2027-01-01); the second is all zeros with one band on the screen. OpenHamShack's own DMA set-up on a radio found MAIN in the second. An app must find out for itself; ours listens to both.
 - `DX_FMT` (SSIF5) is no substitute: OpenHamShack measured it as cut off at about 300 Hz in FM, and `DX_REC` at about 3 kHz.
 
 **For an app:** replace the call at 0x20005cf0 with a wrapper. It reads channel 8's status (0xe8200424: bit 6 = a half is ready, bit 7 = which one) before calling the stock handler, which clears bit 6, and copies that half into a queue for a task.
-[ic9700/dmr-rx](../ic9700/dmr-rx/README.md) does this for J 1.50 and decodes DMR from our recording: ✅ in JJ1BBY's emulator (2026-12-31), 48,000 samples a second, none lost. Not tried on a radio. The same interrupt calls the receive audio's handler (0x20005cec) just before, so the stack and the rules are those of a receive audio hook.
+[ic9700/dmr-rx](../ic9700/dmr-rx/README.md) does this for J 1.50 and decodes DMR from our recording: ✅ in JJ1BBY's emulator (2026-12-31), 48,000 samples a second, none lost; ✅ on the user's radio (2027-01-01). The same interrupt calls the receive audio's handler (0x20005cec) just before, so the stack and the rules are those of a receive audio hook.
 
 ### `DR_PLY`: sound from the main CPU to the speaker (firmware 1.50)
 
@@ -155,9 +155,9 @@ How the stock firmware plays its recordings. Read from the listing of J 1.50 and
 - **Queue** ✅: 13 blocks of 48 bytes at 0x204ad840, write index 0x204adab0, read index 0x204adab1. The only writer is the voice player's task (0x200f5604), which keeps at least 6 blocks in it.
 - **Switch to the speaker** ✅ (code and emulator): bit 27 of FPGA word +0x684 (MAIN) and +0x6c4 (SUB), the only FPGA words that change when a recording starts. The main loop asks at 0x20054f40 whether the player is on the screen
   (0x200d8268: screens 0x70, 0x7f, 0xb3) and stores the answer in 0x20479eb4 and 0x20479ef0; 0x200fe178 makes the bit from it, except while transmitting. The squelch gates (+0x738) stay as they are, so the sound comes past the squelch (I).
-- 🟡 Open: whether the FPGA mixes this sound with the received one or replaces it.
+- **It replaces the received sound** (the user's radio, 2027-01-01: the DMR buzz is heard only while the switch is off).
 
-**For an app:** put blocks into the queue when it is empty and answer "yes" at 0x20054f40. [ic9700/dmr-rx](../ic9700/dmr-rx/README.md) does so; ✅ in the emulator, not heard on a radio.
+**For an app:** put blocks into the queue when it is empty and answer "yes" at 0x20054f40. [ic9700/dmr-rx](../ic9700/dmr-rx/README.md) does so; ✅ in the emulator and on the user's radio.
 
 ## Sub CPU IC311
 
