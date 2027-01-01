@@ -87,7 +87,7 @@ A handheld sends 27.5 ms, then is silent for 32.5 ms so that the other slot is f
   2. **Bit 4 of the same word, the best candidate for DV.** See "The word `+0x600`" below.
   3. The drive voltage `DRIV`: filtered by 47 kΩ and 10 nF, so 0.5 ms (N). Open: how far down it takes the carrier.
   4. The DAC's enable pin `DATXE`, from the FPGA (ball K7, N). No known command.
-- DMR allows 1.5 ms for the rise and the fall (from memory of ETSI TS 102 361-1), a little less than CW's fastest. A real handheld: on for 29.0 ms at half amplitude, rise 0.3 ms, fall 0.4 ms (HackRF recording, August 2026).
+- DMR allows 1.5 ms for the rise and the fall (ETSI TS 102 361-1, 10.2.3.1.1), a little less than CW's fastest. A real handheld: on for 29.0 ms at half amplitude, rise 0.3 ms, fall 0.4 ms (HackRF recording, August 2026).
 - The power control loop sees the carrier go at every gap. In CW it doesn't overshoot; each dot starts low and climbs (M, below).
 
 CW keying at 48 WPM, rise time set to 2 ms, transmit held by PTT, 196 dots (M):
@@ -204,22 +204,34 @@ Time from the gap's start; the keying bit comes at 29.5 ms, FM at 31.5 ms (the j
 - **The call of 13 s again (S), with these filters, one fixed matrix, and the recorded errors of the change added:** 226 bursts, none bad, call data 37 right and 0 wrong, **0 of 666 speech frames lost**, 319 bits corrected (139 without the change's errors). Not balanced: 2 lost. The largest input is 0.4 of what the path takes. Our own receiver, one computer voice. The script is not in the repository yet; it comes with the plan that sends the call.
 - **Timing to be settled:** FM must be back about 2.3 ms before the first symbol, and with the keying bit 2 ms before that the carrier comes up about 4 ms before the burst. The other slot's burst ends 2.5 ms before ours begins, so on a repeater that overlaps by 1 to 2 ms. FM 1 ms after the keying bit saves one of them, with an overshoot of 1.6 times.
 
-## Listening: does the repeater take us?
+## What the DMR standard asks for
 
-What a well-behaved handheld does (from memory of ETSI TS 102 361-1 and -2, to be checked there), and what this radio can do:
+Read in ETSI TS 102 361-1 V2.7.1 (May 2026; "1:" below) and 102 361-2 V2.5.1 (May 2023; "2:").
 
-| When | What | Here |
+**Listening between our own bursts is not required.** Every radio must implement only the "feature not supported" answer; all other services are optional (2: 5). Listening while sending serves the reverse channel, by which another radio can ask us to stop (1: 5.1.5, 2: 6.3). Timing may be renewed during a call, but needn't be (1: 10.2.3.1.3). But a radio that doesn't listen can't be stopped, not even by the emergency command, which one that hears it must obey whatever its settings (2: 6.3.4).
+
+| Required or described | Where | This radio |
 |---|---|---|
-| Before the call | hear the repeater's signal; right colour code; our slot free (its bursts are idle, and the CACH's first bit, AT, says whether the slot is busy on the way in) | yes, `dmr-rx` decodes all of it but AT, which is in the bits it already reads |
-| Before the call, repeater asleep | send a short wake-up burst (CSBK), stop, listen for its signal, try a few times, else give up | should work: stock takes 15 to 100 ms to key up and 15 to 50 ms to release (O) |
-| Start of our slot | taken from the repeater's signal | yes |
-| **Between our bursts** | the repeater sends all the time; it repeats our call with our ID in it, and could tell us to stop (reverse channel, an option) | **not as it is.** The antenna switch stays in transmit. On 70 cm it is diodes, fast enough by themselves, but its line `UTXS` comes from the sub CPU IC311 (N), whose program we don't change. On 2 m it is a relay. SUB can't receive on the band MAIN sends on |
-| Once in a longer call | let go for 120 to 180 ms (2 or 3 bursts of speech lost), look whether the repeater sends our ID, go on | possible (I) |
-| After each over | the repeater's hang time: does it carry our ID? Then it took us | yes |
+| **Before sending through a repeater:** hear it, find its timing, match the colour code, know the slots. A signal on the frequency isn't enough | 1: 5.2.2.2.1 | yes, `dmr-rx` does it |
+| Polite: don't send while the slot is busy. The CACH's AT bit says so, one slot ahead | 1: 4.5, 5.2.1.6 | yes; AT still to be read from bits `dmr-rx` already has |
+| Repeater asleep: one wake-up burst, then listen up to 360 ms for its sync; 2 tries suggested, then give up | 1: 5.2.2.2.4, F | should work, not tried: stock keys up in 15 to 100 ms and lets go in 15 to 50 ms (O) |
+| **In the repeater's hang time: send one voice header, go back to receive, and send on only when the repeater repeats it with our ID** (180 ms to wait, 360 ms for linked sites; the repeater holds the place for 720 ms) | 2: 5.1.1.6.2, A.1 | probably, same turn-round times. This is the standard's own "does it take us", and it comes before the speech |
+| Direct mode: check the level for at least 40 ms before sending. No common timing needed | 1: 5.2.1.1, 5.2.1.3, F.1 | yes |
+| A limit for the length of an over | 2: 6.1 | yes |
+| **Power: from 1.5 ms before the burst's first symbol to 1.5 ms after its last; below -57 dBm outside of that; -3 to +1 dB of the average within it** | 1: 10.2.3.1.1 | **not as measured**, below |
+| Radios that do support the reverse channel through a repeater: on the other frequency within 6.25 ms | 1: 10.2.3.3 | **no.** The antenna switch stays in transmit; its line `UTXS` (70 cm, diodes) comes from the sub CPU IC311 (N), whose program we don't change. 2 m has a relay. SUB can't receive on the band MAIN sends on |
 
-Open: whether anything of a strong repeater gets through the switch's leakage in the gaps, and whether the FPGA receives while it sends. A test for later, with an antenna.
+**The power mask is the harder condition, not the listening:**
 
-**So the app must:** refuse to send without the repeater's signal, the right colour code and a free slot; give up after a few wake-ups; stop after a fixed time; say after each over whether the repeater took it.
+- Our carrier comes up about 4 ms before the first symbol instead of 1.5. Bursts of the two slots are 2.5 ms apart, so it would lie over the last 1.5 ms (7 symbols) of the other slot's burst. FM 1 ms after the keying bit saves 1 ms. The rest is time for the path to settle after FM came back; the error there is only about 100 Hz, so the burst might begin earlier. Not tried.
+- In the gaps we have only seen the receiver's noise: -42.5 dB in all, -68 dB within 60 Hz of the carrier (BURSTS), and for stock CW -80 dB. At 0.5 W (+27 dBm), -57 dBm means 84 dB down; at 10 W, 97 dB. Nothing speaks against it, but it isn't proven; a cable with attenuators would show it.
+- Within the burst the level climbs by 3.3 dB. The mask allows 4 dB in all, but only 1 dB above the average: about at the limit.
+
+**So:**
+
+- **Direct mode (simplex)** has no other slot to disturb in its plain form, and asks for listening before sending only. Nothing found so far stands against it except the mask's letter.
+- **A repeater** only when the mask is met and the header-first procedure works. Sending on without hearing the repeater is then within the standard.
+- The app must refuse to send without the repeater's signal, the right colour code and a free slot; give up after 2 wake-ups; in hang time wait for its own header to come back; stop after a fixed time; say after each over whether the repeater's hang time carries our ID.
 
 ## Patent
 
@@ -234,6 +246,6 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
 4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. BURSTS done: the path's filters within a burst, good for DMR by calculation. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 5. **Next:** a finished call from a file, corrected on the PC, through `DR_MOD` with the gaps: bursts into the dummy load, recorded and decoded by our receiver, then by a handheld. This is the proof of A.
-6. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
+6. Direct mode or a hotspot at lowest power. A repeater only when the standard's power mask is met and the header-first procedure works ("What the DMR standard asks for").
 
 The transmit app should be separate from `dmr-rx`, which has no transmit permission and should stay so. Needed from the user: own DMR ID in the settings, and a yes before each new kind of transmission.
