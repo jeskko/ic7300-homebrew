@@ -127,7 +127,7 @@ So the receiver and its filter pass DMR without harm. A receive-only app for ins
 | Transmit audio from the main CPU (`DR_MOD`) | not flat: OpenHamShack measured pre-emphasis, nothing below about 100 Hz and a limiter (their radio, December 2026). They got 4-level FSK through it to a handheld with a correction filter, at about 2 % bit errors. The D-STAR input from the DSP (`DR_DVTX`) is the candidate for a clean path; not measured |
 | AMBE+2 | decoding: done in `dmr-rx` with mbelib's tables and an own synthesis. Encoding: mbelib-neo has an encoder since October 2026 (GPL). Patent: expired in Europe in March 2024, in the USA listed until May 2028 |
 | Speaker | ✅ on the radio: the voice player's path, `DR_PLY` (below) |
-| Transmitting | desk study and PC chain: [ic9700-dmr-tx.md](ic9700-dmr-tx.md). Open: a clean way into the modulator, and switching the carrier every 30 ms |
+| Transmitting | desk study and PC chain: [ic9700-dmr-tx.md](ic9700-dmr-tx.md). Measured: the D-STAR input is flat from 8 Hz to 3.2 kHz, CW keying switches the carrier in 1.3 to 1.6 ms. Open: that keying outside CW mode, and the D-STAR input's range |
 
 ### `DX_IF`: the receiver's IF at the main CPU (firmware 1.50)
 

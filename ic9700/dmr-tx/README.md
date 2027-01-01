@@ -10,8 +10,9 @@ Speech → speech encoder → DMR call → signal, checked with our own receiver
 | `test/bursts.c` | takes a real recording, builds each of its bursts again and counts the bits that differ |
 | `test/fm_path.py` | sends the call through a model of the IC-9700's normal FM path, with correction |
 | `test/to_hackrf.py` | makes a file for `hackrf_transfer` from the IQ. Only the file |
-| `test/radio_capture.py` | the two recordings of a stock IC-9700 that the notes ask for: D-STAR and fast CW, the radio run over USB, a HackRF recording. **The only file here that can make a radio transmit**, and only with `--transmit`. Dummy load! Not used on a real radio yet |
+| `test/radio_capture.py` | the two recordings of a stock IC-9700 that the notes ask for: D-STAR and fast CW, the radio run over USB, a HackRF recording. **The only file here that can make a radio transmit**, and only with `--transmit`. Dummy load! Used once each on a real radio, 2027-01-01 |
 | `test/radio_capture_test.py` | the same against a pretended radio, with faults |
+| `test/radio_analyse.py` | what those two recordings say: response of the D-STAR input, edges and gaps of the CW dots |
 
 ```sh
 MBELIB_NEO=~/src/mbelib-neo ic9700/dmr-tx/test/run.sh [SPEECH] [RECORDING.wav]
