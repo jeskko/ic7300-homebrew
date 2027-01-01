@@ -6,7 +6,7 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../../.." && pwd)
 wav=$(realpath "$1"); work=$(realpath "${2:-$repo/scratch/dmr-rx}"); emu=$work/ic705-emulator; t=$work/test
-mkdir -p "$t"; cp "$wav" "$t/if.wav"; cp -r "$here/run.py" "$here/shim" "$repo/tools/dmr/dmr_lists.py" "$t/"
+mkdir -p "$t"; cp "$wav" "$t/if.wav"; cp -r "$here/run.py" "$here/shim" "$here/../dmr_signal.py" "$repo/tools/dmr/dmr_lists.py" "$t/"
 [ -d "$t/venv" ] || { python3 -m venv "$t/venv"; "$t/venv/bin/pip" -q install unicorn==2.1.4 capstone==5.0.9 dill==0.4.1 numpy pillow; }
 if [ ! -d "$t/unicorn" ]; then      # without its patches all threads share the FPU registers
     git -c advice.detachedHead=false clone -q --depth 1 --branch 2.1.4 https://github.com/unicorn-engine/unicorn.git "$t/unicorn"
@@ -23,7 +23,7 @@ cd "$emu"
 gcc -O2 -I "$work/mbelib" -o "$t/dmr" "$here/../host.c" "$here"/../../src/{dmr,voice}.c -lm; VOICE=$t/voice_ "$t/dmr" "$wav" >"$t/host.log"      # to compare with
 py prepare
 fail=0
-all=(${SCENARIOS:-sides_nocard sides_reversed_nocard voice names sides sides_reversed record screen receive swapped nocard})     # the longest first, four at a time
+all=(${SCENARIOS:-sides_nocard sides_reversed_nocard voice names priority filtered sides sides_reversed record screen receive swapped nocard})     # the longest first, four at a time
 for s in "${all[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || fail=1; done
     py $s >"$t/$s.log" 2>&1 &

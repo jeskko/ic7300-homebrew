@@ -13,7 +13,8 @@ For **Japanese firmware 1.50** only, because it is an app for JJ1BBY's [ic_cfw_a
 | `src/main.c`, `module.toml` | the app: takes the IF, runs the receiver, plays the speech, draws |
 | `hooks.patch` | adds two hooks to ic_cfw_apps: `if.rx`, the firmware's own call at 0x20005cf0, just after its hook `audio.rx` in the same interrupt; `play.route`, its question "is the voice player on?" at 0x20054f40 |
 | `test/host.c` | runs the receiver and the decoder on a recording |
-| `test/names.py`, `test/names.c` | tests the lists on a PC |
+| `test/names.py`, `test/names.c` | tests the lists and the filter on a PC |
+| `test/dmr_signal.py` | makes the IF of a repeater with any calls on it, for tests without other people's voices |
 | `test/emulator/` | builds and runs the app in JJ1BBY's [ic705-emulator](https://github.com/JJ1BBY/ic705-emulator), on Linux |
 
 How the IF reaches the main CPU, and the sound the speaker: [ic9700-hardware.md](../../notes/ic9700-hardware.md#dx_if-the-receivers-if-at-the-main-cpu-firmware-150), sections `DX_IF` and `DR_PLY`.
@@ -41,6 +42,8 @@ Hold QUICK for a second and choose DMR RX; choose it again to stop. Mode FM, fil
 - **Top line:** frequency, colour code, repeater or handheld. **S1, S2:** the slots. Below: the last two calls.
 - **Small print:** frequency offset (Hz), deviation (1944 is right), symbol error, embedded messages right/wrong, bad bursts. Then the word that carries the signal, syncs and peak level of both words, CPU time used (receiver + voice), samples lost. GAPS counts holes in the speech. Tuning starts the counters again.
 - **Names:** with the lists below on the card, the lines show callsign, first name and group instead of numbers, and the top line the repeater's name.
+- **HOLD** stays on the group that is heard, or was heard last, on its slot, until it is pressed again or the frequency changes. It goes before the filter below. On a private call it holds the two stations.
+- **Orange** lines are calls you may hear; **white** ones are filtered out.
 - **VOICE** button: AUTO plays the slot where somebody talks first, S1 and S2 only that slot, OFF nothing. Orange while it plays. Encrypted calls stay silent.
 - **While a DMR signal is there, the radio's own sound is off**, so the undecoded buzz isn't heard between calls. Without a DMR signal, and with VOICE OFF, the radio sounds as always.
 - **RECORD** saves 4 seconds of both words to the card as `IC-9700/IFhhmmss.RAW` (16 bit, 48 kHz, 2 channels), for the PC.
@@ -68,6 +71,16 @@ cc = 1
 group = 9 Local        # a name for this repeater only, before the one in GROUPS.CSV
 ```
 
+**What is heard** is up to `play` and `mute`, for one repeater or, before the first `[`, for all that have none of their own:
+
+```
+play = ts2:9, 244, private, *     # the first is the most important, and cuts into the others; * = everything else
+mute = 91, ts1:92                 # not these
+```
+
+`play` without `*` means only these. `ts1:` and `ts2:` are for one slot, without them both. With neither line, everything is heard, and who speaks first is heard to the end.
+When the app comes into the middle of a call, the group is known after about half a second; with a filter, or HOLD, it is silent until then.
+
 - **Frequency and colour code don't tell repeaters apart:** nearly all in Finland use colour code 1. The first entry that fits is shown, so the list is sorted by distance from your locator. Put yours at the top if it isn't.
 - Running the tool again renews `USERS.BIN` and leaves the other two alone, unless `--force` is given.
 - The radio's small letters are ASCII, so Jyväskylä becomes Jyvaskyla. `shift` is written but not used yet.
@@ -80,7 +93,8 @@ group = 9 Local        # a name for this repeater only, before the one in GROUPS
 | PC, recording of 20 s | all 43 embedded messages and 3 headers right, symbol error 0.10; no sync in 2 minutes of noise |
 | Voice, PC | 780 frames, no bit to correct. Close to what [mbelib-neo](https://github.com/arancormonk/mbelib-neo) makes of the same frames (loudness over time: correlation 0.97). With strong noise added, 338 bits corrected in 675 frames and one frame repeated |
 | Emulator, same recording | the same call; no sample lost; speech to the speaker's queue without a gap, the same as on the PC; speaker given back at the end of a call and when the app stops; 5 % of the emulated CPU with one band on the screen (the first version: 16 %). A real Cortex-A9 needs more time per instruction than the emulator counts |
-| Names | 8,235 users of the real list looked up on a PC, all right; damaged files and a slow card do no harm. In the emulator with a made-up list; not yet on a radio |
+| Names | 8,235 users of the real list looked up on a PC, all right; damaged files and a slow card do no harm. In the emulator with a made-up list; on the radio with the real ones |
+| Filter, priority, HOLD | in the emulator, with two made-up calls at once; not yet on a radio |
 | Way back | POWER held at switch-on: back in stock, and it stays so after a power cut. Same with the app on side B and stock on A, and the other way round; boot loader and both sides unchanged. That is the emulator; on the radio it worked too |
 
 ## On a radio: what is known and what is not

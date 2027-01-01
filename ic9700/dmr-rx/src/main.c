@@ -49,8 +49,10 @@
 #define BUTTON_X      396u
 #define BUTTON_Y      246u
 #define VOICE_Y       218u
+#define HOLD_Y        190u
 #define GREY          IC_COL_TEXT_SUB
 #define HEARD         2u
+#define SHORT         32u                                        /* letters in the lines beside the HOLD button */
 
 static int16_t (*ring)[2], (*dump)[2];
 static struct dmr *rx;                                           /* one receiver for each word */
@@ -60,6 +62,9 @@ static int16_t *play;
 static struct voice *voice;
 static volatile uint32_t play_wr, play_rd, talking, signal;      /* talking: speech is being decoded or played; signal: DMR is received */
 static volatile uint32_t choice;                                 /* 0 whoever speaks first, 1 / 2 that slot, 3 silent */
+/* A call as the HOLD button knows it. valid is written last, and cleared first. last: what was heard last; held: the only one to be heard */
+struct one { volatile uint32_t valid; uint32_t slot, group, target, source; };
+static struct one last, held;
 static uint32_t dump_n, started, epoch, shown, drawn_gen, touching;
 
 /* For tests and a debugger. status: 0 not started, 1 ready, 2 no memory */
@@ -229,7 +234,26 @@ static void librarian(void *arg)
 
 /* ---- speech ---- */
 
-struct speech { int32_t word, slot; uint32_t seen[2][2], quiet; int16_t old[15 + VOICE_FRAME]; };
+/* May this call be heard? 0 = no, else the larger the more important. Also for ui.tick, to colour the lines. */
+NOFPU static uint32_t allowed(uint32_t hz, int32_t colour, int32_t type, uint32_t slot, uint32_t known, uint32_t group, uint32_t target, uint32_t source)
+{
+    if (held.valid) {
+        if (!known || held.slot != slot || held.group != group)
+            return 0;
+        if (group)
+            return held.target == target;
+        return (held.target == target && held.source == source) || (held.target == source && held.source == target);
+    }
+    const struct names *s = names;
+    if (!s)
+        return 1;
+    const struct names_repeater *at = type == 0 ? names_repeater(s, hz, colour) : 0;
+    if (!names_rules(s, at))
+        return 1;
+    return known ? names_play(s, at, slot, group, target) : 0;      /* joined in the middle: the group comes within half a second */
+}
+
+struct speech { int32_t word, slot; uint32_t hz, place, seen[2][2], quiet; int16_t old[15 + VOICE_FRAME]; };
 
 static void queue(struct speech *s, const int16_t *x, uint32_t n)         /* 8 kHz -> 16 kHz */
 {
@@ -275,8 +299,26 @@ static void speak(struct speech *s)
             if (q->voice == s->seen[k][i])
                 continue;
             s->seen[k][i] = q->voice;
-            if (!q->clear || want == 3u || (want && (int32_t)want != i + 1) || (s->slot >= 0 && (s->word != k || s->slot != i)))
+            const int ours = s->slot == i && s->word == k;
+            const uint32_t place = !q->clear || want == 3u || (want && (int32_t)want != i + 1) ? 0
+                : allowed(s->hz, rx[k].colour, rx[k].source_type, (uint32_t)i + 1u, q->lc_ok, q->group, q->target, q->source);
+            if (ours && !place)
+                hush(s);
+            if (!place || (s->slot >= 0 && !ours && place <= s->place))
                 continue;
+            if (!ours && s->slot >= 0)
+                hush(s);                                         /* a more important one cuts in */
+            s->place = place;
+            if (q->lc_ok && !(last.valid && last.slot == (uint32_t)i + 1u && last.group == q->group && last.target == q->target && last.source == q->source)) {
+                last.valid = 0;
+                __asm__ volatile("" ::: "memory");
+                last.slot = (uint32_t)i + 1u;
+                last.group = q->group;
+                last.target = q->target;
+                last.source = q->source;
+                __asm__ volatile("" ::: "memory");
+                last.valid = 1;
+            }
             if (s->slot < 0) {
                 s->word = k;
                 s->slot = i;
@@ -417,6 +459,8 @@ static void worker(void *arg)
                 seen[k] = 0;
             }
             signal = 0;
+            held.valid = last.valid = 0;
+            speech.hz = hz;
             track[0].on = track[1].on = 0;
             memset(speech.seen, 0, sizeof speech.seen);
             hush(&speech);
@@ -492,7 +536,7 @@ static void worker(void *arg)
 /* What is on the screen, so that only characters that change are painted: wiping it all at each update would flicker. */
 #define WIDTH 65u
 static struct { char s[WIDTH]; uint32_t colour; } lines[7];
-static struct { const char *s; uint32_t colour; } buttons[2];
+static struct { uint32_t key, colour; } buttons[3];
 
 NOFPU static void wipe(void)
 {
@@ -501,12 +545,12 @@ NOFPU static void wipe(void)
     for (uint32_t n = 0; n < 7u; n++)
         for (uint32_t i = 0; i < WIDTH; i++)
             lines[n].s[i] = ' ';
-    buttons[0].s = buttons[1].s = 0;
+    buttons[0].key = buttons[1].key = buttons[2].key = 0;
 }
 
 NOFPU static void line(uint32_t n, uint32_t y, const char *s, int scale, uint32_t colour)
 {
-    const uint32_t k = (uint32_t)scale, most = k == 2u ? 39u : WIDTH;
+    const uint32_t k = (uint32_t)scale, most = k == 1u ? WIDTH : n ? SHORT : 39u;
     for (uint32_t i = 0; i < most; i++) {
         const char c[2] = {*s ? *s++ : ' ', 0};
         if (c[0] == lines[n].s[i] && (c[0] == ' ' || colour == lines[n].colour))
@@ -518,11 +562,12 @@ NOFPU static void line(uint32_t n, uint32_t y, const char *s, int scale, uint32_
     lines[n].colour = colour;
 }
 
-NOFPU static void button(uint32_t n, uint32_t y, const char *s, uint32_t colour)
+/* key: another one for another text, not 0 */
+NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, uint32_t colour)
 {
-    if (buttons[n].s == s && buttons[n].colour == colour)
+    if (buttons[n].key == key && buttons[n].colour == colour)
         return;
-    buttons[n].s = s;
+    buttons[n].key = key;
     buttons[n].colour = colour;
     ic_gfx_fill(BUTTON_X, y, 82, 24, IC_COL_BG);
     ic_gfx_frame(BUTTON_X, y, 82, 24, 0, IC_COL_FRAME);
@@ -563,7 +608,7 @@ NOFPU static char *who(char *p, const struct names_repeater *at, uint32_t small,
         p = num(p, (int32_t)source, 1);
     if (u) {
         p = part(part(part(p, " ", small), u->call, 8), " ", u->first[0] != 0);
-        p = part(p, u->first, 10);
+        p = part(p, u->first, small ? 10 : 8);
         if (small && u->city[0])
             p = part(put(p, ", "), u->city, 20);
     }
@@ -604,7 +649,8 @@ NOFPU static void draw(const struct view *v)
             p = who(p, at, 0, v->slot[i].group, v->slot[i].target, v->slot[i].source);
         else
             p = put(p, s < 7u ? state[s] : "?");
-        line(1u + i, ROW(1u + i), b, 2, talk ? IC_COL_ORANGE : GREY);
+        const uint32_t heard = talk && allowed(v->hz, v->colour, v->type, i + 1u, v->slot[i].lc_ok, v->slot[i].group, v->slot[i].target, v->slot[i].source);
+        line(1u + i, ROW(1u + i), b, 2, heard ? IC_COL_ORANGE : talk ? IC_COL_TEXT : GREY);      /* white: somebody talks, but is filtered out */
     }
     for (uint32_t i = 0; i < HEARD; i++) {
         const struct call *h = &v->heard[i];
@@ -633,10 +679,17 @@ NOFPU static void draw(const struct view *v)
     static const char *const record[] = {"RECORD", "...", "WRITING", "SAVED", "FAILED"};
     const uint32_t ds = dump_state;
     if (dump)
-        button(0, BUTTON_Y, record[ds], ds == 4u ? IC_COL_WARN : IC_COL_TEXT);
+        button(0, BUTTON_Y, ds + 1u, record[ds], ds == 4u ? IC_COL_WARN : IC_COL_TEXT);
+    if (play && voice) {
+        const uint32_t h = held.valid;
+        p = put(b, "HOLD");
+        if (h)
+            num(put(p, held.group ? " " : " ID "), (int32_t)held.target, 1);
+        button(2, HOLD_Y, h ? held.target * 2u + 2u + held.group : 1u, b, h ? IC_COL_ORANGE : last.valid ? IC_COL_TEXT : GREY);
+    }
     static const char *const sound[] = {"VOICE AUTO", "VOICE S1", "VOICE S2", "VOICE OFF"};
     if (play && voice)
-        button(1, VOICE_Y, sound[choice & 3u], talking ? IC_COL_ORANGE : IC_COL_TEXT);
+        button(1, VOICE_Y, (choice & 3u) + 1u, sound[choice & 3u], talking ? IC_COL_ORANGE : IC_COL_TEXT);
 }
 
 NOFPU static int hidden(void) { return ic_ui_two_bands() || ic_launcher_open(); }
@@ -644,7 +697,7 @@ NOFPU static int hidden(void) { return ic_ui_two_bands() || ic_launcher_open(); 
 NOFPU void on_tick(void)
 {
     static uint32_t drawn_dump, drawn_voice, drawn_names;
-    const uint32_t v = choice | talking << 2;
+    const uint32_t v = choice | talking << 2 | (held.valid != 0) << 3 | (last.valid != 0) << 4;
     if (!started) {
         started = 1;
         if (!ic_overlay_open(0, IC_SCREEN_H))
@@ -694,6 +747,18 @@ NOFPU void on_touch(void)
         dump_state = 1;
     } else if (y >= VOICE_Y && y < BUTTON_Y && play && voice)
         choice = (choice + 1u) & 3u;
+    else if (y >= HOLD_Y && y < VOICE_Y && play && voice) {
+        if (held.valid)
+            held.valid = 0;
+        else if (last.valid) {
+            held.slot = last.slot;
+            held.group = last.group;
+            held.target = last.target;
+            held.source = last.source;
+            __asm__ volatile("" ::: "memory");
+            held.valid = 1;
+        }
+    }
 }
 
 NOFPU void on_launch(void)

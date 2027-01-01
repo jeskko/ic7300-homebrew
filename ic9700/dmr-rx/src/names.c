@@ -90,6 +90,42 @@ static int word(const char **p, const char *end, const char *w)                 
     return 1;
 }
 
+#define ALL 0xFFFFFFFFu
+#define PRIVATE 0xFFFFFFFEu
+
+static void rules(struct names *s, const char *p, const char *end, uint8_t mute)   /* "ts2:9 Local, 244, *" */
+{
+    while (p < end && *p != '#' && s->rules < NAMES_RULES) {
+        struct names_rule *r = &s->rule[s->rules];
+        uint32_t v = 0;
+        while (p < end && (*p == ' ' || *p == '\t' || *p == ','))
+            p++;
+        r->slot = 0;
+        r->mute = mute;
+        if (end - p > 4 && (p[0] | 0x20) == 't' && (p[1] | 0x20) == 's' && (p[2] == '1' || p[2] == '2') && p[3] == ':') {
+            r->slot = (uint8_t)(p[2] - '0');
+            p += 4;
+        }
+        if (p < end && *p == '*')
+            v = ALL;
+        else if (p < end && (*p | 0x20) == 'p')
+            v = PRIVATE;
+        else
+            number(p, end, &v);
+        while (p < end && *p != ',' && *p != '#')
+            p++;
+        r->id = v;
+        BARRIER();
+        if (v) {
+            s->rules++;
+            if (s->repeaters)
+                s->repeater[s->repeaters - 1].rules++;
+            else
+                s->common++;
+        }
+    }
+}
+
 static void repeater_line(struct names *s, const char *p, const char *end)
 {
     while (p < end && (*p == ' ' || *p == '\t'))
@@ -108,7 +144,16 @@ static void repeater_line(struct names *s, const char *p, const char *end)
         s->repeaters++;
         r->cc = -1;
         r->own = (uint16_t)s->owns;
+        r->rule = (uint16_t)s->rules;
         copy(r->name, sizeof r->name, p, e);
+        return;
+    }
+    if (word(&p, end, "play")) {
+        rules(s, p, end, 0);
+        return;
+    }
+    if (word(&p, end, "mute")) {
+        rules(s, p, end, 1);
         return;
     }
     if (!s->repeaters)
@@ -174,7 +219,7 @@ static void each_line(struct names *s, names_read read, const char *file, void (
 
 void names_load(struct names *s, names_read read)
 {
-    s->users = s->groups = s->owns = s->repeaters = s->next = 0;
+    s->users = s->groups = s->owns = s->repeaters = s->rules = s->common = s->next = 0;
     for (uint32_t i = 0; i < NAMES_KEPT; i++)
         s->kept[i].id = 0;
     BARRIER();
@@ -252,6 +297,28 @@ ANSWER const struct names_repeater *names_repeater(const struct names *s, uint32
             return r;
     }
     return 0;
+}
+
+ANSWER int names_rules(const struct names *s, const struct names_repeater *at)
+{
+    return (at && at->rules) || s->common;
+}
+
+ANSWER uint32_t names_play(const struct names *s, const struct names_repeater *at, uint32_t slot, uint32_t group, uint32_t id)
+{
+    const int own = at && at->rules;
+    const struct names_rule *r = s->rule + (own ? at->rule : 0);
+    const uint32_t n = own ? at->rules : s->common;
+    uint32_t place = 0, only = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const int fits = (!r[i].slot || r[i].slot == slot) && (r[i].id == ALL || (group ? r[i].id == id : r[i].id == PRIVATE));
+        if (fits && r[i].mute)
+            return 0;
+        if (fits && !place)
+            place = NAMES_RULES + 1 - i;
+        only |= !r[i].mute;
+    }
+    return place ? place : !only;
 }
 
 ANSWER const char *names_group(const struct names *s, const struct names_repeater *at, uint32_t id)

@@ -47,6 +47,31 @@ for step in ("4096", "7"):
     if got[1:] != want and step == "4096":
         print([(a, b, c) for a, b, c in zip(q, got[1:], want) if b != c])
 check("no files", ask(work / "none", ["u 5", "g 5", "r 438075000 1"])[1:] == ["||", "-", "-"])
+(odd / "REPEATER.TXT").write_text("""play = 7, *
+mute = 91
+[A]
+rx = 430
+play = ts2:9 Local, TS1:244 , private,,x, 5   # note, 6
+[B]
+rx = 431
+mute = ts1:9,91
+[C]
+rx = 432
+[D]
+rx = 433
+PLAY = 9
+mute = ts1:9
+[E]
+rx = 434
+play =
+""")
+ask_play = {"430000000 2 9": 4, "430000000 1 9": 0, "430000000 1 244": 3, "430000000 2 244": 0, "430000000 1 -9": 2, "430000000 1 5": 1, "430000000 1 6": 0,
+            "431000000 1 9": 0, "431000000 2 9": 1, "431000000 2 91": 0, "431000000 2 -91": 1, "432000000 1 7": 2, "432000000 1 8": 1, "432000000 1 -8": 1, "432000000 2 91": 0,
+            "433000000 1 9": 0, "433000000 2 9": 1, "433000000 2 8": 0, "434000000 1 7": 2, "435000000 1 7": 2, "435000000 1 91": 0}
+got = [int(x.split()[0]) for x in ask(odd, [f"p {k}" for k in ask_play])[1:]]
+pairs = [(k[:9], w, g) for (k, w), g in zip(ask_play.items(), got)]                  # the order counts, not the number
+check("play and mute", all((w > 0) == (g > 0) for _, w, g in pairs) and all((w < x) == (g < h) for a, w, g in pairs for b, x, h in pairs if a == b))
+check("no rules: everything is heard", ask(work / "none", ["p 430000000 1 9"])[1:] == ["1 0"])
 bad = bytearray((odd / "USERS.BIN").read_bytes())
 for at, v in ((0, 1), (8, 255), (11, 255), (12, 1), (16, 0), (17, 9), (20, 1)):
     b = bytearray(bad)

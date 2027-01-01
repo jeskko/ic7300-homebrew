@@ -84,7 +84,9 @@ def repeaters_txt(stations, near: str | None) -> str:
     found.sort(key=lambda x: x[0])
     out = ["# DMR repeaters for the IC-9700 DMR app. Several share a frequency and a colour code: the first that fits is shown, so the",
            "# nearest come first" + (f" (from {near})." if near else ": put yours at the top, or make this list with --near LOCATOR."),
-           "# Names for groups on one repeater only, before those of GROUPS.CSV:   group = 9 Local", ""]
+           "# Names for groups on one repeater only, before those of GROUPS.CSV:   group = 9 Local",
+           "# What is heard, the most important first; before the first [ it counts for all repeaters:   play = ts2:9, 244, private, *",
+           "# ... or all but these:   mute = 91, 92", ""]
     for km, s, cc in found:
         out.append(f"[{' '.join((s['callsign'] + ' ' + (s.get('station_name') or '')).split())}]" + (f"   # {km:.0f} km" if 0 < km < 1e9 else ""))
         out.append(f"rx = {float(s['tx_freq']):.4f}")

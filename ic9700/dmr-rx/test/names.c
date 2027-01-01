@@ -1,4 +1,4 @@
-/* Test of src/names.c on a PC:  names FOLDER < lines "u NUMBER", "g NUMBER [HZ CC]", "r HZ CC"  -> one line of answer each */
+/* Test of src/names.c on a PC:  names FOLDER < lines "u NUMBER", "g NUMBER [HZ CC]", "r HZ CC", "p HZ SLOT GROUP" (-1 = private)  -> one line of answer each */
 #include <stdio.h>
 #include <string.h>
 #include "../src/names.h"
@@ -34,6 +34,9 @@ int main(int c, char **v)
         } else if (sscanf(l, "r %u %d", &a, &cc) == 2) {
             const struct names_repeater *r = names_repeater(&s, a, cc);
             puts(r ? r->name : "-");
+        } else if (sscanf(l, "p %u %u %d", &a, &b, &cc) == 3) {
+            const struct names_repeater *r = names_repeater(&s, a, -1);
+            printf("%u %d\n", names_play(&s, r, b, cc > 0, (uint32_t)(cc > 0 ? cc : -cc)), names_rules(&s, r));
         } else if (l[0] == 'g') {
             int n = sscanf(l, "g %u %u %d", &a, &b, &cc);
             const char *g = names_group(&s, n == 3 ? names_repeater(&s, b, cc) : 0, a);

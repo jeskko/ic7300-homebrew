@@ -1,4 +1,5 @@
 """The scenarios of run.sh. Radio numbers are never printed; the screenshots in WORK/test do show them."""
+import mmap
 import re
 import struct
 import subprocess
@@ -21,6 +22,9 @@ STOCK, EEPROM, SNAP, CARD = T / "9700J150.flash.bin", T / "eeprom.bin", T / "mai
 RATE, TWO_BANDS = 48000, 0x2047F032
 HOOK_CALL, STOCK_CALL = 0x20005CF0, 0xEB03854D         # bl 0x200e722c
 STATES = ("none", "idle", "csbk", "data", "header", "voice", "end")
+
+
+RULES = "mute = 0".ljust(60)                            # a place on the card for the rules of a scenario
 
 
 def symbols(elf):
@@ -122,9 +126,13 @@ def dualwatch(r, on):
     r.m.uc.mem_write(TWO_BANDS, bytes([b | 4 if on else b & ~6]))
 
 
-def running(x, dual=False):
+def running(x, dual=False, rules=None):
     sd = T / f"card_{WHAT}.img"
     subprocess.run(["cp", "--sparse=always", str(CARD), str(sd)], check=True)
+    if rules:
+        with open(sd, "r+b") as f, mmap.mmap(f.fileno(), 64 << 20) as m:
+            at = m.find(RULES.encode())
+            m[at:at + 60] = rules.ljust(60).encode()
     r = radio.open(str(OUT / "flash_a.bin"), "ic9700", sd=str(sd), snapshot=str(SNAP))
     if not dual:
         dualwatch(r, False)
@@ -167,7 +175,7 @@ def prepare():
     users = [(n, f"X{n}", "Other", "Town") for n in range(1000001, 7000001, 997)] + [(source, "OH0TEST", "Testi", "Kylä")]
     fs.write_file("IC-9700/DMR/USERS.BIN", dmr_lists.users_bin(users))
     fs.write_file("IC-9700/DMR/GROUPS.CSV", f"9,Local\n{group},General\n".encode())
-    fs.write_file("IC-9700/DMR/REPEATER.TXT", f"[OH0FAR Too far]\nrx = 145.0125\n[OH0CCX Other code]\nrx = 145.0\ncc = 9\n[OH0RPT Mäki]\nrx = 145.0000\ngroup = {group} Own name\n".encode())
+    fs.write_file("IC-9700/DMR/REPEATER.TXT", f"[OH0FAR Too far]\nrx = 145.0125\n[OH0CCX Other code]\nrx = 145.0\ncc = 9\n[OH0RPT Mäki]\nrx = 145.0000\ngroup = {group} Own name\n{RULES}\n".encode())
     img.flush()
     r = radio.open(str(OUT / "flash_a.bin"), "ic9700", eeprom=str(EEPROM), sd=str(CARD))
     r.power_on()
@@ -275,6 +283,79 @@ def names():
     r.turn("MAIN", 20)
     r.run_for(2)
     check("another frequency: no repeater, the general name", text(r, 0).startswith("DMR 145.") and text(r, 2) == "S2 OH0TEST Testi > General")
+
+
+LOW, HIGH = 101, 296                                     # Hz, the two talkers of two_calls()
+
+
+def two_calls():
+    """slot 2: group 9 from 0.5 to 7.5 s, a low tone; slot 1: group 244 from 2.5 to 5.5 s, a high one"""
+    import dmr_signal
+    x = dmr_signal.repeater(9, [(2, .5, 7.5, 9, 1111111, 90), (1, 2.5, 5.5, 244, 2222222, 20)])
+    return np.column_stack((x, 0 * x)).round().astype("<i2")
+
+
+def heard(r):
+    """the tone on the speaker in the last 0.3 s, Hz; 0 = silence"""
+    s = (np.array(r.m.bus.ssif.sinks[3][-int(.3 * RATE):]) >> 8)[:, 0].astype(float)
+    y = max((s[k::3] for k in range(3)), key=lambda y: np.abs(y).sum())
+    if y.std() < 50:
+        return 0
+    c = np.correlate(y, y, "full")[len(y) - 1:]
+    return round(16000 / (40 + np.argmax(c[40:400])))
+
+
+def near(a, b):
+    return abs(a - b) < 8
+
+
+def colour(r, n):
+    at, size = APP["lines"]
+    return u32(r, at + n * (size // 7) + 68) & 0xFFFFFF
+
+
+def priority():
+    x = two_calls()
+    r, _ = running(x, rules="play = 244 Finland, ts2:9")
+    r.run_for(2)
+    feed(r, x)                                           # from its start
+    r.run_for(2)
+    check("the less important call alone: heard", near(heard(r), LOW))
+    r.run_for(1.5)
+    a = heard(r)
+    r.run_for(1)
+    check("the more important one cuts in, and stays", near(a, HIGH) and near(heard(r), HIGH))
+    shot(r, "priority")
+    check("both in orange", colour(r, 1) == colour(r, 2) == 0xEE6508)
+    r.run_for(2.2)
+    check("after it: back to the other", near(heard(r), LOW) and app(r, "dmr_gaps") == 0)
+    tap(r, 437, 202)
+    check("HOLD takes the group that is heard", app(r, "held") == 1 and u32(r, APP["held"][0] + 12) == 9)
+    feed(r, x)
+    r.run_for(4)
+    check("held: the more important one doesn't cut in", near(heard(r), LOW) and colour(r, 1) == 0xFFFFFF)
+    shot(r, "hold")
+    tap(r, 437, 202)
+    r.run_for(.7)
+    check("HOLD again: let go, the more important one cuts in", app(r, "held") == 0 and near(heard(r), HIGH))
+    tap(r, 437, 202)
+    r.turn("MAIN", 20)
+    r.run_for(1)
+    check("another frequency lets go", app(r, "held") == 0)
+
+
+def filtered():
+    x = two_calls()
+    r, _ = running(x, rules="mute = ts2:9")
+    r.run_for(2)
+    feed(r, x)
+    r.run_for(2)
+    check("a muted group: silence, its line in white", heard(r) == 0 and speaker(r) == [1, 1] and colour(r, 2) == 0xFFFFFF and text(r, 2) == "S2 1111111 > Local")
+    shot(r, "filtered")
+    r.run_for(2)
+    check("another group: heard", near(heard(r), HIGH))
+    r.run_for(2.5)
+    check("after it: silence again", heard(r) == 0)
 
 
 def record():
