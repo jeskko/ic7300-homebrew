@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""OUT.iq of chain.c (48 kHz) -> a file for hackrf_transfer -t (signed 8 bit I and Q, 2.4 million samples a second). Sends nothing.
+"""OUT.iq of chain.c (48 kHz) -> a file for hackrf_transfer -t (signed 8 bit I and Q, 2.88 million samples a second). Sends nothing.
 
     test/to_hackrf.py OUT.iq FILE.cs8 [--up 200000] [--check BACK.wav]
 
@@ -11,7 +11,7 @@ import wave
 import numpy as np
 from scipy.signal import firwin, resample_poly
 
-TIMES, RATE = 50, 2400000
+TIMES, RATE = 60, 2880000                              # not 2.4 million: its 181st multiple is 434.400 MHz, where the HackRF then hears itself
 
 
 def main():
