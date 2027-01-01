@@ -97,7 +97,7 @@ When the app comes into the middle of a call, the group is known after about hal
 | Emulator, same recording | the same call; no sample lost; speech to the speaker's queue without a gap, the same as on the PC; speaker given back at the end of a call and when the app stops; 5 % of the emulated CPU with one band on the screen (the first version: 16 %). A real Cortex-A9 needs more time per instruction than the emulator counts |
 | Names | 8,235 users of the real list looked up on a PC, all right; damaged files and a slow card do no harm. In the emulator with a made-up list; on the radio with the real ones |
 | Filter, priority, HOLD | in the emulator, with two made-up calls at once; not yet on a radio |
-| Touches | in the emulator with the full scope under the app: taps on the buttons and the text change neither the frequency nor the scope (before the fix they did, as a user saw on a radio) |
+| Touches | in the emulator with the full scope under the app: taps on the buttons and the text change neither the frequency nor the scope (before the fix they did). Works on the radio too |
 | Way back | POWER held at switch-on: back in stock, and it stays so after a power cut. Same with the app on side B and stock on A, and the other way round; boot loader and both sides unchanged. That is the emulator; on the radio it worked too |
 
 ## On a radio: what is known and what is not
