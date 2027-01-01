@@ -195,6 +195,49 @@ void tx_speech(const uint8_t *d, uint8_t *out)
         out[i] = c[i / 4 + 18 * (i % 4)];
 }
 
+int tx_balance(const struct tx *t, uint8_t speech[3][49], const uint8_t *quiet, int centre, int width)
+{
+    static const uint8_t fine[7] = { 36, 40, 43, 44, 45, 46, 48 };      /* last bits of the loudness and of the five for the spectrum */
+    struct tx next = *t;
+    uint8_t sound[216], b[TX_BITS], may[3][49] = { { 0 } };
+    int8_t s[TX_SYMBOLS];
+    int off = -centre, changed = 0;
+    for (int k = 0; k < 3; k++) {
+        tx_speech(speech[k], sound + 72 * k);
+        if (quiet[k])
+            memset(may[k] + 24, 1, 11), memset(may[k] + 40, 1, 9);      /* the spectrum, as far as it isn't protected: one bit, one symbol */
+        else
+            for (int i = 0; i < 7; i++)
+                may[k][fine[i]] = 1;
+    }
+    tx_voice(&next, sound, b);
+    tx_symbols(b, TX_BITS, s);
+    for (int i = 0; i < TX_SYMBOLS; i++)
+        off += s[i];
+    while (off > width || off < -width) {
+        int best = 0, frame = 0, bit = 0, was = off < 0 ? -off : off, at = 0, to = 0;
+        for (int k = 0; k < 3; k++)
+            for (int i = 24; i < 49; i++) {
+                if (!may[k][i])
+                    continue;
+                int c = i + 23, p = 72 * k + c / 18 + 4 * (c % 18);     /* as tx_speech puts it */
+                p += p < 108 ? 0 : 48;                                  /* the sync is in the middle */
+                int v = s[p / 2], w = p & 1 ? (v > 0 ? 4 - v : -4 - v) : -v, n = off + w - v;
+                int gain = (was - (n < 0 ? -n : n)) * (quiet[k] ? 4 : 1);
+                if (gain > best)
+                    best = gain, frame = k, bit = i, at = p / 2, to = w;
+            }
+        if (!best)
+            break;
+        speech[frame][bit] ^= 1;
+        may[frame][bit] = 0;
+        off += to - s[at];
+        s[at] = (int8_t)to;
+        changed++;
+    }
+    return changed;
+}
+
 /* ---- waveform ------------------------------------------------------------------------------------------------- */
 
 void tx_symbols(const uint8_t *b, int n, int8_t *s)

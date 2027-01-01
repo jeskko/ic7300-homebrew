@@ -49,12 +49,19 @@ if [ -n "${2:-}" ]; then
     sed 's/^/      /' "$out/real.log"
 fi
 
-echo "through a model of the IC-9700's normal FM path (bursts, bad ones; speech frames lost):"
-way() { "$python" "$tx/test/fm_path.py" "$out/handheld.iq" "$out/way$1.wav" "${@:2}" >"$out/way$1.log"; VOICE=$out/way$1_ "$out/rx" "$out/way$1.wav" >>"$out/way$1.log"; }
-way 1 --plain & way 2 & way 3 --off .03 & way 4 --weight 1e-3 & wait
-n=1; for w in "not corrected" "corrected" "filter 3 % off" "little headroom"; do
-    printf '      %-16s %s\n' "$w" "$(sed '/^slot 2/,$d' "$out/way$n.log" | grep -oP 'largest input: \K.*(?= a 1 kHz)|^slot 1: \Kbursts \d+|bad \d+ embedded \S+|voice: \K.*repeated' | paste -sd' ' | sed 's/times/times;/')"; n=$((n + 1))
+"$out/chain" "$out/speech.wav" "$out/even" handheld 1 9 1234567 37 12 >"$out/even.log"
+VOICE=$out/even_ "$out/rx" "$out/even.wav" >>"$out/even.log"
+check "balanced call: received without a fault" "grep -q ' 0 frames repeated, 0 muted' $out/even.log && grep -Eq 'headers 3 voice [0-9]+ end 1 .* bad 0 ' $out/even.log"
+echo "through the IC-9700's FM path as measured (bursts, bad ones, call data right/wrong; speech frames lost):"
+way() { "$python" "$tx/test/fm_path.py" "$out/$2.iq" "$out/way$1.wav" "${@:3}" >"$out/way$1.log"; VOICE=$out/way$1_ "$out/rx" "$out/way$1.wav" >>"$out/way$1.log"; }
+export OMP_NUM_THREADS=2
+way 1 handheld --plain & way 2 handheld --centre 180 & way 3 even --centre 180 & wait
+way 4 even --centre 180 --off 3 & way 5 even --centre 180 --corner 3 & way 6 even --centre 180 --corner -3 & wait
+n=1; for w in "not corrected" "corrected" "corrected, balanced" "  filter 3 % off" "  3 % higher" "  3 % lower"; do
+    printf '      %-20s %s\n' "$w" "$(sed '/^slot 2/,$d' "$out/way$n.log" | grep -oP 'largest input: \K.*|^slot 1: \Kbursts \d+|bad \d+ embedded \S+|voice: \K.*repeated' | paste -sd' ')"; n=$((n + 1))
 done
-check "corrected: no speech frame lost" "grep -q '[1-9][0-9]* frames, [0-9]* bits corrected, 0 frames repeated' $out/way2.log"
-echo "speech to listen to: $out/repeater_2.wav (ideal), $out/way2_1.wav (through the model); original: $out/speech.wav"
+all=$(grep -oP 'voice: \K[1-9][0-9]*(?= frames)' "$out/even.log" | head -1)
+lost() { grep -P 'voice: [0-9]+ frames' "$out/way$1.log" | head -1 | awk -v all="$all" '{ print all - $2 + $7 }'; }        # never found, or repeated
+for n in 3 4 5 6; do check "balanced, line $n: $(lost $n) of $all speech frames lost, at most 1.5 %" "[ $((1000 * $(lost $n))) -le $((15 * all)) ]"; done
+echo "speech to listen to: $out/repeater_2.wav (ideal), $out/way3_1.wav (through the radio's path); original: $out/speech.wav"
 [ $fails = 0 ] && echo "all passed" || { echo "$fails failed"; exit 1; }

@@ -8,12 +8,12 @@ Speech → speech encoder → DMR call → signal, checked with our own receiver
 | `test/run.sh` | builds and checks everything, 10 to 30 s |
 | `test/chain.c` | speech file in, call out: as the radio's IF, as frequency, as IQ |
 | `test/bursts.c` | takes a real recording, builds each of its bursts again and counts the bits that differ |
-| `test/fm_path.py` | sends the call through a model of the IC-9700's normal FM path, with correction |
+| `test/fm_path.py` | sends the call through the IC-9700's normal FM path as measured (`tools/dmr/ic9700_fm_path.txt`), with correction |
 | `test/to_hackrf.py` | makes a file for `hackrf_transfer` from the IQ. Only the file |
 | `test/radio_capture.py` | the two recordings of a stock IC-9700 that the notes ask for: D-STAR and fast CW, the radio run over USB, a HackRF recording. **The only file here that can make a radio transmit**, and only with `--transmit`. Dummy load! Used once each on a real radio, 2027-01-01 |
 | `test/radio_capture_test.py` | the same against a pretended radio, with faults |
-| `test/radio_analyse.py` | what those two recordings say: response of the D-STAR input, edges and gaps of the CW dots. `gate` and `level` are for the next ones, with [tx-test](../tx-test/README.md) |
-| `test/radio_analyse_test.py` | `gate` and `level` on made signals |
+| `test/radio_analyse.py` | what those two recordings say: response of the D-STAR input, edges and gaps of the CW dots. `gate`, `level`, `key` and `sound` are for those with [tx-test](../tx-test/README.md) |
+| `test/radio_analyse_test.py` | those four on made signals |
 
 ```sh
 MBELIB_NEO=~/src/mbelib-neo ic9700/dmr-tx/test/run.sh [SPEECH] [RECORDING.wav]
@@ -33,6 +33,7 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 | Length of a burst | 28.4 ms at half amplitude, edges 0.7 ms. A real handheld: 29.0 ms, rise 0.3 ms, fall 0.4 ms |
 | Speech, encoded and decoded | loudness over time correlates 0.99 (recorded voice) and 0.96 (espeak) with the original |
 | HackRF file, taken back down | the same bursts |
+| Through the IC-9700's FM path as measured | calculation: 4 of 666 speech frames lost, 2 to 8 when the filter is 3 % off. Needs the balanced bursts (`tx_balance`, `chain ... CENTRE WIDTH`) |
 | **On the air** | 434.400 MHz, private call of 17 s from a HackRF at its lowest gain: the handheld played it to the end, speech clear (computer voice, one call, one handheld) |
 
 Not checked: group calls and other handhelds on the air, a repeater, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.

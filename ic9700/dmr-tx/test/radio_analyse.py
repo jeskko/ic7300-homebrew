@@ -6,7 +6,8 @@
     test/radio_analyse.py gate  scratch/dmr-tx/radio/dstar-gate.cs8     does the carrier follow ../../tx-test's plan GATE: edges, timing, gaps
     test/radio_analyse.py level scratch/dmr-tx/radio/dstar-level.cs8    deviation and centre over time, for its plan LEVEL
     test/radio_analyse.py key   scratch/dmr-tx/radio/fm-key.cs8     the same as gate for its plan KEY (0.2.1), and the jump where FM comes back
-    test/radio_analyse.py sound scratch/dmr-tx/radio/fm-sound.cs8   its plan SOUND: response of the FM path from DR_MOD, what is left of 30 Hz
+    test/radio_analyse.py sound scratch/dmr-tx/radio/fm-sound.cs8   its plan SOUND: response of the FM path from DR_MOD, what is left of 30 Hz,
+                                                                    the largest sample it takes; a third argument writes the response to that file
 
 Only bits as they are on the air are looked at; no header, data or speech is decoded."""
 import sys
@@ -196,8 +197,33 @@ def key(path):
     return out
 
 
-def sound(path):
-    """-> (Hz per tone and full scale of DR_MOD as complex numbers, without the delay; the part with 30 Hz)"""
+def between(h, delay):
+    """the response at the tones -> on a grid of 10 Hz from 0 to 24 kHz, with the delay; nothing outside 70 Hz to 3.5 kHz"""
+    k, q = tones.TONES // 10, np.arange(tones.N // 2 + 1)
+    ok = (k >= 7) & (k <= 350)
+    g = np.exp(np.interp(q, k[ok], np.log(np.abs(h[ok]))) + 1j * np.interp(q, k[ok], np.unwrap(np.angle(h[ok]))))
+    return np.where((q >= 7) & (q <= 350), g, 0) * np.exp(-2j * np.pi * q * delay / tones.N)
+
+
+def largest(f, on, h):
+    """the largest input before the numbers wrap around, as a part of full scale: the one whose bursts of overload fall where the recording has them"""
+    N, n = tones.N, np.arange(tones.N)
+    many, sine = tones.many() / 2. ** 31, tones.sine() / 2. ** 31
+    box = np.fft.rfft(np.r_[np.ones(48) / 48, np.zeros(N - 48)])
+    smooth = lambda v: np.fft.irfft(np.fft.rfft(np.abs(v)) * box, N)                     # over 1 ms
+    low = lambda g: sine[n * 100 % N] * 2731 + sine[n * 3 % N] * g
+    at, total = np.arange(.05, .5, .0005), 0
+    for start, count, x in ((4.2, 12, many * 43690), (7.2, 7, low(16384)), (8.2, 7, low(60000))):
+        y = f[on + int(round(start * 48000)):][:count * N].reshape(count, N).mean(0)
+        e = np.log(smooth(y) + 50)
+        m = np.array([np.log(np.minimum(smooth(np.fft.irfft(np.fft.rfft((x + T) % (2 * T) - T) * h, N)), 12000) + 50) for T in at])
+        total = total + np.corrcoef(np.vstack([e, m]))[0, 1:]
+    i = np.argmax(total)
+    return at[i], total[i] / 3
+
+
+def sound(path, table=None):
+    """-> (Hz per tone and full scale of DR_MOD as complex numbers, without the delay; the part with 30 Hz; the largest input or None)"""
     fs, N = 48000, tones.N
     z = np.convolve(load(path, RATE // fs), sg.firwin(193, 9000, fs=fs), "same")
     a = np.abs(z)
@@ -206,20 +232,22 @@ def sound(path):
     X = lambda start, n: np.fft.rfft(f[on + int(start * fs):on + int(start * fs) + n * N].reshape(n, N).mean(0)) * 2 / N        # bin = 10 Hz
     sent, at = np.fft.rfft(tones.many()) * 2 / N, tones.TONES // 10
     other = np.setdiff1d(np.arange(1, 451), at)
-    spectra, heard = [], []
+    f -= np.median(f[on + int(.4 * fs):on + int(.9 * fs)])
+    spectra, heard, peaks = [], [], []
     for start, gain in ((1.2, 2731), (2.7, 10922), (4.2, 43690)):
         x = X(start, 12)
         spectra.append((x, x[at] / sent[at] / gain * 2. ** 31))
         wave = f[on + int(start * fs):on + int(start * fs) + 12 * N]
         rest = np.sqrt((np.abs(x[other]) ** 2).sum() / (np.abs(x[at]) ** 2).sum())
         heard.append(rest)
-        print(f"x {gain}: peaks {np.abs(wave - np.median(wave)).max():.0f} Hz; what is not in the tones {dB(rest):.1f} dB")
+        peaks.append(np.abs(wave).max())
+        print(f"x {gain}: peaks {peaks[-1]:.0f} Hz; what is not in the tones {dB(rest):.1f} dB")
     if min(heard) > .7:
         print("nothing but noise: our sound didn't reach the modulator")
-        return None, None
+        return None, None, None
     # the loudest one that isn't limited yet stands for the response: least noise
     bend = np.median(np.abs(dB(np.abs(spectra[2][1] / spectra[1][1]))))
-    use = 2 if bend < .3 else 1
+    use = max([i for i in range(3) if peaks[i] < 4000], default=0)
     x, h = spectra[use]
     d = np.arange(N)                                                                     # the delay that lines up neighbouring tones best
     delay = d[np.argmax(np.abs(np.exp(2j * np.pi * np.outer(d, tones.TONES) / fs) @ (h / np.abs(h))))]
@@ -235,7 +263,15 @@ def sound(path):
         x = np.abs(X(start, 7))
         low.append((x[3], x[100], np.hypot(x[97], x[103])))
         print(f"  30 Hz x {gain}: {x[3]:.1f} Hz left of it, harmonics at 60 to 300 Hz {np.sqrt((x[6:31:3] ** 2).sum()):.1f} Hz; 1 kHz {x[100]:.0f} Hz, its sidebands at 30 Hz {np.hypot(x[97], x[103]):.1f} Hz")
-    return got[use], low
+    grid, limit = between(got[use], delay), None
+    if bend > .3:
+        limit, match = largest(f, on, grid)
+        print(f"overload: fits numbers that wrap around at {limit:.4f} of full scale (match {match:.3f}); a 1 kHz tone of 1944 Hz needs {1944 / abs(grid[100]):.5f}, {limit * abs(grid[100]) / 1944:.0f} times less")
+    if table:
+        flat = grid * np.exp(2j * np.pi * np.arange(len(grid)) * delay / N)
+        Path(table).write_text("# IC-9700, FM: Hz of deviation per full scale of DR_MOD (32 bits) against Hz; real and imaginary part, constant delay taken out. radio_analyse.py sound\n"
+                               + "".join(f"{10 * q} {flat[q].real:.0f} {flat[q].imag:.0f}\n" for q in range(7, 351)))
+    return got[use], low, limit
 
 
 def level(path):
@@ -256,4 +292,4 @@ def level(path):
 
 
 if __name__ == "__main__":
-    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound}[sys.argv[1]](sys.argv[2])
+    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound}[sys.argv[1]](*sys.argv[2:])

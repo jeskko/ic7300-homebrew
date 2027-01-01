@@ -73,6 +73,8 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 
 **SOUND of 0.2.1:** silence at all levels. The app had set the microphone's gain in `+0x704` to 0, and that very likely mutes this path too. 0.2.2 sets what stock sets for sound from the LAN.
 
+**SOUND of 0.2.2:** our sound goes out. Nothing below 70 Hz and above 3.4 kHz; samples above 1/6 of full scale wrap around, 26 times what a 1 kHz tone with DMR's deviation needs. Enough for DMR by calculation. **KEY of 0.2.2** is not run yet.
+
 Everything was back to stock afterwards. What it means: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
 
 MIT.

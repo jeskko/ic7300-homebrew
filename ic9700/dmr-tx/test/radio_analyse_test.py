@@ -110,8 +110,9 @@ def key_case(name):
     return good and abs(three["later"]) < 10 and abs(five["tone"] / 700 - 1) < .03 and abs(five["steady"] / 700 - 1) < .03, name, said.getvalue()
 
 
-def sound_case(name):
-    """a path like the one expected: pre-emphasis, high-pass at 200 Hz, limiter at 4.4 kHz, 7.3 ms late; the response must come back"""
+def sound_case(name, wraps=None):
+    """a path like the real one: numbers that wrap around at `wraps`, pre-emphasis, high-pass at 200 Hz, low-pass, limiter at 4.4 kHz, 7.3 ms late;
+    response and largest input must come back"""
     fs = ra.tones.RATE
     many, sine, n = ra.tones.many(), ra.tones.sine(), np.arange(10 * fs)
     t, x = n / fs, np.zeros(10 * fs)
@@ -121,21 +122,27 @@ def sound_case(name):
     for a, g in ((6, 4096), (7, 16384), (8, 60000)):
         k = (t >= a) & (t < a + 1)
         x[k] = sine[n[k] * 100 % 4800] * 2731. + sine[n[k] * 3 % 4800] * g
-    hp, pre = sg.butter(2, 200, "high", fs=fs), (np.array([1, -.9]) * 30000, [1.])
-    f = np.clip(sg.lfilter(*pre, sg.lfilter(*hp, x / 2 ** 31)), -4400, 4400)
+    hp, pre = sg.butter(2, 200, "high", fs=fs), (np.array([1, -.9]) * (600000 if wraps else 30000), [1.])
+    x /= 2 ** 31
+    if wraps:
+        x = (x + wraps) % (2 * wraps) - wraps
+        pre = (np.convolve(pre[0], sg.firwin(65, 3300, fs=fs)), [1.])                    # the real one has nothing above, and largest() counts on it
+    f = np.clip(sg.lfilter(*pre, sg.lfilter(*hp, x)), -4400, 4400)
     f = np.r_[np.zeros(350), f[:-350]] + 300
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
         p = Path(d, "x.cs8")
         signal(p, np.ones(10 * FS), sg.resample_poly(f, 2, 1, padtype="line"))
-        got, low = ra.sound(p)
+        got, low, limit = ra.sound(p)
     w = ra.tones.TONES
     want = sg.freqz(*hp, worN=w, fs=fs)[1] * sg.freqz(*pre, worN=w, fs=fs)[1]
     ratio = got / want
     turn = np.angle(ratio * np.exp(-2j * np.pi * w * np.polyfit(w[20:], np.unwrap(np.angle(ratio[20:])), 1)[0] / 2 / np.pi))
-    strong = w >= 100
+    strong = (w >= 100) & (w <= (3000 if wraps else 4500))
     good = np.abs(20 * np.log10(np.abs(ratio[strong]))).max() < .3 and np.ptp(np.unwrap(turn)[strong]) < .15
     tone = np.abs(sg.freqz(*hp, worN=[30, 1000], fs=fs)[1] * sg.freqz(*pre, worN=[30, 1000], fs=fs)[1])
-    good = good and all(abs(l[1] / (32767 * 2731 / 2 ** 31 * tone[1]) - 1) < .03 for l in low) and abs(low[2][0] / (32767 * 60000 / 2 ** 31 * tone[0]) - 1) < .1
+    if wraps:
+        return good and abs(limit / wraps - 1) < .02, name, said.getvalue() + f"largest input {limit}, made with {wraps}\n"
+    good = good and limit is None and all(abs(l[1] / (32767 * 2731 / 2 ** 31 * tone[1]) - 1) < .03 for l in low) and abs(low[2][0] / (32767 * 60000 / 2 ** 31 * tone[0]) - 1) < .1
     return good, name, said.getvalue() + f"worst level error {np.abs(20 * np.log10(np.abs(ratio[strong]))).max():.2f} dB, phase {np.ptp(np.unwrap(turn)[strong]):.2f} rad\n"
 
 
@@ -144,7 +151,7 @@ def main():
              (gate_case, "bit 16 does nothing, switching uneven by 0.5 ms", (True, False, True), (1.6, 1, 3.6), (3.6, 1, 3.6), 1.2, .5),
              (gate_case, "nothing follows", (False,) * 3, (1, 1, 1), (1, 1, 1), 0, 0),
              (level_case, "deviation and centre in steps"), (key_case, "KEY: dropouts where FM comes back, one part without, one that does nothing, a tone"),
-             (sound_case, "SOUND: a known filter comes back")]
+             (sound_case, "SOUND: a known filter comes back"), (sound_case, "SOUND: numbers that wrap around, filter and limit come back", .2)]
     with ProcessPoolExecutor(4) as pool:
         done = [f.result() for f in [pool.submit(*c) for c in cases]]
     for good, name, said in done:

@@ -1,11 +1,11 @@
 # IC-9700: could it transmit DMR voice?
 
-Desk study, PC chain and two measurements on a real IC-9700, 2027-01-01. The IC-9700 has sent only stock D-STAR and CW into a dummy load, no DMR. **A HackRF sent our voice call to a real handheld: received to the end, speech clear.** So the signal and the speech encoder are right; what is left is getting them out of this radio. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
+Desk study, PC chain and measurements on a real IC-9700, 2027-01-01. The IC-9700 has sent only stock D-STAR, CW and test tones into a dummy load, no DMR. **A HackRF sent our voice call to a real handheld: received to the end, speech clear.** So the signal and the speech encoder are right; what is left is getting them out of this radio. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
 
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
 
-**Short answer:** probably yes, through the FM sound path, if it takes our signal: not measured yet, and the last big question. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but ends at 1.45 kHz where DMR needs 3.2 (M). So the sound path (A) is the way; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
+**Short answer:** by calculation yes, through the FM sound path, with about 1 % of the speech frames lost. Our own sound goes out through it, and its filter and its largest input are measured (M); no DMR has gone that way yet. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but ends at 1.45 kHz where DMR needs 3.2 (M). So the sound path (A) is the way; it needs the main CPU only. An app on the main CPU can switch the carrier completely and exactly. **In FM it can borrow CW's fast edges: off in 1.2 ms, on in 2.0 ms (M)**; by the ordinary gate, in FM and DV, coming on takes 12 to 17 ms.
 
 | Piece | State |
 |---|---|
@@ -23,31 +23,35 @@ M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01
 
 Main CPU only, nothing else to replace. But it is made for speech. O-radio: 6 dB per octave pre-emphasis, high-pass at about 200 Hz, low-pass at about 3 kHz, limiter at 4.4 kHz; FM-D is the same. They sent 4-level FSK with a correction to a commercial handheld, at about 2 % bit errors.
 
-S, with a model fitted to their numbers within 0.8 dB. Error in % of what a wrong decision takes; "input" against a 1 kHz tone with 1944 Hz deviation:
+**Measured with our own sound in `DR_MOD` (M, TX TEST 0.2.2, plan SOUND, FM, lowest power):**
 
-| | Error | Wrong symbols | Largest input |
+| Hz | 60 | 70 | 80 | 100 | 140 | 200 | 300 | 500 | 1000 | 2000 | 2500 | 2800 | 3000 | 3100 | 3200 | 3300 | 3400 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| kHz deviation at full scale | 0.05 | 1.5 | 4.5 | 9.4 | 26 | 54 | 88 | 137 | 301 | 797 | 972 | 1014 | 979 | 809 | 367 | 114 | 33 |
+
+- All of it, with the phase: [tools/dmr/ic9700_fm_path.txt](../tools/dmr/ic9700_fm_path.txt). The low end is much steeper than O-radio's numbers say: nothing at 60 Hz and below. The top is flat enough to 3.1 kHz, and DMR ends at 2.9.
+- It is linear: at 1/24 of full scale what isn't in the tones is at -40 dB, and the response predicts the signal at 1/24 and 1/6 within 3 % and 4 %.
+- **The largest input is 1/6 of full scale** (0.1675, fitted from where the overload falls), the same as stock's own full-scale 16-bit sound. Above it the numbers wrap around; they aren't just cut, so an overload is heard as loud bursts. That is **26 times a 1 kHz tone with 1944 Hz**. Whether the gains in `+0x704` come before or after that place isn't known.
+- The limiter behind it is at 4.39 kHz. It works like an automatic gain: a sine comes out as a sine, and after an overload it stays turned down for a while.
+
+**What that means for DMR (S, `ic9700/dmr-tx/test/fm_path.py`: a whole voice call of 13 s through the measured path, heard by our own receiver; one computer voice):**
+
+| | Bad bursts of 226 | Call data right / wrong | Speech frames lost of 666 |
 |---|---|---|---|
-| Not corrected | 158 % | 48 % (they saw about 45 %) | 2 |
-| Continuous, corrected down to 50 Hz | 33 % | 0.2 % | 66 |
-| Continuous, corrected down to 20 Hz | 21 % | 0 | 740 |
-| **Bursts of 27.5 ms** | 2 % to 11 % | | 40 to 110 |
-| Bursts, filter known to 3 % only | 8 % to 14 % | | the same |
-| Bursts, filter known to 10 % only | 22 % to 26 % | | the same |
+| Not corrected | all | none | all |
+| Corrected | 13 | 23 / 4 | 10 |
+| **Corrected, bursts balanced** | 7 | 27 / 3 | 4 |
+| the same, filter 3 % off in level and phase | 5 | 27 / 4 | 3 |
+| the same, all its frequencies 3 % higher | 8 | 22 / 7 | 2 |
+| the same, 3 % lower | 15 | 25 / 1 | 8 |
 
-The same with a whole voice call of 13 s and our own receiver (`ic9700/dmr-tx/test/fm_path.py`; 666 speech frames):
+- **The headroom is enough.** The usual burst needs 15 times the 1 kHz tone, the worst 45, and cutting those costs little. Without balancing, a slower search for the best input lost 6 frames within 0.95 of the limit, 8 within half and 11 within a quarter of it.
+- **The weak point is each burst's mean frequency.** Nothing below 70 Hz gets through, so a burst comes out around the carrier, whatever its mean was: 170 Hz (standard deviation) away from what the receiver expects, where 648 Hz make a wrong decision. Our receiver takes the centre from the first burst of six and keeps it. One that looks for the centre in each burst may do better or worse; not tried.
+- **Balancing** (`tx_balance` in `ic9700/dmr-tx/src/tx.c`) changes the last bits of loudness and spectrum in the speech data until every burst has about the same mean; two bits a frame on average, more in pauses, where the encoder's silence leans by 500 Hz. The speech spectrum changes by 2 dB (middle value) for it. Not listened to yet.
+- The correction is one multiplication by a fixed matrix of 720 x 354 for a burst, 4 million products a second and 1 MB: bearable for the radio's CPU (I).
+- Filter known to 10 % only (not balanced, slower search): 20 frames lost when level and phase are off, 182 when all frequencies are. So it must be measured per radio, perhaps also per temperature and power.
 
-| | Bad bursts of 226 | Call data lost | Speech frames lost | Largest input, usual / most |
-|---|---|---|---|---|
-| Not corrected | all | all | all | |
-| Corrected | 0 | 1 of 37 | 0 | 144 / 466 |
-| Corrected, filter known to 3 % only | 0 | 1 of 37 | 2 | 144 / 466 |
-| Corrected, little headroom | 12 | 4 of 25 | 10 | 17 / 40 |
-
-More input than in the table above: a receiver takes the centre frequency from the first burst of six and keeps it, so a burst may not have an offset of its own. With too little headroom the call is still understandable, not clean.
-
-- Bursts are easier than continuous sending: with the carrier off, the input can take any value and prepare the filter for the next burst.
-- **Open: the headroom, the weak point of this way.** 144 times is 43 dB, 466 times 53 dB, above an ordinary tone. How much input the FPGA takes before its filters is not known. The 24-bit link has room for 6 times the full scale of 16-bit sound (O).
-- The filter must be measured on the radio in question, to about 3 %. TX TEST's plan SOUND does that, with the headroom, in one transmission of 10 s (built, works in the emulator, not sent yet).
+Before the measurement this was calculated with a model of O-radio's numbers ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)); it let low frequencies through more easily, and so asked for 144 to 466 times the 1 kHz tone and promised a clean call. Still true from it: bursts are easier than continuous sending, because with the carrier off the input can take any value and prepare the filter for the next burst.
 
 **How an app gets its samples in (J 1.50, code; every sample checked in the emulator ✅):**
 
@@ -55,8 +59,8 @@ More input than in the table above: a receiver takes the centre frequency from t
 - The stock function that fills it (0x200e6f20) runs in the same timer interrupt as the `if.rx` hook of ic_cfw_apps, just before it. So a hook writes its 36 samples over stock's and cleans the cache. **But only after stock has been there:** stock fills a half when status bit 6 ("one is done") is set, and clears the bit. If the half changes between stock's look and ours, we must wait for the next interrupt, or stock's zeros come on top.
 - Stock's source is byte 0x204107c1: 0 silence, 1 the voice memory (16 kHz), 2 LAN (48 kHz, factor 10922, so full 16-bit sound is 1/6 of the 32-bit range).
 - Gains in FPGA word `+0x704`: byte 0 microphone (O), 1 `DR_MOD`, 2 analogue inputs. **Byte 0 must not be 0, or `DR_MOD` is silent too** 🟢: with 0x8000 the radio sent nothing of our sound, at any of three levels (M, two transmissions). Stock never does that: for LAN sound it sets byte 0
-  to 0xFF, for the voice memory to the microphone's gain, and switches the microphone itself off with bit 2 of `+0x600` (function at 0x20054340 ✅). So for our sound: **`+0x704` = 0x80FF, `+0x600` = 0x01800016**, the same as stock's with LAN as the source in the emulator ✅. That the
-  radio then sends it is not measured yet.
+  to 0xFF, for the voice memory to the microphone's gain, and switches the microphone itself off with bit 2 of `+0x600` (function at 0x20054340 ✅). So for our sound: **`+0x704` = 0x80FF, `+0x600` = 0x01800016**, the same as stock's with LAN as the source in the emulator ✅. **The radio
+  then sends it (M).**
 
 ### B. The D-STAR input, `DR_DVTX`: flat, but too small
 
@@ -160,7 +164,7 @@ All words the main CPU sends to the FPGA in a transmission, compared for FM, DV,
 - **So it works:** edges nearly as in CW, nothing left in the gaps (-42.5 dB, the receiver's noise), each edge within 0.04 ms, the carrier's frequency the same before and after within 1 Hz.
 - **The jump:** going back to FM, the level drops to nothing for about 0.1 to 0.2 ms, 2 ms after the edge. 25 kHz beside the channel the worst millisecond is then -32 dB instead of -38 dB (the HackRF's own noise). It belongs in the rise, before the first symbol; how early FM can come back is the next plan's question.
 - **The climb of 3.3 dB over 17 ms stays.** CW has the same. It looks like the power control (I). A receiver for frequency only doesn't mind.
-- **The 1 kHz tone of the last part wasn't there** (below 1 Hz), and with 0.2.1 the whole plan SOUND wasn't either: the gain word, see A. (0.2.0 had a second fault: it could write its samples just before stock wiped the buffer. Forced in the emulator that is silent too ✅, but it wasn't the reason, or not the only one.)
+- **The 1 kHz tone of the last part wasn't there** (below 1 Hz), and with 0.2.1 the whole plan SOUND wasn't either: the gain word, see A. (0.2.0 had a second fault: it could write its samples just before stock wiped the buffer. Forced in the emulator that is silent too ✅, but it wasn't the reason.) With 0.2.2 the sound goes out; KEY still has to be run again with it.
 
 ## Patent
 
@@ -173,8 +177,8 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **KEY done: CW's edges work in FM.** **Next, TX TEST 0.2.2:** SOUND and KEY again: how early FM can come back, and the tone. SOUND: filter and headroom of A. **LEVEL done: B ends at 1.45 kHz.** Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
-4. Bursts into the dummy load, decoded by another DMR receiver.
-5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
+4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** **Next:** KEY again with 0.2.2: how early FM can come back, and the tone across the gaps. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+5. A finished call from a file, corrected on the PC, through `DR_MOD` with the gaps: bursts into the dummy load, recorded and decoded by our receiver, then by a handheld. This is the proof of A.
+6. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 
 The transmit app should be separate from `dmr-rx`, which has no transmit permission and should stay so. Needed from the user: own DMR ID in the settings, and a yes before each new kind of transmission.

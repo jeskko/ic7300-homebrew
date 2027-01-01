@@ -1,5 +1,5 @@
 /* The whole sending side on a PC: speech (8 kHz, mono WAV) -> encoder -> DMR call -> signal.
- *   chain SPEECH.wav OUT MODE COLOUR TARGET SOURCE       TARGET -N = a private call to N
+ *   chain SPEECH.wav OUT MODE COLOUR TARGET SOURCE [CENTRE WIDTH]      TARGET -N = a private call to N; CENTRE, WIDTH: see tx_balance
  * MODE: handheld (bursts, the other slot silent), direct (the same with the syncs of direct mode slot 1),
  *       repeater (continuous, the call in slot 2, idle bursts in slot 1)
  * Writes OUT.wav (12 kHz IF as the radio gives it, for dmr-rx), OUT.f32 (frequency in Hz, 48 kHz, for other decoders; noise in the
@@ -83,8 +83,8 @@ static void send(const uint8_t *burst)                          /* 60 ms: our bu
 
 int main(int c, char **v)
 {
-    if (c != 7)
-        return fprintf(stderr, "chain SPEECH.wav OUT handheld|direct|repeater COLOUR TARGET SOURCE\n"), 2;
+    if (c != 7 && c != 9)
+        return fprintf(stderr, "chain SPEECH.wav OUT handheld|direct|repeater COLOUR TARGET SOURCE [CENTRE WIDTH]\n"), 2;
     FILE *in = fopen(v[1], "rb");
     uint8_t h[44];
     char name[400];
@@ -109,17 +109,18 @@ int main(int c, char **v)
     mbe_parms cur, prev, more;
     mbe_initMbeParms(&cur, &prev, &more);
     uint8_t burst[264], sound[216];
-    unsigned frames = 0, tones = 0, differ = 0;
+    unsigned frames = 0, tones = 0, differ = 0, changed = 0;
     clock_t spent = 0;
     for (int i = 0; i < 5; i++)
         send(0);
     for (int i = 0; i < 3; i++)                                 /* three, as a real handheld does */
         tx_header(&t, burst), send(burst);
     for (int more_in = 1; more_in || t.at; ) {
+        uint8_t u[3][49], quiet[3];
         for (int k = 0; k < 3; k++) {
             int16_t pcm[160] = { 0 };
             char d[49], fr[4][24];
-            uint8_t u[49];
+            double power = 0;
             if (fread(pcm, 2, 160, in) < 160)
                 more_in = 0;
             clock_t t0 = clock();
@@ -129,9 +130,12 @@ int main(int c, char **v)
                 return fprintf(stderr, "encoder: error %d in frame %u\n", kind, frames), 1;
             prev = cur;
             tones += kind == MBE_AMBE2450_FRAME_TONE;
+            for (int i = 0; i < 160; i++)
+                power += pcm[i] * (double)pcm[i] / 160;
+            quiet[k] = power < 40 * 40;
             for (int i = 0; i < 49; i++)
-                u[i] = (uint8_t)d[i];
-            tx_speech(u, sound + 72 * k);
+                u[k][i] = (uint8_t)d[i];
+            tx_speech(u[k], sound + 72 * k);
             mbe_encodeAmbe3600x2450Frame(d, fr);                /* theirs against ours */
             for (int i = 0; i < 72; i++) {
                 int at = i / 4 + 18 * (i % 4);
@@ -139,6 +143,10 @@ int main(int c, char **v)
             }
             frames++;
         }
+        if (c == 9)
+            changed += (unsigned)tx_balance(&t, u, quiet, atoi(v[7]), atoi(v[8]));
+        for (int k = 0; k < 3; k++)
+            tx_speech(u[k], sound + 72 * k);
         tx_voice(&t, sound, burst), send(burst);
     }
     tx_end(&t, burst), send(burst);
@@ -148,5 +156,7 @@ int main(int c, char **v)
     fseek(wav, 0, SEEK_SET), fwrite(hw, 4, 11, wav);
     printf("%u speech frames, %u of them tones, %u bits coded otherwise than by mbelib-neo; encoder %.0f x real time; %.1f s\n", frames, tones, differ,
            frames * 0.02 / ((double)(spent ? spent : 1) / CLOCKS_PER_SEC), samples / 48000.0);
+    if (c == 9)
+        printf("%u speech bits changed to balance the bursts\n", changed);
     return fclose(wav) || fclose(f32) || fclose(iq) || differ;
 }
