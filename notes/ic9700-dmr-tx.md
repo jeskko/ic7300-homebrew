@@ -1,6 +1,6 @@
 # IC-9700: could it transmit DMR voice?
 
-Desk study and PC chain, 2027-01-01. Nothing here was transmitted. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
+Desk study and PC chain, 2027-01-01. Nothing was transmitted with the IC-9700. A HackRF sent a DMR text message, made by another program with the same kind of signal, and a handheld showed it. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
 
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.

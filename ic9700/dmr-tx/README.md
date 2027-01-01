@@ -30,7 +30,7 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 | Speech, encoded and decoded | loudness over time correlates 0.99 (recorded voice) and 0.96 (espeak) with the original |
 | HackRF file, taken back down | the same bursts |
 
-Not checked: anything on the air, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
+Not checked: our voice call on the air, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
 
 ## Licence
 
