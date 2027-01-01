@@ -189,6 +189,28 @@ def ways():
     intact(r, len(r.link.resets) // 2)
 
 
+def asleep():
+    """a program that starts again at FB 02 FE, with no loader to be reached: what the real J radio's record looked like"""
+    r = start()
+    c, l = r.chip, r.link
+
+    class Frames(list):
+        def append(self, f):
+            super().append(f)
+            if f == b"\xfb\2\xfe":
+                c.reset(c.ticks())
+                c.pin(1, 2, 0)
+    l.frames_in = Frames(l.frames_in)
+    r.tap(CHECK)
+    check(f"CHECK: {r.done(30) and r.result()}, {r.lines()}", r.result() == "no loader" and r.lines()[3].strip() == "A:SL B:SL C:SL D:SL")
+    d = log(r)
+    check("all nine letters taken every time, no answer, and it slept each time", d.count("NAME 09 -> -") == 12 and d.count("IT SLEPT") == 4)
+    r.tap(READ)
+    check("READ isn't offered", r.app("sure") == 0 and r.app("order") == 0)
+    r.shot("no_loader")
+    intact(r, len(l.resets) // 2)
+
+
 def other():
     """a loader that isn't the known one: it greets otherwise, or not at all. And the sub CPU's answer to the length is wrong"""
     r = start()

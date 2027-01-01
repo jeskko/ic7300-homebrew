@@ -19,7 +19,7 @@
 #include "stub.h"
 
 #define APP_NAME    "subread"
-#define VERSION     "0.2.0"
+#define VERSION     "0.3.0"
 #define SECOND      "READ"
 #define FLASH       32768u
 #define INFO        32u
@@ -31,7 +31,9 @@
 #define OWN_COUNTER 0x802u                       /* the loader's counter for the scrambling lies here, in the way */
 #define PASSES      5u
 #define WAYS        4u
-#define NOTHING     1u                           /* in ways[] */
+#define NOTHING     1u                           /* in ways[]: who was there instead of the loader */
+#define SLEPT       2u
+#define RUNS        3u
 #define SEEN        6000u
 
 enum {                                           /* why it ended */
@@ -48,7 +50,7 @@ static uint8_t *room, *image, *again;            /* again: one pass's record; im
 /* What CHECK sees, for the card: on a real radio this is the only way to know. */
 static char *seen;
 static uint32_t seen_n, seen_from;
-static volatile uint8_t ways[WAYS];              /* what each way in gave: the byte, NOTHING, or 0 = not tried */
+static volatile uint8_t ways[WAYS];              /* what each way in gave: the byte, NOTHING, SLEPT, RUNS, or 0 = not tried */
 
 static void tell(const char *w)
 {
@@ -121,8 +123,42 @@ static uint32_t ask_report(void)                 /* stock's own request for all 
     return no ? 0 : report(300);
 }
 
+/* What the two lines do in the 30 ms after the order: a restart of the chip may show here */
+static void watch(void)
+{
+    uint32_t was = 2, n = 0;
+    for (const uint32_t from = QUARTERS; QUARTERS - from < 120u && n < 12u; spin(5)) {
+        const uint32_t now = (PORT0_IN & 0x20u) << 8 | (PORT5_IN & 0x10u);
+        if (now != was) {
+            was = now;
+            n++;
+            tell_time();
+        }
+    }
+}
+
+/* Who is there, if nobody answered to the name? A program that slept reports everything once it is woken; one that runs takes no
+ * notice of that, but answers stock's request. Neither: something else. To the loader both are just bytes. */
+static uint32_t who(void)
+{
+    static const uint8_t wake[3] = {0xFB, 1, 0xFE};
+    const uint32_t no = send_block(wake, 3);
+    tell_time();
+    tell(no ? "FB 01 FE NOT TAKEN" : "FB 01 FE");
+    uint32_t r = NOTHING;
+    if (!no && report(1000))
+        r = SLEPT;
+    else if (ask_report())
+        r = RUNS;
+    tell_time();
+    tell(r == SLEPT ? "IT SLEPT" : r == RUNS ? "PROGRAM STILL RUNS" : "NO REPORT");
+    return r;
+}
+
 /* Four ways to the loader: 0 the program as it runs; 1 after a reset, while it still sleeps; 2 after a reset and its first report;
  * 3 after a reset without a word, should the loader itself wait a moment. Then its greeting, a few times. 1 = it said 0x55.
+ * 1 ms between the letters: the program misses every second one otherwise (the radio, 2027-01-01, and the chip's model), so
+ * nine letters taken and no answer tells that it isn't simply too slow.
  * "ICOM3913S" again and again is harmless to a loader that is already past it: read as a header it announces 20,301 bytes. */
 static int way_in(uint32_t how)
 {
@@ -146,13 +182,17 @@ static int way_in(uint32_t how)
         const uint32_t no = send_block(enter, 3);
         tell_time();
         tell(no ? "FB 02 FE NOT TAKEN" : "FB 02 FE");
+        if (!no)
+            watch();
     }
-    for (uint32_t i = 0; i < 4u && !quit(); i++) {
+    for (uint32_t i = 0; i < 3u && !quit(); i++) {
         ic_sleep_ms(i ? 50 : 20);
         tell_time();
         uint32_t k = 0;
-        while (k < 9u && !put_byte((uint8_t)"ICOM3913S"[k]))
+        while (k < 9u && !put_byte((uint8_t)"ICOM3913S"[k])) {
             k++;
+            ic_sleep_ms(1);
+        }
         tell("NAME");
         tell_hex(k);
         const int b = get_byte(200);
@@ -166,8 +206,9 @@ static int way_in(uint32_t how)
         if (b == 0x55)
             return 1;
     }
-    tell_time();
-    tell(ask_report() ? " PROGRAM STILL RUNS" : " NO REPORT");
+    const uint32_t w = who();
+    if (ways[how] == NOTHING)
+        ways[how] = (uint8_t)w;
     return 0;
 }
 
@@ -445,7 +486,8 @@ NOFPU static void draw(void)
         p = b;
         for (uint32_t i = 0; i < WAYS && ways[i]; i++) {
             const uint32_t v = ways[i];
-            const char w[6] = {(char)('A' + i), ':', v == NOTHING ? '-' : "0123456789ABCDEF"[v >> 4], v == NOTHING ? '-' : "0123456789ABCDEF"[v & 15u], ' ', 0};
+            const char *const t = v == NOTHING ? "--" : v == SLEPT ? "SL" : v == RUNS ? "RU" : 0;
+            const char w[6] = {(char)('A' + i), ':', t ? t[0] : "0123456789ABCDEF"[v >> 4], t ? t[1] : "0123456789ABCDEF"[v & 15u], ' ', 0};
             p = add(p, w);
         }
     }

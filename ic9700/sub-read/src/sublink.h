@@ -105,8 +105,17 @@ static int wake_sub(void)                        /* after a reset its program sl
 
 static void give_link(void)
 {
-    reset_sub();                                 /* whatever it is doing: start from its own flash again */
-    awake = (uint32_t)wake_sub();
+    /* Whatever it is doing: start from its own flash again. A frame from stock right after the waking can leave its program busy
+     * for ever (seen in the emulator), so stock gets the link only once the first report is ready, as at switch-on. */
+    for (uint32_t k = 0; k < 3u; k++) {
+        reset_sub();
+        awake = (uint32_t)wake_sub();
+        for (uint32_t i = 0; awake && i < 300u && (PORT5_IN & 0x10u); i++)
+            ic_sleep_ms(1);
+        ic_sleep_ms(5);
+        if (!awake || PORT0_IN & 0x20u)
+            break;
+    }
     for (uint32_t i = 0; i < 19u; i++)           /* stock sends all its settings again */
         SENT_LAST[i] = (uint8_t)~WANTED[i];
     for (uint32_t k = 0; k < IRQS; k++)
@@ -165,9 +174,12 @@ static int get_byte(uint32_t ms)
 static uint32_t say(const uint8_t *bytes, uint32_t n, int answer)        /* 0, or why not. answer < 0: none expected */
 {
     step++;
-    for (uint32_t i = 0; i < n; i++)
+    for (uint32_t i = 0; i < n; i++) {
+        if (i && n < 16u)                        /* greetings are short: give it time */
+            ic_sleep_ms(1);
         if (put_byte(bytes[i]))
             return NOT_SENT;
+    }
     if (answer < 0)
         return 0;
     const int b = get_byte(500);
