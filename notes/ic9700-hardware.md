@@ -172,8 +172,16 @@ Reads the region diodes, power amplifier temperatures, paddle and transmit lines
 
 J files carry no sub CPU program (all 20 local ones, 1.02 to 1.60: version field zeros, length 0; E150 is longer than J150 by exactly the 15,961 bytes of that part). So the only copy of `2.10-J00` is in the radio. **An app for it exists: [ic9700/sub-read](../ic9700/sub-read/README.md)**, tested in the emulator against the real E program; the addresses are from the E program `2.10-E00` (2027-01-01).
 
-**On the real J radio (2027-01-01): no answer from the loader ❓.** Link, reset, `FB 01 FE` and the reports work from an app ✅ (the full report carries the region diodes `E1 17 03`, `210J00` and `100J00`). SUB READ 0.2.0's record of four ways in: after `FB 02 FE` the program no longer answers a report request, so the order does something; but of `ICOM3913S` only the first letter is taken, sometimes two.
-In the chip model E's loader takes all nine, and only E's *program* behaves like that, asleep or awake (it arms its receive interrupt again a little later). Together that fits a program that has started again and sleeps (I), so perhaps the J chip's loader isn't there or doesn't come up this way. Chip speed is ruled out in the model. The emulator hid the difference: its main CPU waits longer for the sub CPU than the real one. 0.3.0 pauses between the letters and then asks who is there.
+**On the real J radio (2027-01-01, SUB READ 0.2.0 and 0.3.0): no answer from the loader ❓.** Link, reset, `FB 01 FE` and the reports work from an app ✅ (the full report carries the region diodes `E1 17 03`, `210J00` and `100J00`).
+
+| | J chip, measured | E's code in the chip model |
+|---|---|---|
+| awake, then `FB 02 FE` (twice) | no report any more, not woken by `FB 01 FE`; `ICOM3913S` taken, no answer | loader: 55. If the letters arrive spoilt: exactly as measured |
+| asleep, then `FB 02 FE` (once) | goes on sleeping, `FB 01 FE` wakes it | loader: 55 |
+| letters without a pause, after the order | one, sometimes two, of nine taken | loader takes all nine; the *program* takes one |
+| asleep, no order | nine taken with 1 ms between, `FB 01 FE` wakes it | the same |
+
+So the order takes the running program somewhere that isn't the program (✅), probably a loader (I) that doesn't know the name, or gets it spoilt. Two lines don't fit E's code, so the J chip may hold other code than E's (I); that weakens the guess that only the version text differs. A European radio's CHECK would separate the chip from our app. The emulator's main CPU waits longer for the sub CPU than the real one.
 
 **How the sub CPU is updated** ✅ (listing, and E's loader run in a Cortex-M0 simulator): the E part unpacks to a full 32 KB flash image and a 1,288-byte program for RAM. The loader sits in the first 8 KB, the program behind it from 0x08002000.
 The main CPU sends `ICOM3913S`, a start value, a type byte (99 = take any version), 8 characters of version, a 16-bit length, then the RAM program, scrambled. The loader stores it from 0x20000008 on, **erases 0x08002000–0x08007fff**, and only then starts it.
@@ -216,7 +224,7 @@ Compared 2027-01-01, from the files only.
 - **The main CPU talks to it the same way in J and E** ✅ (1.50 and 1.60, `tools/fw_diff.py`): updater, loader protocol, link driver and the code that builds the frames differ only by moved addresses. J still contains the whole updater, though no J file gives it anything to send.
 - **Two differences around it:** the version text expected at switch-on (`2.10-J00` / `2.10-E00`), and what is done with the region diodes the sub CPU reports: E uses the four band-plan bits, J skips them.
 - **In the E sub CPU program** the version texts go only into the reports (three references); the only comparisons with a region letter are in the loader's version reader, which takes `A`, `E` and `J` alike. So loader and protocol were written for all regions.
-- **Likely, not proven** (I): the J program is the E program with another version text. Then J's loader is E's, the way in above would work, and an E image with the text changed to `2.10-J00` could serve as a replacement (the text it reports is the one at 0x08005360; the one at 0x08005378 isn't reported ✅). Only reading the chip can show it.
+- **Doubtful since the tries on the radio** (see above; I): the J program is the E program with another version text. Then J's loader is E's, the way in above would work, and an E image with the text changed to `2.10-J00` could serve as a replacement (the text it reports is the one at 0x08005360; the one at 0x08005378 isn't reported ✅). Only reading the chip can show it.
 
 ## Region diodes
 

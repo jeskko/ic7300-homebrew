@@ -2,7 +2,7 @@
 
 For a radio with Japanese firmware 1.50 whose sub CPU (IC311, an STM32F030C6) has lost its program. Japanese update files have nothing to repair it with. Made as the safety net for [SUB READ](../sub-read/README.md); same surroundings (JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps), next to [DMR RX](../dmr-rx/README.md)).
 
-⚠ **WRITE has not yet run on a radio**; CHECK has (2027-01-01, J 1.50, healthy chip: `SUB CPU IS FINE`). In the emulator it fills a wiped chip with E's real loader. Nobody has seen the J chip's loader.
+⚠ **Don't count on it as a safety net yet:** SUB READ got no answer from the J chip's loader on a real radio (2027-01-01), and WRITE needs that loader. **WRITE has not yet run on a radio**; CHECK has (2027-01-01, J 1.50, healthy chip: `SUB CPU IS FINE`). In the emulator it fills a wiped chip with E's real loader. Nobody has seen the J chip's loader.
 
 ## When it helps
 
