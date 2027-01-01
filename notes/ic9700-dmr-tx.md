@@ -1,6 +1,6 @@
 # IC-9700: could it transmit DMR voice?
 
-Desk study, 2027-01-01. Nothing here was transmitted. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
+Desk study and PC chain, 2027-01-01. Nothing here was transmitted. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
 
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
@@ -11,7 +11,7 @@ S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I
 |---|---|
 | Microphone samples at the main CPU | there: `DX_MIC`, SSIF4 (O) |
 | Speech encoder (AMBE+2) | exists: [mbelib-neo](https://github.com/arancormonk/mbelib-neo) has one since October 2026, GPL, "on-air interoperability has not been verified". Load on the radio's CPU not known |
-| Call set-up, error correction, framing | known from the receiver; the other direction is easier |
+| Call set-up, error correction, framing, waveform | **done on the PC**: [ic9700/dmr-tx](../ic9700/dmr-tx/README.md). 658 of 658 bursts the same as a real repeater's, all received by our receiver |
 | Into the modulator | two ways, below |
 | Time slots | possible in principle, below |
 | Time of our slot | taken from the repeater's signal before the call. Same clock for both directions, so it stays in step for a call of a minute (I) |
@@ -34,8 +34,19 @@ S, with a model fitted to their numbers within 0.8 dB. Error in % of what a wron
 | Bursts, filter known to 3 % only | 8 % to 14 % | | the same |
 | Bursts, filter known to 10 % only | 22 % to 26 % | | the same |
 
+The same with a whole voice call of 13 s and our own receiver (`ic9700/dmr-tx/test/fm_path.py`; 666 speech frames):
+
+| | Bad bursts of 225 | Call data lost | Speech frames lost | Largest input, usual / most |
+|---|---|---|---|---|
+| Not corrected | all | all | all | |
+| Corrected | 0 | 1 of 37 | 0 | 144 / 466 |
+| Corrected, filter known to 3 % only | 0 | 1 of 37 | 2 | 144 / 466 |
+| Corrected, little headroom | 12 | 4 of 25 | 10 | 17 / 40 |
+
+More input than in the table above: a receiver takes the centre frequency from the first burst of six and keeps it, so a burst may not have an offset of its own. With too little headroom the call is still understandable, not clean.
+
 - Bursts are easier than continuous sending: with the carrier off, the input can take any value and prepare the filter for the next burst.
-- **Open: the headroom.** How much input the FPGA takes before its filters is not known. The 24-bit link has room for 6 times the full scale of 16-bit sound (O).
+- **Open: the headroom, the weak point of this way.** 144 times is 43 dB, 466 times 53 dB, above an ordinary tone. How much input the FPGA takes before its filters is not known. The 24-bit link has room for 6 times the full scale of 16-bit sound (O).
 - The filter must be measured on the radio in question, to about 3 %.
 
 ### B. The D-STAR input, `DR_DVTX`
@@ -56,7 +67,7 @@ A handheld sends 27.5 ms, then is silent for 32.5 ms so that the other slot is f
   1. The CW keying in the FPGA (word `+0x600`, bit 16; O). Icom's rise times are 2, 4, 6 and 8 ms, and the fastest dots last 25 ms, about one burst. Open: does it also work in FM or DV mode?
   2. The drive voltage `DRIV`: filtered by 47 kΩ and 10 nF, so 0.5 ms (N). Open: how far down it takes the carrier.
   3. The DAC's enable pin `DATXE`, from the FPGA (ball K7, N). No known command.
-- DMR allows 1.5 ms for the rise and the fall (from memory of ETSI TS 102 361-1), a little less than CW's fastest.
+- DMR allows 1.5 ms for the rise and the fall (from memory of ETSI TS 102 361-1), a little less than CW's fastest. A real handheld: on for 29.0 ms at half amplitude, rise 0.3 ms, fall 0.4 ms (HackRF recording, August 2026).
 - The power control loop would see the carrier go every 60 ms; whether it overshoots on return is open.
 
 ## Patent
@@ -65,7 +76,8 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 
 ## Order of work
 
-1. **On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
+1. **Done. On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
+   Next to it, with a HackRF and a handheld: record a voice call of the handheld, then play ours to it at lowest power. That tests the waveform without the IC-9700.
 2. **Stock firmware, dummy load, lowest power, second receiver recording IQ:** (a) D-STAR: do long runs of equal bits keep their deviation? That decides between A and B. (b) CW at 48 WPM with 2 ms rise time: shape of the edges, and what is left of the carrier in the gaps.
 3. Own app, same set-up: response of path A, its headroom, the three ways to switch the carrier.
 4. Bursts into the dummy load, decoded by another DMR receiver.

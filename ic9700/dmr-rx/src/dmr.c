@@ -277,6 +277,9 @@ static void burst(struct dmr *d, uint32_t at, float frac, float mid, float step,
     struct dmr_slot *s = &d->slot[n];
     s->bursts++;
     s->last = d->time;
+#ifdef DMR_SEEN                                             /* a test program wants every burst: ../../dmr-tx/test/bursts.c */
+    DMR_SEEN(s, n, u, voice, follow);
+#endif
     if (voice) {
         s->state = DMR_VOICE;
         memcpy(s->sound, u, 108);

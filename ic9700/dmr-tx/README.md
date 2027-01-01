@@ -1,0 +1,36 @@
+# DMR voice, sending side: PC only so far
+
+Speech → speech encoder → DMR call → signal, checked with our own receiver ([dmr-rx](../dmr-rx/README.md)). **Nothing here transmits, and nothing here runs on the radio yet.** What the radio would need: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
+
+| File | |
+|---|---|
+| `src/tx.c`, `tx.h` | the call: link control, error correction, bursts, 4-level signal, edges of a burst. Plain C without allocation, meant to run on the radio later |
+| `test/run.sh` | builds and checks everything, 10 to 30 s |
+| `test/chain.c` | speech file in, call out: as the radio's IF, as frequency, as IQ |
+| `test/bursts.c` | takes a real recording, builds each of its bursts again and counts the bits that differ |
+| `test/fm_path.py` | sends the call through a model of the IC-9700's normal FM path, with correction |
+| `test/to_hackrf.py` | makes a file for `hackrf_transfer` from the IQ. Only the file |
+
+```sh
+MBELIB_NEO=~/src/mbelib-neo ic9700/dmr-tx/test/run.sh [SPEECH] [RECORDING.wav]
+```
+
+Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encoder), mbelib's tables as `dmr-rx/build.sh` fetches them, `ffmpeg`, numpy and scipy, and `espeak-ng` if you give no speech. Decoded speech goes to `scratch/dmr-tx`.
+
+## Results, 2027-01-01
+
+| Check | Result |
+|---|---|
+| Our bursts against a real repeater's | 658 of 658 the same, bit for bit: headers, terminators, idle, voice A to F with the link control in them. The speech bits themselves are copied. First superframe left out, its call isn't known yet |
+| Speech bits coded for the air | as mbelib-neo does it, 0 bits differ |
+| Call from a handheld, in direct mode, from a repeater | all received by `dmr-rx`, no bit to correct. Deviation 1.90 kHz and error 5 %, as for a real handheld |
+| Another decoder, independent of ours | repeater call: all link control right. Handheld call: only 14 of 27 found, one of them wrong; its clock drifts in the gaps. It doesn't know direct mode |
+| Length of a burst | 28.4 ms at half amplitude, edges 0.7 ms. A real handheld: 29.0 ms, rise 0.3 ms, fall 0.4 ms |
+| Speech, encoded and decoded | loudness over time correlates 0.99 (recorded voice) and 0.96 (espeak) with the original |
+| HackRF file, taken back down | the same bursts |
+
+Not checked: anything on the air, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
+
+## Licence
+
+This code: MIT. mbelib-neo is GPL-2.0-or-later, so a program linked with it (`chain`, or a later app) is GPL. Patents: see the notes; don't hand out built programs with the encoder.
