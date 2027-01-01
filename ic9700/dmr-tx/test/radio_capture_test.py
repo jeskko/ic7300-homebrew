@@ -10,9 +10,11 @@ import tempfile
 import threading
 import time
 import tty
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ADDRESS = 0x94                                                   # not the factory's A2, as on the radio this is for
 
 
 class Pretended:
@@ -88,33 +90,42 @@ class Pretended:
                 f, buf = buf.split(b"\xfd", 1)
                 self.log.append(f[4:])
                 os.write(self.fd, f + b"\xfd")                                       # the echo
+                if f[2] not in (0, ADDRESS):
+                    continue
                 if self.fault == "deaf" and self.tx and time.monotonic() - self.since > .5 and f[4:6] != b"\x1c\x00":
                     continue
-                os.write(self.fd, b"\xfe\xfe\x00\xa2\x00\x00\xfd\xfe\xfe\xe0\xa2" + self.answer(f[4:]) + b"\xfd")
+                os.write(self.fd, bytes([0xFE, 0xFE, 0, ADDRESS, 0, 0, 0xFD, 0xFE, 0xFE, 0xE0, ADDRESS]) + self.answer(f[4:]) + b"\xfd")
+
+
+CASES = (("only look", "", [], 0, False), ("address given", "", ["--address", "94"], 0, False), ("wrong address", "", ["--address", "a2"], 1, False), ("both", "", ["--transmit", "both"], 0, True), ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
+         ("repeater shift found while sending", "shift", ["--transmit", "dstar"], 1, True), ("repeater shift set", "duplex", ["--transmit", "dstar"], 1, False),
+         ("power can't be set", "power stuck", ["--transmit", "dstar"], 1, False), ("no HackRF", "no hackrf", ["--transmit", "cw"], 1, False),
+         ("radio stops answering", "deaf", ["--transmit", "dstar"], 1, True), ("stopped from outside", "", ["--transmit", "dstar", "--seconds", "8"], 1, True))
+
+
+def one(case, t, hack):
+    name, fault, args, code, sent = case
+    r = Pretended(fault)
+    env = dict(os.environ, **({"NO_HACKRF": "1"} if fault == "no hackrf" else {}))
+    p = subprocess.Popen([sys.executable, str(HERE / "radio_capture.py"), "--freq", "434400000", "--port", r.port, "--seconds", "2", "--out", str(Path(t, name)), "--hackrf", str(hack), *args],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+    if name.startswith("stopped"):
+        time.sleep(4)
+        p.send_signal(signal.SIGTERM)
+    out = p.communicate(timeout=60)[0]
+    good = (p.returncode != 0) == code and not r.tx and (r.longest > 0) == sent and r.longest < 4 and (r.now() == r.first or fault == "power stuck")
+    print(f"{'ok   ' if good else 'FAIL '} {name}: exit {p.returncode}, sent {r.longest:.1f} s, off {not r.tx}, settings back {r.now() == r.first}; {out.strip().splitlines()[-1][:110]}")
+    return good
 
 
 def main():
-    bad = 0
     with tempfile.TemporaryDirectory() as t:
         hack = Path(t, "hackrf")
         hack.write_text("#!/bin/sh\n[ -n \"$NO_HACKRF\" ] && exit 1\nhead -c 1000 /dev/zero >\"$2\"; exec sleep 3.5\n")
         hack.chmod(0o755)
-        for name, fault, args, code, sent in (("only look", "", [], 0, False), ("both", "", ["--transmit", "both"], 0, True), ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
-                                              ("repeater shift found while sending", "shift", ["--transmit", "dstar"], 1, True), ("repeater shift set", "duplex", ["--transmit", "dstar"], 1, False),
-                                              ("power can't be set", "power stuck", ["--transmit", "dstar"], 1, False), ("no HackRF", "no hackrf", ["--transmit", "cw"], 1, False),
-                                              ("radio stops answering", "deaf", ["--transmit", "dstar"], 1, True), ("stopped from outside", "", ["--transmit", "dstar", "--seconds", "8"], 1, True)):
-            r = Pretended(fault)
-            env = dict(os.environ, **({"NO_HACKRF": "1"} if fault == "no hackrf" else {}))
-            p = subprocess.Popen([sys.executable, str(HERE / "radio_capture.py"), "--freq", "434400000", "--port", r.port, "--seconds", "2", "--out", t, "--hackrf", str(hack), *args],
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
-            if name.startswith("stopped"):
-                time.sleep(4)
-                p.send_signal(signal.SIGTERM)
-            out = p.communicate(timeout=60)[0]
-            good = (p.returncode != 0) == code and not r.tx and (r.longest > 0) == sent and r.longest < 4 and (r.now() == r.first or fault == "power stuck")
-            bad += not good
-            print(f"{'ok   ' if good else 'FAIL '} {name}: exit {p.returncode}, sent {r.longest:.1f} s, off {not r.tx}, settings back {r.now() == r.first}; {out.strip().splitlines()[-1][:110]}")
-    sys.exit(bad)
+        with ThreadPoolExecutor(len(CASES)) as pool:                                 # they mostly wait
+            good = list(pool.map(lambda c: one(c, t, hack), CASES))
+    sys.exit(good.count(False))
 
 
 if __name__ == "__main__":

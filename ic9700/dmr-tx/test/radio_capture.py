@@ -33,6 +33,20 @@ class Radio:
         self.address = address
         self.s.open()
         self.s.reset_input_buffer()
+        if address is None:
+            self.address = self.find()
+
+    def find(self):
+        """The CI-V address is a setting (A2 from the factory): ask everybody for the model, take the sender's address."""
+        for _ in range(3):
+            self.s.write(b"\xfe\xfe\x00\xe0\x19\x00\xfd")
+            end, buf = time.monotonic() + .6, b""
+            while time.monotonic() < end:
+                buf += self.s.read(64)
+                at = buf.find(b"\xfe\xfe\xe0")
+                if at >= 0 and buf[at + 4:at + 8] == b"\x19\x00\xa2\xfd":
+                    return buf[at + 3]
+        raise TimeoutError("no IC-9700 answers on this port")
 
     def ask(self, command, tries=3):
         """Send a command; -> what follows the command in the answer, b"" for a plain OK."""
@@ -151,7 +165,7 @@ def one(r, a, kind):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--freq", type=int, required=True), p.add_argument("--transmit", choices=["dstar", "cw", "both"])
-    p.add_argument("--port"), p.add_argument("--baud", type=int, default=115200), p.add_argument("--address", type=lambda v: int(v, 16), default=0xA2)
+    p.add_argument("--port"), p.add_argument("--baud", type=int, default=115200), p.add_argument("--address", type=lambda v: int(v, 16), help="CI-V address in hex; found by itself when left out")
     p.add_argument("--seconds", type=float, default=10), p.add_argument("--out", type=Path, default=Path("scratch/dmr-tx/radio"))
     p.add_argument("--lna", type=int, default=16), p.add_argument("--vga", type=int, default=16), p.add_argument("--hackrf", default="hackrf_transfer")
     a = p.parse_args()
@@ -167,7 +181,7 @@ def main():
     if r.ask(b"\x19\x00") != b"\xa2":
         sys.exit("this is not an IC-9700")
     old = state(r)
-    print("the radio now:", {k: v.hex(" ") if isinstance(v, bytes) else v for k, v in old.items()})
+    print(f"the radio now (CI-V address {r.address:02X}):", {k: v.hex(" ") if isinstance(v, bytes) else v for k, v in old.items()})
     if r.ask(b"\x1c\x00") != b"\x00":
         sys.exit("the radio is transmitting already")
     if old["duplex"] not in (b"\x00", b"\x10"):
