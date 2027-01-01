@@ -49,7 +49,7 @@ Hold QUICK for a second and choose DMR RX; choose it again to stop. Mode FM, fil
 | PC, recording of 20 s | all 43 embedded messages and 3 headers right, symbol error 0.10; no sync in 2 minutes of noise |
 | Voice, PC | 780 frames, no bit to correct. Close to what [mbelib-neo](https://github.com/arancormonk/mbelib-neo) makes of the same frames (loudness over time: correlation 0.97). With strong noise added, 338 bits corrected in 675 frames and one frame repeated |
 | Emulator, same recording | the same call; no sample lost; speech to the speaker's queue without a gap, the same as on the PC; speaker given back at the end of a call and when the app stops; 16 % of the emulated CPU for two receivers and the voice. A real Cortex-A9 needs more time per instruction than the emulator counts |
-| Way back | firmware on side B, stock on side A, POWER held at switch-on: back in stock, side A untouched. In the emulator only |
+| Way back | POWER held at switch-on: back in stock, and it stays so after a power cut. Same with the app on side B and stock on A, and the other way round; boot loader and both sides unchanged. In the emulator only |
 
 ## On a radio: what is known and what is not
 
@@ -58,6 +58,8 @@ Hold QUICK for a second and choose DMR RX; choose it again to stop. Mode FM, fil
 - ic_cfw_apps has been written to one real IC-9700, by its author, from a build slightly different from the public one.
 - **Write it from stock 1.50**, never from the modified side: the update overwrites the side that is not running. Don't use the build options that change the boot loader; `build.sh` doesn't.
 - **Back to stock:** switch off, switch on with POWER held until about 3 s after the screen appears. Leave the SD card in: without one the switch is made, but the radio restarts only after up to a minute (cutting its DC power then does the same). Its author has not tried this on a real IC-9700. The pin is right: P1_5 is `PWRK` in the schematic.
+- It doesn't matter which side stock is on when you install: the way back works in both directions.
+- The boot loader in the built firmware is the same as in stock 1.50, so the update should leave it alone.
 - If the modified side doesn't reach the main screen, there is no known way back without opening the radio.
 
 The app has no permission to transmit, tune or change settings. The framework around it can transmit for other apps, so build it with this app alone, as `build.sh` does.

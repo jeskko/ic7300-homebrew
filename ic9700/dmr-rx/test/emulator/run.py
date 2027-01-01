@@ -284,16 +284,21 @@ def screen():
     check("and on again", app(r, "on") == 1 and view(r)["sync0"] > 0)
 
 
-def ours_on_side_b(card):
-    """Stock on side A, ours on side B, as an update from stock leaves them; then switched off, and POWER held at switch-on."""
+SIDE = {"A": (0x10000, 0x800000), "B": (0x800000, 0xFF0000)}
+MARK = 0xFF0000                                         # the firmware's version text here: B starts; erased: A
+
+
+def ours_on(side, card):
+    """Ours on one side and stock on the other, as an update from stock leaves them; then switched off, and POWER held at switch-on."""
     flash, mod = bytearray(STOCK.read_bytes()), (OUT / "flash_a.bin").read_bytes()
-    flash[0x800000:0xFF0000] = mod[0x10000:0x800000]
-    flash[0xFF0000:0xFF0010] = flash[0x4F00:0x4F10]
+    stock = bytes(flash[slice(*SIDE["A"])])
+    flash[slice(*SIDE["A"])], flash[slice(*SIDE["B"])] = (mod[slice(*SIDE["A"])], stock) if side == "A" else (stock, mod[slice(*SIDE["A"])])
+    flash[MARK:MARK + 16] = flash[0x4F00:0x4F10] if side == "B" else b"\xff" * 16
     r = radio.open(bytes(flash), "ic9700", eeprom=str(EEPROM), sd=card)
     r.power_on()
     r.run(3_000_000_000)
     r.run_for(2)
-    check("side B starts: ours", runs(r) == "ours, side B")
+    check(f"side {side} starts: ours", runs(r) == f"ours, side {side}")
     r.power(True)
     r.run_for(2.5)
     r.power(False)
@@ -313,27 +318,49 @@ def runs(r):
 
 
 def untouched(r, flash):
-    return bytes(r.m.uc.mem_read(0x18010000, 0x7F0000)) == bytes(flash[0x10000:0x800000])
+    """The boot loader and both sides"""
+    return bytes(r.m.uc.mem_read(0x18000000, MARK)) == bytes(flash[:MARK])
 
 
-def sides():
-    sd = T / "card_sides.img"
+def back(ours, stock):
+    sd = T / f"card_sides_{ours}.img"
     subprocess.run(["cp", "--sparse=always", str(CARD), str(sd)], check=True)
-    r, flash = ours_on_side_b(str(sd))
+    r, flash = ours_on(ours, str(sd))
     r.run(3_000_000_000)
-    check("POWER held at switch-on: restarted by itself, stock from side A", runs(r) == "stock, side A" and not r.is_off())
-    check("side A was not touched", untouched(r, flash))
-
-
-def sides_nocard():
-    """Without a card the restart waits up to a minute for a place to write its log; the switch itself is made at once."""
-    r, flash = ours_on_side_b(None)
-    check("no card: switched, not restarted yet", bytes(r.m.uc.mem_read(0x18FF0000, 16)) == b"\xff" * 16 and runs(r) == "ours, side B")
-    check("side A was not touched", untouched(r, flash))
+    check(f"POWER held at switch-on: restarted by itself, stock from side {stock}", runs(r) == f"stock, side {stock}" and not r.is_off())
+    check("boot loader and both sides not touched", untouched(r, flash))
     r = radio.open(r.flash_image(), "ic9700", eeprom=str(EEPROM))
     r.power_on()
     r.run(3_000_000_000)
-    check("power cut and back: stock from side A", runs(r) == "stock, side A" and not r.is_off())
+    check("power cut and back: still stock", runs(r) == f"stock, side {stock}" and not r.is_off())
+
+
+def back_nocard(ours, stock):
+    """Without a card the restart waits up to a minute for a place to write its log; the switch itself is made at once."""
+    r, flash = ours_on(ours, None)
+    mark = flash[0x4F00:0x4F10] if stock == "B" else b"\xff" * 16
+    check("no card: switched, not restarted yet", bytes(r.m.uc.mem_read(0x18000000 + MARK, 16)) == bytes(mark) and runs(r) == f"ours, side {ours}")
+    check("boot loader and both sides not touched", untouched(r, flash))
+    r = radio.open(r.flash_image(), "ic9700", eeprom=str(EEPROM))
+    r.power_on()
+    r.run(3_000_000_000)
+    check(f"power cut and back: stock from side {stock}", runs(r) == f"stock, side {stock}" and not r.is_off())
+
+
+def sides():
+    back("B", "A")
+
+
+def sides_nocard():
+    back_nocard("B", "A")
+
+
+def sides_reversed():
+    back("A", "B")
+
+
+def sides_reversed_nocard():
+    back_nocard("A", "B")
 
 
 def nocard():

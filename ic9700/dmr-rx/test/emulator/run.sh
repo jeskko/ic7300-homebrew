@@ -1,6 +1,7 @@
 #!/bin/bash
 # Run the built app in JJ1BBY's ic705-emulator, on Linux, fed with an IF recording. After ../../build.sh.
 #   run.sh RECORDING.wav [WORK]        48 kHz, two channels (MAIN, SUB), from the radio's USB output set to IF
+# SCENARIOS="sides voice" before the command runs only these.
 # The first run makes a Python environment, a patched Unicorn and a first boot's EEPROM in WORK (about a minute).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../../.." && pwd)
@@ -22,10 +23,14 @@ cd "$emu"
 gcc -O2 -I "$work/mbelib" -o "$t/dmr" "$here/../host.c" "$here"/../../src/{dmr,voice}.c -lm; VOICE=$t/voice_ "$t/dmr" "$wav" >"$t/host.log"      # to compare with
 py prepare
 fail=0
-for s in sides_nocard voice sides record screen receive swapped nocard; do             # the longest first, four at a time
+all=(${SCENARIOS:-sides_nocard sides_reversed_nocard voice sides sides_reversed record screen receive swapped nocard})     # the longest first, four at a time
+for s in "${all[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || fail=1; done
     py $s >"$t/$s.log" 2>&1 &
 done
 while [ -n "$(jobs -rp)" ]; do wait -n || fail=1; done
-for s in receive swapped voice record screen sides sides_nocard nocard; do echo "== $s"; tail -n 12 "$t/$s.log"; done
-! grep -q "^WRONG\|^Traceback" "$t"/{receive,swapped,voice,record,screen,sides,sides_nocard,nocard}.log && [ $fail = 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }
+for s in "${all[@]}"; do
+    echo "== $s"; tail -n 12 "$t/$s.log"
+    if grep -q "^WRONG\|^Traceback" "$t/$s.log" || ! grep -q "^ok" "$t/$s.log"; then fail=1; fi
+done
+[ $fail = 0 ] && echo "all passed" || { echo "FAILED"; exit 1; }
