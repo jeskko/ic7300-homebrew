@@ -1,6 +1,6 @@
-# DMR voice, sending side: PC only so far
+# DMR voice, sending side: works from a PC and a HackRF
 
-Speech → speech encoder → DMR call → signal, checked with our own receiver ([dmr-rx](../dmr-rx/README.md)). **Nothing here transmits, and nothing here runs on the radio yet.** What the radio would need: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
+Speech → speech encoder → DMR call → signal, checked with our own receiver ([dmr-rx](../dmr-rx/README.md)). **A real handheld received a call made with this, sent by a HackRF. Nothing here runs on the IC-9700 yet**, and nothing here transmits by itself. What the radio would need: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
 
 | File | |
 |---|---|
@@ -29,8 +29,9 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 | Length of a burst | 28.4 ms at half amplitude, edges 0.7 ms. A real handheld: 29.0 ms, rise 0.3 ms, fall 0.4 ms |
 | Speech, encoded and decoded | loudness over time correlates 0.99 (recorded voice) and 0.96 (espeak) with the original |
 | HackRF file, taken back down | the same bursts |
+| **On the air** | 434.400 MHz, private call of 17 s from a HackRF at its lowest gain: the handheld played it to the end, speech clear (computer voice, one call, one handheld) |
 
-Not checked: our voice call on the air, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
+Not checked: group calls and other handhelds on the air, a repeater, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
 
 ## Licence
 

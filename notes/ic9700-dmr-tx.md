@@ -1,6 +1,6 @@
 # IC-9700: could it transmit DMR voice?
 
-Desk study and PC chain, 2027-01-01. Nothing was transmitted with the IC-9700. A HackRF sent a DMR text message, made by another program with the same kind of signal, and a handheld showed it. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
+Desk study and PC chain, 2027-01-01. Nothing was transmitted with the IC-9700. **A HackRF sent our voice call to a real handheld: received to the end, speech clear.** So the signal and the speech encoder are right; what is left is getting them out of this radio. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
 
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
@@ -10,7 +10,7 @@ S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I
 | Piece | State |
 |---|---|
 | Microphone samples at the main CPU | there: `DX_MIC`, SSIF4 (O) |
-| Speech encoder (AMBE+2) | exists: [mbelib-neo](https://github.com/arancormonk/mbelib-neo) has one since October 2026, GPL, "on-air interoperability has not been verified". Load on the radio's CPU not known |
+| Speech encoder (AMBE+2) | exists: [mbelib-neo](https://github.com/arancormonk/mbelib-neo) has one since October 2026, GPL. A handheld plays its speech clearly (2027-01-01). Load on the radio's CPU not known |
 | Call set-up, error correction, framing, waveform | **done on the PC**: [ic9700/dmr-tx](../ic9700/dmr-tx/README.md). 658 of 658 bursts the same as a real repeater's, a real handheld's voice calls built the same way, all received by our receiver |
 | Into the modulator | two ways, below |
 | Time slots | possible in principle, below |
@@ -77,7 +77,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 ## Order of work
 
 1. **Done. On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
-   Next to it, with a HackRF and a handheld: play our call to the handheld at lowest power (a real handheld's voice calls are already compared, from an old recording). That tests the waveform without the IC-9700.
+   Also done: sent by a HackRF at its lowest gain, received by a handheld.
 2. **Stock firmware, dummy load, lowest power, second receiver recording IQ:** (a) D-STAR: do long runs of equal bits keep their deviation? That decides between A and B. (b) CW at 48 WPM with 2 ms rise time: shape of the edges, and what is left of the carrier in the gaps.
 3. Own app, same set-up: response of path A, its headroom, the three ways to switch the carrier.
 4. Bursts into the dummy load, decoded by another DMR receiver.
