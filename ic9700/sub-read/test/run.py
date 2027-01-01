@@ -162,6 +162,33 @@ def stop():
     intact(r, n)
 
 
+def log(r):
+    """the record CHECK wrote last"""
+    img = open_image(str(r.sd))
+    fs = Fat32.open(img)
+    n = r.app("log_no")
+    d = fs.read_file(f"IC-9700/SUBLOG{n}.TXT").decode("latin1") if n else ""
+    print("     " + d.replace("\r\n", "\n     "))
+    check(f"SUBLOG{n}.TXT written, {len(d)} characters", d.startswith("SUB READ") and "RESULT" in d)
+    return d
+
+
+def ways():
+    """a program that doesn't take FB 02 FE while it runs: the loader is reached after a reset, and READ goes that way at once"""
+    r = start()
+
+    def deaf(i, b):                                      # the chip gets FB 03 FE until its first reset
+        return 3 if b == 2 and bytes(r.link.part[-1:]) == b"\xfb" and not r.link.resets else b
+    r.link.garble = deaf
+    r.tap(CHECK)
+    check(f"CHECK: {r.done(20) and r.result()}, {r.lines()}", r.result() == "checked" and r.app("way") == 1, True)
+    d = log(r)
+    check("the program's report is in it, and that it still runs", "REPORT FC" in d and "STILL RUNS" in d)
+    read(r)
+    image(r)
+    intact(r, len(r.link.resets) // 2)
+
+
 def other():
     """a loader that isn't the known one: it greets otherwise, or not at all. And the sub CPU's answer to the length is wrong"""
     r = start()
@@ -169,13 +196,15 @@ def other():
     for name, change, why in (("another greeting", lambda n, b: b ^ 0x11 if b == 0x55 else b, "no loader"), ("another length", lambda n, b: b ^ 1 if b == 0xFF else b, "other answer")):
         r.link.reply = change
         r.tap(CHECK)
-        r.done()
+        r.done(25)
         r.link.reply = None
         check(f"{name}: {r.result()}, {r.lines()}", r.result() == why and r.app("checked") == 0)
+        r.shot(name.replace(" ", "_"))
+        log(r)
         r.tap(READ)
         check("READ isn't offered", r.app("sure") == 0 and r.app("order") == 0)
     checked(r)
-    intact(r, 3)
+    intact(r, len(r.link.resets) // 2)
 
 
 def broken():

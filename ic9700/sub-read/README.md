@@ -2,7 +2,7 @@
 
 Japanese update files carry no program for the sub CPU (IC311, an STM32F030C6), so the only copy of `2.10-J00` is in the radio. This app reads it out through the chip's own boot loader. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps).
 
-⚠ **Not yet run on a radio.** In the emulator it reads the real E program (`2.10-E00`) byte for byte. Nobody has seen the J chip's loader: that it is the same is likely, not proven.
+⚠ **Doesn't work on a real radio yet.** 2027-01-01, J 1.50: CHECK of 0.1.0 ended with NO LOADER ANSWERED. Why isn't known; 0.2.0 tries four ways to the loader and writes down what it sees. READ hasn't been run. In the emulator it reads the real E program (`2.10-E00`) byte for byte. Nobody has seen the J chip's loader: that it is the same is likely, not proven.
 
 ## How it works
 
@@ -32,11 +32,24 @@ For the card: `scratch/dmr-rx/card-subread/IC-9700/MODS/`, as [TX TEST](../tx-te
 
 ## Use
 
-1. QUICK held, SUB READ. Press **CHECK**: only the loader's greeting, then a reset. `LOADER ANSWERS AS EXPECTED` is what we want. Anything else: stop here.
+1. QUICK held, SUB READ. Press **CHECK**: only the loader's greeting, then a reset. `LOADER ANSWERS AS EXPECTED` is what we want. Anything else: stop here. Each CHECK writes `IC-9700/SUBLOG1.TXT` (then 2, 3 …), see below.
 2. Press **READ**, and again at `SURE?`. Our program is sent, then about 11 s of waiting, then two readings. They must be the same and their checksum right, else it reads up to three times more.
 3. `DONE: FILE SUBCPU1`. Switch the radio off and on.
 
 The card then has `IC-9700/SUBCPU1.BIN` (32,768 bytes, the flash from 0x08000000) and `SUBCPU1.TXT` (versions, chip, option bytes, checksums). STOP, or closing the app, ends it at any moment with a reset of the chip. **The file is Icom's program: don't publish it.**
+
+### What CHECK writes down
+
+It tries these ways one after the other, until the loader answers its name (`ICOM3913S`) with 55. `NO LOADER ANSWERED` takes about 5 s, and the screen then shows the last answer to each, `--` for none:
+
+| | |
+|---|---|
+| A | the program as it runs: its report is asked for, then `FB 02 FE`, the order to enter the loader. What 0.1.0 did, apart from the report |
+| B | reset, `FB 02 FE` while the program still sleeps |
+| C | reset, `FB 01 FE` to wake it, its first report, then `FB 02 FE` |
+| D | reset and no order at all |
+
+In the file, every line starts with the time in ms and two levels: R/r = the sub CPU is ready or not, O/o = it has nothing to say or something. `REPORT` is what the running program sent; `NAME 09 -> 55` = nine letters taken, answer 55. READ then goes the way that worked.
 
 ## Checked in the emulator, 2027-01-01
 
@@ -49,6 +62,7 @@ Icom's J 1.50 main program and its real link routines, against the real E sub CP
 | away | one wrong byte in the first reading: a third one is taken |
 | stop | STOP while sending and while waiting, app closed while reading |
 | other | a loader that greets otherwise or answers the length wrongly: reset, READ not offered |
+| ways | the record of a good CHECK, and a running program that is deaf to `FB 02 FE`: way B reaches the loader, and READ goes that way at once |
 | broken | a byte lost, a bit wrong on the way in: our program doesn't start, no erase |
 | onair | the radio transmits: refused; starts to transmit: chip reset at once |
 | card | no room for a file: no byte to the loader |

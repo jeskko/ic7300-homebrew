@@ -43,8 +43,9 @@ enum { IDLE, CHECKING, WORKING, SAVING, DONE };
 static volatile uint32_t on, state, result, order, sure, checked, give_up;     /* order: 1 = CHECK, 2 = the second button, given by the finger */
 static volatile uint32_t step, at, awake;
 static uint32_t started, shown, epoch, touching, sure_since;
-static uint32_t was_on[5];
-static const uint8_t irqs[5] = {235, 236, 233, 234, 56};         /* as the stock updater */
+#define IRQS 6u
+static uint32_t was_on[IRQS];
+static const uint8_t irqs[IRQS] = {235, 236, 233, 234, 56, 159};         /* as the stock updater */
 
 /* ---- the link, in the worker ---- */
 
@@ -68,7 +69,7 @@ static int take_link(void)
             BUSY = OURS;
         unlock(f);
         if (free) {
-            for (uint32_t k = 0; k < 5u; k++) {
+            for (uint32_t k = 0; k < IRQS; k++) {
                 was_on[k] = GIC_ENABLED(irqs[k]);
                 irq_off(irqs[k]);
             }
@@ -108,7 +109,7 @@ static void give_link(void)
     awake = (uint32_t)wake_sub();
     for (uint32_t i = 0; i < 19u; i++)           /* stock sends all its settings again */
         SENT_LAST[i] = (uint8_t)~WANTED[i];
-    for (uint32_t k = 0; k < 5u; k++)
+    for (uint32_t k = 0; k < IRQS; k++)
         if (was_on[k])
             irq_on(irqs[k]);
     BUSY = 0;

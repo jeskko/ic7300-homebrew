@@ -14,7 +14,7 @@ cd "$work/ic705-emulator"
 have=$(cat "$work"/ic_cfw_apps/work/out/dmr/{flash_a.bin,MODS/DMRRX.ICM} "$work"/card-subread/IC-9700/MODS/* "$t/eeprom.bin" | sha256sum)
 if [ -f "$u/main.snap" ] && [ "$have" = "$(cat "$u/prepared" 2>/dev/null)" ]; then echo "same program and apps as last time: no new boot"
 else rm -f "$u/prepared"; py prepare; echo "$have" >"$u/prepared"; fi
-fail=0; read -ra all <<<"${SCENARIOS:-whole quick away stop other broken onair card}"
+fail=0; read -ra all <<<"${SCENARIOS:-whole quick away stop other broken onair card ways}"
 for s in "${all[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || fail=1; done
     py "$s" >"$u/$s.log" 2>&1 &

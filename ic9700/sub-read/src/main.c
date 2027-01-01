@@ -19,6 +19,7 @@
 #include "stub.h"
 
 #define APP_NAME    "subread"
+#define VERSION     "0.2.0"
 #define SECOND      "READ"
 #define FLASH       32768u
 #define INFO        32u
@@ -29,36 +30,163 @@
 #define STACK_FROM  0x20000810u                  /* from here up every word is the stub's address */
 #define OWN_COUNTER 0x802u                       /* the loader's counter for the scrambling lies here, in the way */
 #define PASSES      5u
+#define WAYS        4u
+#define NOTHING     1u                           /* in ways[] */
+#define SEEN        6000u
 
 enum {                                           /* why it ended */
     FINE, CHECKED, STOPPED, NO_MEMORY, NO_CARD, TRANSMITS, LINK_BUSY, NO_LOADER, OTHER_ANSWER, NOT_SENT, NO_STUB, LOST, DIFFERS, NOT_SAVED
 };
 
-static volatile uint32_t pass, crc_ok, file_no;
+static volatile uint32_t pass, crc_ok, file_no, way, log_no;
 static uint8_t *room, *image, *again;            /* again: one pass's record; image: the one before */
 
 #include "sublink.h"
 
 /* ---- the loader ---- */
 
-static uint32_t greet(void)
+/* What CHECK sees, for the card: on a real radio this is the only way to know. */
+static char *seen;
+static uint32_t seen_n, seen_from;
+static volatile uint8_t ways[WAYS];              /* what each way in gave: the byte, NOTHING, or 0 = not tried */
+
+static void tell(const char *w)
+{
+    while (*w && seen_n < SEEN - 1u)
+        seen[seen_n++] = *w++;
+    seen[seen_n] = 0;
+}
+
+static void tell_hex(uint32_t b)
+{
+    const char w[4] = {' ', "0123456789ABCDEF"[b >> 4 & 15u], "0123456789ABCDEF"[b & 15u], 0};
+    tell(w);
+}
+
+static void tell_time(void)                      /* a new line, with ms since the start */
+{
+    char w[16];
+    tell("\r\n");
+    num(w, (QUARTERS - seen_from) / 4u);
+    tell(w);
+    tell(PORT0_IN & 0x20u ? " R" : " r");        /* ready, and "I have something": small = low */
+    tell(PORT5_IN & 0x10u ? "O " : "o ");
+}
+
+/* A whole report of the running program, as stock takes it: one window, the clock runs until its FE */
+static uint32_t report(uint32_t ms)              /* bytes read, 0 = it has nothing to say */
+{
+    for (uint32_t i = 0; PORT5_IN & 0x10u; i++) {
+        if (i >= ms || quit())
+            return 0;
+        ic_sleep_ms(1);
+    }
+    uint8_t b[72];
+    uint32_t n = 0, wait = 0;
+    pins(0);
+    while (FDR & 0x1Fu)
+        (void)RDR;
+    FSR = (uint16_t)(FSR & ~0x93u);
+    LOW(SEND_NOW);
+    spin(50);
+    const uint32_t f = lock();
+    SCR = 0x10u;
+    while (n < sizeof b && ++wait < 20000u)
+        if (FDR & 0x1Fu) {
+            b[n] = RDR;
+            if (b[n++] == 0xFEu)
+                break;
+        }
+    SCR = 0;
+    unlock(f);
+    while (FDR & 0x1Fu)
+        (void)RDR;
+    FSR = (uint16_t)(FSR & ~0x93u);
+    LSR = (uint16_t)(LSR & ~1u);
+    HIGH(SEND_NOW);
+    tell_time();
+    tell("REPORT");
+    for (uint32_t i = 0; i < n; i++)
+        tell_hex(b[i]);
+    ic_sleep_ms(5);
+    return n;
+}
+
+static uint32_t ask_report(void)                 /* stock's own request for all of it. Only the program knows it */
+{
+    const uint8_t all[4] = {0xFC, 6, (uint8_t)(WANTED[6] | 0x20u), 0xFE};
+    const uint32_t no = send_block(all, 4);
+    tell_time();
+    tell(no ? "ASKED, NOT TAKEN" : "ASKED");
+    return no ? 0 : report(300);
+}
+
+/* Four ways to the loader: 0 the program as it runs; 1 after a reset, while it still sleeps; 2 after a reset and its first report;
+ * 3 after a reset without a word, should the loader itself wait a moment. Then its greeting, a few times. 1 = it said 0x55.
+ * "ICOM3913S" again and again is harmless to a loader that is already past it: read as a header it announces 20,301 bytes. */
+static int way_in(uint32_t how)
 {
     static const uint8_t enter[3] = {0xFB, 2, 0xFE};
+    tell_time();
+    tell("WAY");
+    tell_hex(how);
+    ways[how] = NOTHING;
+    if (how == 0)
+        (void)ask_report();                      /* can we read at all? */
+    else
+        reset_sub();
+    if (how == 1u)
+        ic_sleep_ms(50);
+    if (how == 2u) {
+        tell(wake_sub() ? " WOKEN" : " NOT WOKEN");
+        (void)report(1500);
+        ic_sleep_ms(100);
+    }
+    if (how < 3u) {
+        const uint32_t no = send_block(enter, 3);
+        tell_time();
+        tell(no ? "FB 02 FE NOT TAKEN" : "FB 02 FE");
+    }
+    for (uint32_t i = 0; i < 4u && !quit(); i++) {
+        ic_sleep_ms(i ? 50 : 20);
+        tell_time();
+        uint32_t k = 0;
+        while (k < 9u && !put_byte((uint8_t)"ICOM3913S"[k]))
+            k++;
+        tell("NAME");
+        tell_hex(k);
+        const int b = get_byte(200);
+        tell(" ->");
+        if (b < 0) {
+            tell(" -");
+            continue;
+        }
+        tell_hex((uint32_t)b);
+        ways[how] = (uint8_t)b;
+        if (b == 0x55)
+            return 1;
+    }
+    tell_time();
+    tell(ask_report() ? " PROGRAM STILL RUNS" : " NO REPORT");
+    return 0;
+}
+
+static uint32_t greet(void)
+{
     step = 0;
-    if (send_block(enter, 3))
-        return NOT_SENT;
-    int b = -1;
-    for (uint32_t i = 0; i < 20u && b != 0x55; i++) {
-        ic_sleep_ms(20);
+    uint32_t in = 0;
+    for (uint32_t k = 0; k < WAYS && !in; k++) { /* the way that worked last time first */
+        const uint32_t how = k == 0 ? way : k <= way ? k - 1u : k;
         if (quit())
             return STOPPED;
-        for (uint32_t k = 0; k < 9u; k++)
-            if (put_byte((uint8_t)"ICOM3913S"[k]))
-                break;
-        b = get_byte(50);
+        if (on_air())
+            return TRANSMITS;
+        in = (uint32_t)way_in(how);
+        if (in)
+            way = how;
     }
-    if (b != 0x55)
-        return NO_LOADER;
+    if (!in)
+        return quit() ? STOPPED : NO_LOADER;
     uint32_t r;
     if ((r = say((const uint8_t *)"\0", 1, 0)))
         return r;
@@ -174,8 +302,36 @@ static char *text(char *p, const volatile char *s, uint32_t n)
 static int new_file(const char *kind, uint32_t n)
 {
     char name[40];
-    add(num(add(name, "C:\\IC-705\\SUBCPU"), n), kind);          /* IC-9700 on the card: the SDK changes the folder */
+    add(num(add(name, *kind == '.' ? "C:\\IC-705\\SUBCPU" : "C:\\IC-705\\SUBLOG"), n), *kind == '.' ? kind : ".TXT");          /* IC-9700 on the card: the SDK changes the folder */
     return ic_file_open(name, 1);
+}
+
+static void settle(void)                         /* stock writes the folder's entries a little later */
+{
+    for (uint32_t i = 0; i < 40u && !ic_module_stopping(); i++)
+        ic_sleep_ms(50);
+}
+
+static void save_seen(uint32_t r)
+{
+    char w[24];
+    num(add(w, "\r\nRESULT "), r);
+    tell(w);
+    num(add(w, " STEP "), step);
+    tell(w);
+    tell("\r\n");
+    int f = -1;
+    for (log_no = 1; log_no < 100u && f < 0; log_no++)
+        f = new_file("LOG", log_no);
+    log_no--;
+    if (f < 0) {
+        log_no = 0;
+        return;
+    }
+    if (ic_file_write(f, seen, seen_n) != (int)seen_n)
+        log_no = 0;
+    ic_file_close(f);
+    settle();
 }
 
 static int save(int bin, int txt)                /* 1 = both written */
@@ -206,9 +362,20 @@ static uint32_t work(uint32_t what)
 {
     int bin = -1, txt = -1;
     uint32_t r;
-    pass = 0;
+    pass = log_no = 0;
+    memset((void *)ways, 0, sizeof ways);
     if (on_air())
         return TRANSMITS;
+    if (!seen && !(seen = ic_alloc(SEEN)))
+        return NO_MEMORY;
+    seen_n = 0;
+    seen_from = QUARTERS;
+    tell("SUB READ " VERSION ", SUB CPU ");
+    char w[20];
+    text(w, SUB_VERSION, 8);
+    tell(w);
+    text(add(w, ", "), LDR_VERSION, 8);
+    tell(w);
     if (what == 2u) {                            /* all that can fail without the sub CPU comes first */
         if (!room && !(room = ic_alloc(2u * RECORD)))
             return NO_MEMORY;
@@ -237,15 +404,16 @@ static uint32_t work(uint32_t what)
         }
         give_link();
     }
-    if (what == 1u)
-        return r ? r : CHECKED;
     state = SAVING;
+    if (what == 1u) {
+        save_seen(r);
+        return r ? r : CHECKED;
+    }
     if (!r && !save(bin, txt))
         r = NOT_SAVED;
     ic_file_close(bin);
     ic_file_close(txt);
-    for (uint32_t i = 0; i < 40u && !ic_module_stopping(); i++)  /* stock writes the folder's entries a little later */
-        ic_sleep_ms(50);
+    settle();
     return r;
 }
 
@@ -267,13 +435,23 @@ NOFPU static void draw(void)
     b[0] = 0;
     if (s == WORKING || (s == DONE && at))
         add(num(add(num(add(b, pass ? "PASS " : "PART "), pass ? pass : 1u), "  BYTE "), at), "");
+    else if (s == DONE && log_no)
+        add(num(add(b, "WROTE SUBLOG"), log_no), ".TXT");
     else if (bad && step)
         num(add(b, "STEP "), step);
     line(2, b, IC_COL_TEXT);
     b[0] = 0;
+    if (s == DONE && bad && ways[0]) {           /* what each way in gave */
+        p = b;
+        for (uint32_t i = 0; i < WAYS && ways[i]; i++) {
+            const uint32_t v = ways[i];
+            const char w[6] = {(char)('A' + i), ':', v == NOTHING ? '-' : "0123456789ABCDEF"[v >> 4], v == NOTHING ? '-' : "0123456789ABCDEF"[v & 15u], ' ', 0};
+            p = add(p, w);
+        }
+    }
     if (s == DONE && r == FINE)
         hex(add(b, "CHECKED TWICE, CRC "), word(image + INFO + FLASH));
     line(3, b, IC_COL_TEXT);
-    line(4, s != DONE || r == NO_MEMORY || r == NO_CARD ? "" : !awake ? "SUB CPU SILENT: OFF AND ON" : r == TRANSMITS || r == LINK_BUSY ? "" : r == CHECKED ? "NEXT: READ" : "NOW SWITCH OFF AND ON", awake ? IC_COL_TEXT : IC_COL_WARN);
+    line(4, s != DONE || r == NO_MEMORY || r == NO_CARD ? "" : !awake ? "SUB CPU SILENT: OFF AND ON" : r == TRANSMITS || r == LINK_BUSY ? "" : r == CHECKED ? "NEXT: READ" : r == NO_LOADER ? "NOTHING WAS CHANGED" : "NOW SWITCH OFF AND ON", awake ? IC_COL_TEXT : IC_COL_WARN);
     buttons(busy);
 }
