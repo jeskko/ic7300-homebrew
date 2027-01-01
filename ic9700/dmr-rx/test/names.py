@@ -72,6 +72,32 @@ got = [int(x.split()[0]) for x in ask(odd, [f"p {k}" for k in ask_play])[1:]]
 pairs = [(k[:9], w, g) for (k, w), g in zip(ask_play.items(), got)]                  # the order counts, not the number
 check("play and mute", all((w > 0) == (g > 0) for _, w, g in pairs) and all((w < x) == (g < h) for a, w, g in pairs for b, x, h in pairs if a == b))
 check("no rules: everything is heard", ask(work / "none", ["p 430000000 1 9"])[1:] == ["1 0"])
+made = "# head\n\n[OH0A One]   # 1 km\nrx = 430.0000\ncc = 1\n\n[OH0B Two]   # 2 km\nrx = 431.0000\n\n[OH0B Two]   # 2 km\nrx = 145.5000\n"
+mine = "\ufeff# old head\r\nPLAY = 7, *\r\n\r\n[My spot]\r\nrx = 433.1\r\n\r\n[oh0b  two] # 90 km\r\nrx = 145,5\r\n#mute = 5\r\nplay = 1 # x\r\n\r\n[OH0A One]\r\nrx = 1\r\ngroup = 9 Kylä\r\n"
+both = "# head\n\nPLAY = 7, *\n\n[My spot]\nrx = 433.1\n\n[OH0A One]   # 1 km\nrx = 430.0000\ncc = 1\ngroup = 9 Kylä\n\n[OH0B Two]   # 2 km\nrx = 431.0000\n\n" \
+    "[OH0B Two]   # 2 km\nrx = 145.5000\n#mute = 5\nplay = 1 # x\n"
+check("--force keeps what is the user's", lists.keep_own(mine.lstrip("\ufeff"), made) == (both, 4, ["My spot"]))
+check("... and a second time changes nothing", lists.keep_own(both, made) == (both, 4, ["My spot"]))
+check("nothing to keep: the new list as it is", lists.keep_own(made, made) == (made, 0, []))
+tool = work / "tool"
+tool.mkdir()
+(work / "u.csv").write_text("RADIO_ID,CALLSIGN,FIRST_NAME,CITY\n" + "".join(f"{n},X{n},A,B\n" for n in range(1, 2000)))
+(work / "g.json").write_text('{"9": "Local"}')
+(work / "r.json").write_text('[{"callsign": "OH0A", "station_name": "One", "status": "QRV", "tx_freq": "430", "radio_modes": [2], "wgs84_lat": "60", "wgs84_lon": "25"}]')
+start = "[OH0A One]\nrx = 1\nplay = 1\n[My spot \xe4]\nrx = 2\n".encode("cp1252")
+
+
+def run(*more):
+    subprocess.run([sys.executable, "-B", Path(lists.__file__), tool, "--users", work / "u.csv", "--groups", work / "g.json", "--repeaters", work / "r.json", *more], check=True, capture_output=True)
+    return (tool / "REPEATER.TXT").read_text(errors="replace") if more else (tool / "REPEATER.TXT").read_bytes()
+
+
+(tool / "REPEATER.TXT").write_bytes(start)
+check("the tool, without --force: not touched", run() == start and not (tool / "REPEATER.BAK").exists())
+got = run("--force")
+check("--force", "play = 1" in got and "[My spot ä]" in got and "rx = 430.0000" in got and (tool / "REPEATER.BAK").read_bytes() == start)
+got = run("--force-all")
+check("--force-all", "play = 1" not in got and "My spot" not in got and "rx = 430.0000" in got and b"My spot" in (tool / "REPEATER.BAK").read_bytes())
 bad = bytearray((odd / "USERS.BIN").read_bytes())
 for at, v in ((0, 1), (8, 255), (11, 255), (12, 1), (16, 0), (17, 9), (20, 1)):
     b = bytearray(bad)

@@ -8,7 +8,9 @@ GROUPS.CSV    talkgroup number, name                         from brandmeister.n
 REPEATER.TXT  Finnish DMR repeaters, the nearest first       from automatic.sral.fi
 
 The lists are downloaded; --users, --groups and --repeaters take files instead (user.csv, JSON, JSON). GROUPS.CSV and REPEATER.TXT are
-yours to edit: they are left alone when they exist, unless --force is given. USERS.BIN is always made new. Only the standard library.
+yours to edit: they are left alone when they exist. --force makes them new, but keeps what you added to REPEATER.TXT: the play, mute and
+group lines, and repeaters that are not in the new list. --force-all keeps nothing. Both leave the old file as .BAK. USERS.BIN is always
+made new. Only the standard library.
 The lists hold people's names: keep them out of repositories."""
 import argparse
 import csv
@@ -98,6 +100,45 @@ def repeaters_txt(stations, near: str | None) -> str:
     return "\n".join(out)
 
 
+OWN = re.compile(r"\s*#?\s*(play|mute|group)\s*=", re.I)            # also those switched off with a #
+
+
+def sections(text: str) -> list[list[str]]:
+    """[lines before the first "[", lines of the first repeater, ...], each without the empty lines at its end"""
+    out = [[]]
+    for line in text.splitlines():
+        if line.lstrip().startswith("["):
+            out.append([])
+        out[-1].append(line.rstrip())
+    for s in out:
+        while s and not s[-1]:
+            s.pop()
+    return out
+
+
+def keep_own(old: str, new: str) -> tuple[str, int, list[str]]:
+    """The new REPEATER.TXT with the user's lines of the old one -> text, lines kept, repeaters kept"""
+    def name(s):
+        return " ".join(s[0].split("]")[0].strip(" \t[").split()).casefold()
+
+    def rx(s):
+        return next((m[1].replace(",", ".").rstrip("0") for x in s if (m := re.match(r"\s*rx\s*=\s*([\d.,]+)", x, re.I))), "")
+    (before, *was), (head, *now) = sections(old), sections(new)
+    kept, extra = [x for x in before if OWN.match(x)], []
+    count = len(kept)
+    head = head + [""] + kept if kept else head
+    for s in was:
+        own = [x for x in s[1:] if OWN.match(x)]
+        same = [n for n in now if name(n) == name(s)]
+        same = [n for n in same if rx(n) == rx(s)] or same      # one name, two frequencies
+        if same:
+            same[0] += own
+            count += len(own)
+        else:
+            extra.append(s)
+    return "\n\n".join("\n".join(s) for s in [head] + extra + now) + "\n", count, [s[0].split("]")[0].strip(" \t[") for s in extra]
+
+
 def groups_csv(groups: dict) -> str:
     f = io.StringIO()
     w = csv.writer(f, lineterminator="\n")
@@ -112,7 +153,8 @@ def main() -> None:
     p.add_argument("folder", type=Path)
     p.add_argument("--near", metavar="LOCATOR", help="your Maidenhead locator, 4 or 6 characters")
     p.add_argument("--users"), p.add_argument("--groups"), p.add_argument("--repeaters")
-    p.add_argument("--force", action="store_true", help="make GROUPS.CSV and REPEATER.TXT new as well")
+    p.add_argument("--force", action="store_true", help="make GROUPS.CSV and REPEATER.TXT new as well; your play, mute and group lines and your own repeaters stay")
+    p.add_argument("--force-all", action="store_true", help="the same, and nothing of yours stays")
     a = p.parse_args()
     if a.near:
         position(a.near)
@@ -120,10 +162,21 @@ def main() -> None:
 
     def write(name, make, keep=True):
         f = a.folder / name
-        if keep and f.exists() and not a.force:
+        old = f.read_bytes() if keep and f.exists() else None
+        if old is not None and not (a.force or a.force_all):
             print(f"{name}: kept as it is (--force makes it new)")
             return
         data = make()
+        if old is not None and name == "REPEATER.TXT" and not a.force_all:
+            try:
+                text = old.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = old.decode("cp1252", "replace")          # an old editor
+            text, lines, own = keep_own(text, data.decode())
+            data = text.encode()
+            print(f"{name}: {lines} of your play, mute and group lines kept" + (f"; not in the new list, kept at the top: {', '.join(own)}" if own else ""))
+        if old is not None and old != data:
+            f.with_suffix(".BAK").write_bytes(old)
         f.write_bytes(data)
         print(f"{name}: {len(data):,} bytes")
 

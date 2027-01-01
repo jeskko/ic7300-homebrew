@@ -82,7 +82,8 @@ mute = 91, ts1:92                 # not these
 When the app comes into the middle of a call, the group is known after about half a second; with a filter, or HOLD, it is silent until then.
 
 - **Frequency and colour code don't tell repeaters apart:** nearly all in Finland use colour code 1. The first entry that fits is shown, so the list is sorted by distance from your locator. Put yours at the top if it isn't.
-- Running the tool again renews `USERS.BIN` and leaves the other two alone, unless `--force` is given.
+- Running the tool again renews `USERS.BIN` and leaves the other two alone. `--force` renews them too, but keeps your `play`, `mute` and `group` lines and the repeaters you added (these go to the top).
+  Changes to other lines, to the order and to `GROUPS.CSV` are lost. `--force-all` keeps nothing. Both leave the old files as `.BAK`.
 - The radio's small letters are ASCII, so Jyväskylä becomes Jyvaskyla. `shift` is written but not used yet.
 - The lists hold people's names and are not in this repository.
 
