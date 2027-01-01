@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""radio_capture.py against a pretended IC-9700 on a pseudo terminal and a pretended HackRF: the good case and what can go wrong.
+No hardware is used."""
+import os
+import pty
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tty
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+
+class Pretended:
+    def __init__(self, fault=""):
+        self.fault, self.tx, self.log, self.longest, self.since = fault, 0, [], 0, 0
+        self.freq, self.mode, self.lv, self.bk = 145600000, b"\x05\x00\x01", {0x0A: 128, 0x0C: 90}, b"\x01"
+        self.first = self.now()
+        self.fd, slave = pty.openpty()
+        tty.setraw(slave)
+        self.port = os.ttyname(slave)
+        self.keep = slave
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def now(self):
+        return self.freq, self.mode, dict(self.lv), self.bk
+
+    def key(self, on):
+        if on and not self.tx:
+            self.since = time.monotonic()
+        if not on and self.tx:
+            self.longest = max(self.longest, time.monotonic() - self.since)
+        self.tx = on
+
+    def answer(self, c):
+        ok, b = b"\xfb", lambda n: bytes.fromhex(f"{n:04d}")
+        le = lambda n: bytes.fromhex(f"{n:010d}")[::-1]
+        if c == b"\x19\x00":
+            return c + b"\xa2"
+        if c == b"\x03":
+            return c + le(self.freq)
+        if c == b"\x1c\x03":
+            return c + le(self.freq + (5000000 if self.fault == "shift" else 0))
+        if c == b"\x0f":
+            return c + (b"\x12" if self.fault == "duplex" else b"\x10")
+        if c[0] == 5:
+            self.freq = int(c[1:][::-1].hex())
+            return ok
+        if c == b"\x26\x00":
+            return c + self.mode
+        if c[:2] == b"\x26\x00":
+            self.mode = c[2:]
+            return ok
+        if c[0] == 0x14:
+            if len(c) == 2:
+                return c + b(self.lv[c[1]])
+            if self.fault != "power stuck" or c[1] != 0x0A:
+                self.lv[c[1]] = int(c[2:].hex())
+            return ok
+        if c == b"\x15\x11":
+            return c + b(4)
+        if c == b"\x15\x12":
+            return c + b(200 if self.fault == "swr" and time.monotonic() - self.since > .5 else 10)
+        if c == b"\x16\x47":
+            return c + self.bk
+        if c[:2] == b"\x16\x47":
+            self.bk = c[2:]
+            return ok
+        if c == b"\x1c\x00":
+            return c + bytes([self.tx])
+        if c[:2] == b"\x1c\x00":
+            self.key(c[2])
+            return ok
+        return ok if c[0] == 0x17 else b"\xfa"
+
+    def run(self):
+        buf = b""
+        while True:
+            try:
+                buf += os.read(self.fd, 256)
+            except OSError:
+                return
+            while b"\xfd" in buf:
+                f, buf = buf.split(b"\xfd", 1)
+                self.log.append(f[4:])
+                os.write(self.fd, f + b"\xfd")                                       # the echo
+                if self.fault == "deaf" and self.tx and time.monotonic() - self.since > .5 and f[4:6] != b"\x1c\x00":
+                    continue
+                os.write(self.fd, b"\xfe\xfe\x00\xa2\x00\x00\xfd\xfe\xfe\xe0\xa2" + self.answer(f[4:]) + b"\xfd")
+
+
+def main():
+    bad = 0
+    with tempfile.TemporaryDirectory() as t:
+        hack = Path(t, "hackrf")
+        hack.write_text("#!/bin/sh\n[ -n \"$NO_HACKRF\" ] && exit 1\nhead -c 1000 /dev/zero >\"$2\"; exec sleep 3.5\n")
+        hack.chmod(0o755)
+        for name, fault, args, code, sent in (("only look", "", [], 0, False), ("both", "", ["--transmit", "both"], 0, True), ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
+                                              ("repeater shift found while sending", "shift", ["--transmit", "dstar"], 1, True), ("repeater shift set", "duplex", ["--transmit", "dstar"], 1, False),
+                                              ("power can't be set", "power stuck", ["--transmit", "dstar"], 1, False), ("no HackRF", "no hackrf", ["--transmit", "cw"], 1, False),
+                                              ("radio stops answering", "deaf", ["--transmit", "dstar"], 1, True), ("stopped from outside", "", ["--transmit", "dstar", "--seconds", "8"], 1, True)):
+            r = Pretended(fault)
+            env = dict(os.environ, **({"NO_HACKRF": "1"} if fault == "no hackrf" else {}))
+            p = subprocess.Popen([sys.executable, str(HERE / "radio_capture.py"), "--freq", "434400000", "--port", r.port, "--seconds", "2", "--out", t, "--hackrf", str(hack), *args],
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+            if name.startswith("stopped"):
+                time.sleep(4)
+                p.send_signal(signal.SIGTERM)
+            out = p.communicate(timeout=60)[0]
+            good = (p.returncode != 0) == code and not r.tx and (r.longest > 0) == sent and r.longest < 4 and (r.now() == r.first or fault == "power stuck")
+            bad += not good
+            print(f"{'ok   ' if good else 'FAIL '} {name}: exit {p.returncode}, sent {r.longest:.1f} s, off {not r.tx}, settings back {r.now() == r.first}; {out.strip().splitlines()[-1][:110]}")
+    sys.exit(bad)
+
+
+if __name__ == "__main__":
+    main()

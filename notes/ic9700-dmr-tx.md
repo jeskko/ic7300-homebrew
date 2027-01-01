@@ -78,7 +78,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 
 1. **Done. On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
    Also done: sent by a HackRF at its lowest gain, received by a handheld.
-2. **Stock firmware, dummy load, lowest power, second receiver recording IQ:** (a) D-STAR: do long runs of equal bits keep their deviation? That decides between A and B. (b) CW at 48 WPM with 2 ms rise time: shape of the edges, and what is left of the carrier in the gaps.
+2. **Stock firmware, dummy load, lowest power, second receiver recording IQ:** (a) D-STAR: do long runs of equal bits keep their deviation? That decides between A and B. (b) CW at 48 WPM with 2 ms rise time: shape of the edges, and what is left of the carrier in the gaps. Tool: `ic9700/dmr-tx/test/radio_capture.py`, runs both over USB; not used yet.
 3. Own app, same set-up: response of path A, its headroom, the three ways to switch the carrier.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.

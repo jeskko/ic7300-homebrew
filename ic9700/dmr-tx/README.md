@@ -1,6 +1,6 @@
 # DMR voice, sending side: works from a PC and a HackRF
 
-Speech → speech encoder → DMR call → signal, checked with our own receiver ([dmr-rx](../dmr-rx/README.md)). **A real handheld received a call made with this, sent by a HackRF. Nothing here runs on the IC-9700 yet**, and nothing here transmits by itself. What the radio would need: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
+Speech → speech encoder → DMR call → signal, checked with our own receiver ([dmr-rx](../dmr-rx/README.md)). **A real handheld received a call made with this, sent by a HackRF. Nothing here runs on the IC-9700 yet**, and only `radio_capture.py` can transmit. What the radio would need: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
 
 | File | |
 |---|---|
@@ -10,6 +10,8 @@ Speech → speech encoder → DMR call → signal, checked with our own receiver
 | `test/bursts.c` | takes a real recording, builds each of its bursts again and counts the bits that differ |
 | `test/fm_path.py` | sends the call through a model of the IC-9700's normal FM path, with correction |
 | `test/to_hackrf.py` | makes a file for `hackrf_transfer` from the IQ. Only the file |
+| `test/radio_capture.py` | the two recordings of a stock IC-9700 that the notes ask for: D-STAR and fast CW, the radio run over USB, a HackRF recording. **The only file here that can make a radio transmit**, and only with `--transmit`. Dummy load! Not used on a real radio yet |
+| `test/radio_capture_test.py` | the same against a pretended radio, with faults |
 
 ```sh
 MBELIB_NEO=~/src/mbelib-neo ic9700/dmr-tx/test/run.sh [SPEECH] [RECORDING.wav]

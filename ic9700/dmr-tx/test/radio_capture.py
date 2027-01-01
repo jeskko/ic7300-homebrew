@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Two recordings of a stock IC-9700 for notes/ic9700-dmr-tx.md: a D-STAR transmission and fast CW dots. The radio is run over USB
+(CI-V), a HackRF a few metres away records. DUMMY LOAD on the radio's 430 MHz connector; no cable between the two.
+
+    test/radio_capture.py --freq 434400000            shows the radio's state and the plan; nothing is changed or sent
+    test/radio_capture.py --freq 434400000 --transmit dstar|cw|both
+
+Set by hand before (menu numbers differ between firmware versions, so they aren't touched here): CW rise time 2 ms, time-out timer
+3 min, USB SEND and USB keying off. Lowest power. The transmitter is switched off after --seconds, on any error, on Ctrl-C, and when the
+SWR or the power reads too high; the old frequency, mode, power, key speed and break-in come back at the end."""
+import argparse
+import glob
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import serial
+
+RATE, UP = 2880000, 500000
+DV, CW = b"\x17\x00\x01", b"\x03\x00\x01"                   # mode, data mode off, filter 1
+
+
+class Refused(Exception):
+    pass
+
+
+class Radio:
+    def __init__(self, port, baud, address):
+        self.s = serial.Serial()
+        self.s.port, self.s.baudrate, self.s.timeout, self.s.dtr, self.s.rts = port, baud, .05, False, False
+        self.address = address
+        self.s.open()
+        self.s.reset_input_buffer()
+
+    def ask(self, command, tries=3):
+        """Send a command; -> what follows the command in the answer, b"" for a plain OK."""
+        head = command[:4] if command[:2] == b"\x1a\x05" else command[:2] if command[0] in (0x14, 0x15, 0x16, 0x1A, 0x1C, 0x26, 0x19) else command[:1]
+        for _ in range(tries):
+            self.s.write(b"\xfe\xfe" + bytes([self.address, 0xE0]) + command + b"\xfd")
+            end, buf = time.monotonic() + .6, b""
+            while time.monotonic() < end:
+                buf += self.s.read(64)
+                while b"\xfd" in buf:
+                    frame, buf = buf.split(b"\xfd", 1)
+                    frame = frame[frame.rfind(b"\xfe\xfe") + 2:]
+                    if frame[:2] != bytes([0xE0, self.address]):
+                        continue                            # our own echo, or news for everybody
+                    if frame[2:] == b"\xfb":
+                        return b""
+                    if frame[2:] == b"\xfa":
+                        raise Refused(command.hex(" "))
+                    if frame[2:].startswith(head):
+                        return frame[2 + len(head):]
+        raise TimeoutError("no answer to " + command.hex(" "))
+
+    def level(self, command):                               # 4 BCD digits, 0 to 255
+        return int(self.ask(command).hex())
+
+    def frequency(self, command=b"\x03"):
+        return int(self.ask(command)[:5][::-1].hex())
+
+    def off(self):
+        """Receive, and make sure of it."""
+        for _ in range(10):
+            try:
+                self.ask(b"\x1c\x00\x00", 1)
+                if self.ask(b"\x1c\x00", 1) == b"\x00":
+                    return True
+            except (TimeoutError, Refused, serial.SerialException):
+                pass
+            time.sleep(.1)
+        print("\n*** THE RADIO DOES NOT CONFIRM RECEIVE: switch it off by hand ***\n", file=sys.stderr)
+        return False
+
+
+def bcd(n):
+    return bytes.fromhex(f"{n:04d}")
+
+
+def state(r):
+    mode = r.ask(b"\x26\x00")
+    return {"frequency": r.frequency(), "mode": mode[:3], "power": r.level(b"\x14\x0a"), "speed": r.level(b"\x14\x0c"), "break-in": r.ask(b"\x16\x47"),
+            "duplex": r.ask(b"\x0f")}
+
+
+def restore(r, old):
+    ok = True
+    for name, command in (("frequency", b"\x05" + bytes.fromhex(f"{old['frequency']:010d}")[::-1]), ("mode", b"\x26\x00" + old["mode"]),
+                          ("power", b"\x14\x0a" + bcd(old["power"])), ("speed", b"\x14\x0c" + bcd(old["speed"])), ("break-in", b"\x16\x47" + old["break-in"])):
+        try:
+            r.ask(command)
+        except (TimeoutError, Refused) as e:
+            ok = False
+            print(f"could not set back {name}: {e}", file=sys.stderr)
+    return ok
+
+
+def one(r, a, kind):
+    """One recording with one transmission in the middle."""
+    r.ask(b"\x05" + bytes.fromhex(f"{a.freq:010d}")[::-1])
+    r.ask(b"\x26\x00" + (DV if kind == "dstar" else CW))
+    r.ask(b"\x14\x0a" + bcd(0))
+    if kind == "cw":
+        r.ask(b"\x14\x0c" + bcd(255))                       # 48 WPM: a dot is 25 ms
+        r.ask(b"\x16\x47\x00")                              # break-in off: PTT holds the radio in transmit between the dots
+    time.sleep(.3)
+    now = state(r)
+    want = DV[0] if kind == "dstar" else CW[0]
+    if now["frequency"] != a.freq or now["mode"][0] != want or now["power"] != 0 or r.ask(b"\x1c\x00") != b"\x00":
+        raise RuntimeError(f"the radio is not set as asked: {now}")
+    out = a.out / f"{kind}.cs8"
+    total = a.seconds + 3.5
+    hack = subprocess.Popen([a.hackrf, "-r", str(out), "-f", str(a.freq - UP), "-s", str(RATE), "-l", str(a.lna), "-g", str(a.vga), "-a", "0",
+                             "-n", str(int(total * RATE))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        time.sleep(1.5)
+        if hack.poll() is not None:
+            raise RuntimeError("the HackRF does not record")
+        start = time.monotonic()
+        r.ask(b"\x1c\x00\x01", 1)
+        sent = r.frequency(b"\x1c\x03")
+        if sent != a.freq:
+            raise RuntimeError(f"transmitting on {sent} Hz: repeater shift or split is on")
+        swr = power = 0
+        keyed = 0.
+        while time.monotonic() - start < a.seconds:
+            if kind == "cw" and time.monotonic() - start >= keyed:
+                r.ask(b"\x17" + b"^" + b"5" * 24)           # 120 dots without a pause: 6 s
+                keyed += 5.9
+            power, swr = max(power, r.level(b"\x15\x11")), max(swr, r.level(b"\x15\x12"))
+            if swr > 80 or power > 60:
+                raise RuntimeError(f"stopped: SWR reading {swr} (80 = 2.0), power reading {power} (143 = half)")
+            time.sleep(.1)
+        print(f"{kind}: sent {time.monotonic() - start:.1f} s; highest readings: power {power}, SWR {swr} (0 = 1.0, 48 = 1.5)")
+    finally:
+        if kind == "cw":
+            try:
+                r.ask(b"\x17\xff", 1)                       # stop the message
+            except (TimeoutError, Refused, serial.SerialException):
+                pass
+        r.off()
+        try:
+            hack.wait(total + 5)
+        except subprocess.TimeoutExpired:
+            hack.terminate()
+    print(f"  {out}, {out.stat().st_size / 2 / RATE:.1f} s, signal {UP / 1000:+.0f} kHz from the HackRF's frequency")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--freq", type=int, required=True), p.add_argument("--transmit", choices=["dstar", "cw", "both"])
+    p.add_argument("--port"), p.add_argument("--baud", type=int, default=115200), p.add_argument("--address", type=lambda v: int(v, 16), default=0xA2)
+    p.add_argument("--seconds", type=float, default=10), p.add_argument("--out", type=Path, default=Path("scratch/dmr-tx/radio"))
+    p.add_argument("--lna", type=int, default=16), p.add_argument("--vga", type=int, default=16), p.add_argument("--hackrf", default="hackrf_transfer")
+    a = p.parse_args()
+    if not 430000000 <= a.freq <= 440000000:
+        p.error("70 cm only")
+    if not 1 <= a.seconds <= 30:
+        p.error("1 to 30 seconds")
+    ports = [a.port] if a.port else sorted(glob.glob("/dev/serial/by-id/*IC-9700*A-if00*"))
+    if len(ports) != 1:
+        p.error(f"which port? {ports}")
+    r = Radio(ports[0], a.baud, a.address)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+    if r.ask(b"\x19\x00") != b"\xa2":
+        sys.exit("this is not an IC-9700")
+    old = state(r)
+    print("the radio now:", {k: v.hex(" ") if isinstance(v, bytes) else v for k, v in old.items()})
+    if r.ask(b"\x1c\x00") != b"\x00":
+        sys.exit("the radio is transmitting already")
+    if old["duplex"] not in (b"\x00", b"\x10"):
+        sys.exit("split or repeater shift is on: switch it off first")
+    print(f"plan: {a.transmit or 'dstar, cw'} on {a.freq / 1e6} MHz, lowest power, {a.seconds:.0f} s each")
+    if not a.transmit:
+        return print("nothing was changed or sent")
+    a.out.mkdir(parents=True, exist_ok=True)
+    try:
+        for kind in ("dstar", "cw") if a.transmit == "both" else (a.transmit,):
+            one(r, a, kind)
+    finally:
+        r.off()
+        if restore(r, old):
+            print("the radio is back as it was:", "yes" if state(r) == old else f"NOT QUITE: {state(r)}")
+
+
+if __name__ == "__main__":
+    main()
