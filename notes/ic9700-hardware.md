@@ -182,6 +182,16 @@ The main CPU sends `ICOM3913S`, a start value, a type byte (99 = take any versio
 - **Over the header (SWD):** needs the radio opened, GND, SWDIO, SWCLK (pin 37, its pad not found yet) and reset. Works at once if read-out protection is off. ⚠ If it is on, **never let the tool "unlock" it: that erases the chip.** Read the option bytes first, nothing else.
 - Scripts: `scratch/ic9700-sub/` (not in git).
 
+### J against E
+
+Compared 2027-01-01, from the files only.
+
+- **One sub CPU program for all E versions** ✅: flash image and RAM program are the same bytes in all 19 E files, 1.05 to 1.60. Every J main program from 1.02 to 1.60 asks for `2.10-J00`, so Icom presumably never changed the J one either (I).
+- **The main CPU talks to it the same way in J and E** ✅ (1.50 and 1.60, `tools/fw_diff.py`): updater, loader protocol, link driver and the code that builds the frames differ only by moved addresses. J still contains the whole updater, though no J file gives it anything to send.
+- **Two differences around it:** the version text expected at switch-on (`2.10-J00` / `2.10-E00`), and what is done with the region diodes the sub CPU reports: E uses the four band-plan bits, J skips them.
+- **In the E sub CPU program** the version texts go only into the reports (three references); the only comparisons with a region letter are in the loader's version reader, which takes `A`, `E` and `J` alike. So loader and protocol were written for all regions.
+- **Likely, not proven** (I): the J program is the E program with another version text. Then J's loader is E's, the way in above would work, and an E image with the text changed to `2.10-J00` could serve as a replacement. Only reading the chip can show it.
+
 ## Region diodes
 
 Eight row lines `IMS0`–`IMS7` (PB8–PB15) and three column lines `IMR0`–`IMR2` (PC13–PC15, pulled down by R317–R319), diodes L1SS400 (N). At V34–56 / H208–211 (R).
