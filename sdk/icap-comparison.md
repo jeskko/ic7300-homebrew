@@ -44,7 +44,7 @@ The version check doesn't catch this. By their code, Cristiano's and LA5VNA's lo
 3. **Take in what already exists**, with credit: the own task (Cristiano), transmit with its guards (LA5VNA), leaving an app on request (walker6253), hardware floating point.
 4. **Ask SQ6EMM about ICAP's future first.** Their work since mid-December goes into [open705](../notes/related-projects.md), whose documents don't mention running ICAP apps. Worth asking for a reserved IC-7300 model number too: the port uses `0x7300`, which `icap.h` doesn't list.
 
-## Answers so far (2027-01-01)
+## Answers so far (2027-01-02)
 
 LA5VNA and Cristiano agree to version 7 with `find(name)` and won't use 5 or 6 for anything new. K9KJ has no wishes of their own and will make the changes we suggest. LA5VNA and Cristiano can each test on one IC-7300 with 1.42. Nothing is built yet.
 
@@ -56,5 +56,13 @@ LA5VNA and Cristiano agree to version 7 with `find(name)` and won't use 5 or 6 f
 | A list of required extensions in the app file, so the loader can refuse the app before starting it | Cristiano | new |
 | The loader resets every extension when an app ends | Cristiano | new; LA5VNA's loader already clears `rx_mute` and `ptt_claim` |
 | Changes to the DSP program stay a separate build option, off by default | Cristiano | LA5VNA's `--tx-mic` already is |
+
+**Draft (2027-01-02): [drafts/abi-v7.h](drafts/abi-v7.h).** Header only; no loader or app uses it. It compiles, and so does sample code that uses every extension the way the projects do today. Differences from what was written in the discussion:
+
+- **Required extensions stand in the app header, not in Cristiano's trailer.** Version 7 headers are 32 bytes instead of 16; the loaders out there refuse version 7 before they would read more. The trailer stays as it is, and a loader needn't refuse trailers it doesn't know.
+- **`find("mic")` says that the microphone is there at all; its field `while_tx` says whether also during the app's own transmission.** LA5VNA's apps get it with Icom's DSP program too, just not while they transmit.
+- **`find` is at +0x1c, not +0x14:** walker6253's version 4 apps write to +0x14 and +0x18 when they start and end, and would overwrite it.
+- New: "exit" (walker6253), "panel" (K9KJ), apps of up to 1984 KB (LA5VNA). Hardware floating point needs nothing from the loader; it is a build option of the app.
+- Open: whether "task" needs more than a free place and the task's number.
 
 Cristiano's loader also refuses version 4 apps (`HB_ABI_MIN_APP` is 5), which version 7 would end. They would like to rebuild once, when the interface is settled.
