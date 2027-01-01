@@ -54,7 +54,9 @@ More input than in the table above: a receiver takes the centre frequency from t
 - `DR_MOD` is SSIF0, DMA channel 4, buffer 0x204abd40: two halves of 576 bytes, each 36 samples (0.75 ms at 48 kHz) of four 32-bit words `w, 0, w, 0`. Status 0xe8200124 bit 7 tells which half is being sent; the other one is free.
 - The stock function that fills it (0x200e6f20) runs in the same timer interrupt as the `if.rx` hook of ic_cfw_apps, just before it. So a hook writes its 36 samples over stock's and cleans the cache. **But only after stock has been there:** stock fills a half when status bit 6 ("one is done") is set, and clears the bit. If the half changes between stock's look and ours, we must wait for the next interrupt, or stock's zeros come on top.
 - Stock's source is byte 0x204107c1: 0 silence, 1 the voice memory (16 kHz), 2 LAN (48 kHz, factor 10922, so full 16-bit sound is 1/6 of the 32-bit range).
-- Gains in FPGA word `+0x704`: byte 0 microphone, 1 `DR_MOD` (stock plays the voice memory with 0x80), 2 analogue inputs. 0x8000 = our samples only.
+- Gains in FPGA word `+0x704`: byte 0 microphone (O), 1 `DR_MOD`, 2 analogue inputs. **Byte 0 must not be 0, or `DR_MOD` is silent too** 🟢: with 0x8000 the radio sent nothing of our sound, at any of three levels (M, two transmissions). Stock never does that: for LAN sound it sets byte 0
+  to 0xFF, for the voice memory to the microphone's gain, and switches the microphone itself off with bit 2 of `+0x600` (function at 0x20054340 ✅). So for our sound: **`+0x704` = 0x80FF, `+0x600` = 0x01800016**, the same as stock's with LAN as the source in the emulator ✅. That the
+  radio then sends it is not measured yet.
 
 ### B. The D-STAR input, `DR_DVTX`: flat, but too small
 
@@ -158,7 +160,7 @@ All words the main CPU sends to the FPGA in a transmission, compared for FM, DV,
 - **So it works:** edges nearly as in CW, nothing left in the gaps (-42.5 dB, the receiver's noise), each edge within 0.04 ms, the carrier's frequency the same before and after within 1 Hz.
 - **The jump:** going back to FM, the level drops to nothing for about 0.1 to 0.2 ms, 2 ms after the edge. 25 kHz beside the channel the worst millisecond is then -32 dB instead of -38 dB (the HackRF's own noise). It belongs in the rise, before the first symbol; how early FM can come back is the next plan's question.
 - **The climb of 3.3 dB over 17 ms stays.** CW has the same. It looks like the power control (I). A receiver for frequency only doesn't mind.
-- **The 1 kHz tone of the last part wasn't there** (below 1 Hz). Most likely a fault of the app: it could write its samples just before stock wiped the buffer. Forced in the emulator, the same silence ✅; fixed in 0.2.1. Whether the radio then sends them is open.
+- **The 1 kHz tone of the last part wasn't there** (below 1 Hz), and with 0.2.1 the whole plan SOUND wasn't either: the gain word, see A. (0.2.0 had a second fault: it could write its samples just before stock wiped the buffer. Forced in the emulator that is silent too ✅, but it wasn't the reason, or not the only one.)
 
 ## Patent
 
@@ -171,7 +173,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **KEY done: CW's edges work in FM.** **Next, TX TEST 0.2.1:** KEY again: how early FM can come back, and the tone. SOUND: filter and headroom of A. **LEVEL done: B ends at 1.45 kHz.** Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+4. **KEY done: CW's edges work in FM.** **Next, TX TEST 0.2.2:** SOUND and KEY again: how early FM can come back, and the tone. SOUND: filter and headroom of A. **LEVEL done: B ends at 1.45 kHz.** Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 

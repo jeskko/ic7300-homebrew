@@ -215,7 +215,7 @@ def key():
     r.ptt(0)
     r.run(.8)
     t0 = onair(r)
-    fm = 0x01800010
+    fm = 0x01800016
     want = {at: [(0, 0x600, fm | MARK), (0, 0x620, "cw"), (2, 0x600, fm), (32, 0x600, fm | MARK), (32 + lead, 0x600, fm | MARK), (32 + lead, 0x620, "fm")]
             for at, lead in ((1., .5), (2.6, 1), (4.2, 1.5), (5.8, 2), (7.4, 1.5))}
     mode = lambda a, v: v if a != 0x620 else {0x02: "cw", 0x0C: "fm"}.get(v >> 16 & 0xFF) if not (v & RISE and v >> 16 & 0xFF == 2) else "slow"
@@ -230,7 +230,7 @@ def key():
             print("     the last one:", [(round(g[0], 2), hex(g[1]), g[2]) for g in got], "expected", w)
     check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x404, 0x600, 0x620, 0x704)]))
     gains = [(round(t - t0, 2), hex(v)) for t, v in r.words(0x704) if t > t0 - .001]
-    check(f"gains: {gains}", [v for _, v in gains][:3] == ["0x0", "0x8000", "0x0"] and abs(gains[1][0] - 7.2) < .01 and abs(gains[2][0] - 8.8) < .01)
+    check(f"gains: {gains}", [v for _, v in gains][:3] == ["0x0", "0x80ff", "0x0"] and abs(gains[1][0] - 7.2) < .01 and abs(gains[2][0] - 8.8) < .01)
     check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 11000 and r.app("tx_lost") == 0)
     let_go(r)
 
@@ -285,7 +285,10 @@ def sound(late=False):
     check("silent before, between and after", not x[:on].any() and not x[on + int(4.55 * 48000):on + int(4.95 * 48000)].any() and not x[on + int(8.05 * 48000):].any())
     check("the carrier is left alone", r.app("tx_switches") == 0)
     check(f"the app's own count: {r.app('tx_halves')} halves, {r.app('tx_lost')} lost", r.app("tx_halves") > 12000 and r.app("tx_lost") == 0)
-    check(f"gains {[hex(v) for _, v in r.words(0x704)]}", 0x8000 in [v for _, v in r.words(0x704)])
+    t0 = onair(r)
+    for reg, want in ((0x600, 0x01800016), (0x704, 0x80FF)):     # what stock has for sound from the LAN, seen in this emulator
+        held = [v for t, v in r.words(reg) if t < t0 + 9.4]
+        check(f"+{reg:#x} on the air: {[hex(v) for v in held]}", held[-1] == want)
     let_go(r)
 
 

@@ -206,13 +206,17 @@ def sound(path):
     X = lambda start, n: np.fft.rfft(f[on + int(start * fs):on + int(start * fs) + n * N].reshape(n, N).mean(0)) * 2 / N        # bin = 10 Hz
     sent, at = np.fft.rfft(tones.many()) * 2 / N, tones.TONES // 10
     other = np.setdiff1d(np.arange(1, 451), at)
-    spectra = []
+    spectra, heard = [], []
     for start, gain in ((1.2, 2731), (2.7, 10922), (4.2, 43690)):
         x = X(start, 12)
         spectra.append((x, x[at] / sent[at] / gain * 2. ** 31))
         wave = f[on + int(start * fs):on + int(start * fs) + 12 * N]
         rest = np.sqrt((np.abs(x[other]) ** 2).sum() / (np.abs(x[at]) ** 2).sum())
+        heard.append(rest)
         print(f"x {gain}: peaks {np.abs(wave - np.median(wave)).max():.0f} Hz; what is not in the tones {dB(rest):.1f} dB")
+    if min(heard) > .7:
+        print("nothing but noise: our sound didn't reach the modulator")
+        return None, None
     # the loudest one that isn't limited yet stands for the response: least noise
     bend = np.median(np.abs(dB(np.abs(spectra[2][1] / spectra[1][1]))))
     use = 2 if bend < .3 else 1

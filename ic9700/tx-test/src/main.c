@@ -38,6 +38,8 @@
 #define GATE        0x10u
 #define MARK        0x10000u
 #define SENDING     0x800000u
+#define QUIET       6u                                           /* microphone and analogue inputs off */
+#define OUR_SOUND   0x80FFu                                      /* +0x704 as stock has it for sound from the LAN. Byte 0 must not be 0, see the notes */
 #define RISE        0x3000000u                                   /* in +0x620 */
 #define MODE        0xFF0000u
 #define CW          0x020000u
@@ -59,7 +61,7 @@ enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t on, plan, state, now;                   /* now: ticks since the carrier came on */
 static uint32_t changed;                                         /* which words are ours at the moment: 1 = +0x600, 2 = +0x620, 8 = +0x704 */
-static uint32_t last_gate, settle, waited;
+static uint32_t last_gate, settle, waited, seen_600, seen_704;
 static uint32_t dsp_ours;                                        /* the values are ours */
 static uint16_t stock_first, stock_second;
 static uint32_t at, last_half;                                   /* DR_MOD: the next sample of our sound */
@@ -153,7 +155,7 @@ NOFPU static void key_plan(void)
     if (!diff)
         return;
     if (diff & (AS_CW | NO_MARK)) {
-        const uint32_t w = SENT(0x600u);                         /* the mark does nothing outside CW */
+        const uint32_t w = SENT(0x600u) | QUIET;                 /* the mark does nothing outside CW */
         queue(what & NO_MARK ? w & ~MARK : w | MARK, FPGA + 0x600u);
         changed |= 1u;
         tx_switches++;
@@ -164,7 +166,7 @@ NOFPU static void key_plan(void)
         changed |= 2u;
     }
     if (diff & (NO_INPUT | TONE)) {
-        queue(what & TONE ? 0x8000u : 0u, FPGA + 0x704u);        /* gains: byte 0 microphone, 1 DR_MOD, 2 analogue */
+        queue(what & TONE ? OUR_SOUND : 0u, FPGA + 0x704u);
         changed |= 8u;
     }
     commit();
@@ -244,9 +246,11 @@ NOFPU void on_time(void)
         gate_plan();
     else if (plan == PLAN_KEY)
         key_plan();
-    else if (plan == PLAN_SOUND && !(changed & 8u)) {
-        queue(0x8000u, FPGA + 0x704u);
-        changed |= 8u;
+    else if (plan == PLAN_SOUND && (!(changed & 8u) || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
+        seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* again, should stock send its own in between */
+        queue(seen_600 | QUIET, FPGA + 0x600u);
+        queue(OUR_SOUND, FPGA + 0x704u);
+        changed |= 9u;
         commit();
     }
     if (plan >= PLAN_KEY)
