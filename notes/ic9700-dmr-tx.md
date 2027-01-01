@@ -5,7 +5,7 @@ Desk study, PC chain and two measurements on a real IC-9700, 2027-01-01. The IC-
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
 
-**Short answer:** probably yes, and the two measurements went well. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator (M), but needs an own program in the D-STAR DSP. The CW keying switches the carrier almost fast enough and completely (M); whether it works outside CW mode is the main open question.
+**Short answer:** probably yes, and the two measurements went well. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator (M), but needs an own program in the D-STAR DSP. The carrier can be switched completely (M): in CW by the keying bit, in DV presumably by another bit of the same word, with a ramp of 3.6 ms that is slower than DMR wants. Both, and the input's range, can be tried with an app on the main CPU, without changing the D-STAR DSP or the FPGA.
 
 | Piece | State |
 |---|---|
@@ -13,7 +13,7 @@ M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01
 | Speech encoder (AMBE+2) | exists: [mbelib-neo](https://github.com/arancormonk/mbelib-neo) has one since October 2026, GPL. A handheld plays its speech clearly (2027-01-01). Load on the radio's CPU not known |
 | Call set-up, error correction, framing, waveform | **done on the PC**: [ic9700/dmr-tx](../ic9700/dmr-tx/README.md). 658 of 658 bursts the same as a real repeater's, a real handheld's voice calls built the same way, all received by our receiver |
 | Into the modulator | two ways, below. B measured: flat |
-| Time slots | the hardware can switch its carrier fast enough in CW (M), below |
+| Time slots | the hardware has two switches for the carrier, one fast (CW), one slower (DV), below |
 | Time of our slot | taken from the repeater's signal before the call. Same clock for both directions, so it stays in step for a call of a minute (I) |
 | Repeater shift, permission to transmit | the radio's own |
 
@@ -57,7 +57,10 @@ O: the D-STAR DSP (IC502) sends the modulator finished frequency samples, 16 bit
 - Not possible from the main CPU alone: no stock command sends own samples or four levels (O). The command link is fast enough for 9600 bit/s of symbols.
 - The codec part of Icom's DSP program isn't needed and stays untouched: its licence forbids taking it apart.
 - **The path is flat (M).** 10 s of stock D-STAR, 48,071 bits: the response is that of ideal GMSK (BT 0.5) within 0.1 dB from 8 Hz to 3.2 kHz, only 0.8 dB lower in all (1090 Hz deviation instead of 1200). Runs of up to 13 equal bits keep their deviation; the normal path's 200 Hz high-pass would pull them down within a few bits. DMR's signal ends at 2.9 kHz. So no correction, and no headroom problem as in A. (The sum of DSP and FPGA was measured. That one undoes a filter in the other is unlikely, not excluded.)
-- **Open: the range.** DMR needs about twice D-STAR's deviation and more at the peaks. Whether the input takes that isn't known.
+- **Open: the range.** DMR's outer symbols are at 1944 Hz, its peaks at about 3.2 kHz (99.9 % of the time below) and 3.7 kHz at most (S). D-STAR as measured has 1090 Hz.
+  The main CPU sends the DSP its output settings once at start, command `12 30` (O and icom-emu): six 16-bit values 0x6000, 0, 0x2af8 (11000), 10, 80, 80, then three more. OpenHamShack: this command sets amplitude, offset and polarity. Which value is the amplitude isn't known:
+  if 11000, the 16-bit samples reach 3.2 kHz and DMR just fits; if 0x6000, only 1.45 kHz and it doesn't (I).
+- **That can be tried without an own DSP program:** the stock firmware has a function for each of these values (first 0x2020d2c0, third 0x2020d320 in J 1.50), which it never calls itself. Change one, send stock D-STAR into the dummy load, measure the deviation.
 
 ## Time slots
 
@@ -65,9 +68,10 @@ A handheld sends 27.5 ms, then is silent for 32.5 ms so that the other slot is f
 
 - **The antenna switch stays in transmit** for the whole call. On 2 m it is a mechanical relay (RL401), on 70 cm diodes, 1.2 GHz has RL51 (N). A relay can't follow 17 changes a second for long. Key-up takes about 15–100 ms and release 15–50 ms in O's traces, too slow for slots anyway.
 - **So only the carrier is switched.** Candidates:
-  1. The CW keying in the FPGA (word `+0x600`, bit 16; O). Icom's rise times are 2, 4, 6 and 8 ms, and the fastest dots last 25 ms, about one burst. **Measured, below.** Open: does it also work in FM or DV mode?
-  2. The drive voltage `DRIV`: filtered by 47 kΩ and 10 nF, so 0.5 ms (N). Open: how far down it takes the carrier.
-  3. The DAC's enable pin `DATXE`, from the FPGA (ball K7, N). No known command.
+  1. The CW keying in the FPGA (word `+0x600`, bit 16; O). Icom's rise times are 2, 4, 6 and 8 ms, and the fastest dots last 25 ms, about one burst. **Measured, below.** Probably only in CW mode (I): stock sets the bit in CW only, and FM and DV send their carrier without it.
+  2. **Bit 4 of the same word, the best candidate for DV.** See "The word `+0x600`" below.
+  3. The drive voltage `DRIV`: filtered by 47 kΩ and 10 nF, so 0.5 ms (N). Open: how far down it takes the carrier.
+  4. The DAC's enable pin `DATXE`, from the FPGA (ball K7, N). No known command.
 - DMR allows 1.5 ms for the rise and the fall (from memory of ETSI TS 102 361-1), a little less than CW's fastest. A real handheld: on for 29.0 ms at half amplitude, rise 0.3 ms, fall 0.4 ms (HackRF recording, August 2026).
 - The power control loop sees the carrier go at every gap. In CW it doesn't overshoot; each dot starts low and climbs (M, below).
 
@@ -82,7 +86,19 @@ CW keying at 48 WPM, rise time set to 2 ms, transmit held by PTT, 196 dots (M):
 | Phase | runs on from dot to dot | |
 | Length of a dot | 25.05 ms, varies by 0.5 ms either way | |
 
-So the gap is clean and the edges fit between two bursts, if barely. The climb was seen at the lowest power only; higher power may differ, and so may the carrier left over against a repeater's very low limit. Timing to 0.5 ms is too coarse for slots if it comes from the switching itself and not from Icom's message keyer.
+So the gap is clean and the edges fit between two bursts, if barely. The climb was seen at the lowest power only; higher power may differ, and so may the carrier left over against a repeater's very low limit. The dots' 0.5 ms steps come from the stock keyer, which counts in 0.5 ms (O), not from the switching.
+
+### The word `+0x600` (J 1.50, from the code)
+
+Read in the listing of E 1.50; J has the same code 0x10 further on and the same RAM addresses ✅.
+
+- **Bit 16, CW mark:** copied from byte 0x204109ae (at 0x200fe350) without a look at the mode. But the only code that sets the byte (0x200ff71c) does so in CW and CW-R only. In CW with transmit held and no mark there is no carrier, in FM and DV there is one without the bit. So the FPGA looks at it in CW only (I).
+- **Bit 4:** set in every mode while the signal is on. In DV the word is 0x00800010 on the air and 0x00800000 just before and after (O, from traced overs); bit 24 is the voice modulator and stays 0 in DV. The time from the one to the other at the start is where TX Delay goes, "holds RF off". So bit 4 is presumably the gate (I).
+- **M, from the end of our D-STAR recording:** the carrier goes down in a straight line, 3.6 ms from full to nothing. That is a made ramp, not a stage losing its supply. CW has the same straight line, 1.6 ms. The rise time was set to 2 ms both times, and stock sends that setting (`+0x620` bits 24 and 25) in all modes but one, so in DV the FPGA seems to use a ramp of its own.
+- **M, start of D-STAR:** the gate opens to about a third of the level, the power control needs another 12 ms to full.
+- **Timing:** words for the FPGA go through a queue (0x200fc584), one every 35 µs, by a timer interrupt ✅ (code). The stock main loop makes the word (0x200fe26c) and sends it only when it differs from what it sent last (0x200fd384). So an app can put its own values into the queue, followed by the stock "take over" step (0x200fd3bc), and stock doesn't undo them until something changes. Good enough for slots: 0.1 ms, plus what the FPGA's own processor takes (not known).
+
+**What a ramp of 3.6 ms means:** between two bursts there are 2.5 ms. Either the edges of our own burst are weaker (a receiver that looks at frequency only hardly minds), or the other slot hears our ramp for up to 1 ms on each side. Fine for a hotspot or direct mode, not clean for a repeater.
 
 ## Patent
 
@@ -93,7 +109,8 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 1. **Done. On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
    Also done: sent by a HackRF at its lowest gain, received by a handheld.
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
-3. Own app, same set-up: does the CW keying bit switch the carrier in DV or FM mode, how exactly in time, and what does the power do? If not, the other two ways. Desk work before that: where the D-STAR DSP's program makes its frequency samples, and their scale.
+3. **Next. A small test app, same set-up, stock D-STAR as the signal:** (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three need the main CPU only. Then the rest: drive voltage, higher power.
+   If (c) fails, B is out without a change in the FPGA, and A remains. Not looked at: the DSP's own program and the FPGA's contents.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 

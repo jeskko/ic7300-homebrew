@@ -26,6 +26,11 @@ def dstar(path):
     y = np.convolve(load(path, 60), sg.firwin(97, 7000, fs=fs), "same")
     a = np.abs(y)
     on = np.flatnonzero(a > .5 * np.percentile(a, 70))
+    wide = np.abs(np.convolve(load(path, 30), sg.firwin(97, 12000, fs=96000), "same"))    # the edges, 96 points a ms
+    full = np.median(wide[4 * 96000:8 * 96000])
+    edge = np.flatnonzero(wide > .5 * full)
+    for name, c, ms in (("on, level", edge[0], (-7, -6, -5, -4, -3, -2, 0, 2, 5, 10, 20)), ("off, level", edge[-1], (-2, -1.5, -1, -.5, 0, .5, 1, 1.5, 2))):
+        print(f"carrier {name} by ms from half: " + " ".join(f"{m:g}:{np.sqrt(np.mean(wide[c + int(m * 96) - 8:c + int(m * 96) + 9] ** 2)) / full:.2f}" for m in ms))
     f = np.angle(y[1:] * np.conj(y[:-1])) * fs / 2 / np.pi
     f = f[on[0] + 2400:on[-1] - 4800]
     up = sg.resample_poly(f - np.percentile(f, [1, 99]).mean(), 4, 1)                    # 40 points a bit
