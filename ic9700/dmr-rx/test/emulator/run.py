@@ -1,4 +1,5 @@
 """The scenarios of run.sh. Radio numbers are never printed; the screenshots in WORK/test do show them."""
+import re
 import struct
 import subprocess
 import sys
@@ -160,6 +161,13 @@ def prepare():
     fs = Fat32.format(img)
     for f in sorted((OUT / "MODS").iterdir()):
         fs.write_file("IC-9700/MODS/" + f.name, f.read_bytes())
+    import dmr_lists
+    said = subprocess.run([T / "dmr", T / "if.wav"], env={"SHOW_ID": "1"}, capture_output=True, text=True, check=True).stdout
+    group, source = map(int, re.search(r"group (\d+) from (\d+)", said).groups())
+    users = [(n, f"X{n}", "Other", "Town") for n in range(1000001, 7000001, 997)] + [(source, "OH0TEST", "Testi", "Kylä")]
+    fs.write_file("IC-9700/DMR/USERS.BIN", dmr_lists.users_bin(users))
+    fs.write_file("IC-9700/DMR/GROUPS.CSV", f"9,Local\n{group},General\n".encode())
+    fs.write_file("IC-9700/DMR/REPEATER.TXT", f"[OH0FAR Too far]\nrx = 145.0125\n[OH0CCX Other code]\nrx = 145.0\ncc = 9\n[OH0RPT Mäki]\nrx = 145.0000\ngroup = {group} Own name\n".encode())
     img.flush()
     r = radio.open(str(OUT / "flash_a.bin"), "ic9700", eeprom=str(EEPROM), sd=str(CARD))
     r.power_on()
@@ -248,6 +256,25 @@ def voice():
     choose(r)
     r.run_for(0.5)
     check("app stopped while speaking: speaker given back", talked == 1 and speaker(r) == [0, 0])
+
+
+def text(r, n):
+    at, size = APP["lines"]
+    return bytes(r.m.uc.mem_read(at + n * (size // 7), 65)).decode().rstrip()
+
+
+def names():
+    r, sd = running(recording() * [1, 0])
+    r.run_for(7)
+    shot(r, "names")
+    check("repeater: " + text(r, 0), text(r, 0) == "CC 1  OH0RPT Maki")
+    check("slot 2: " + text(r, 2), text(r, 2) == "S2 OH0TEST Testi > Own name")
+    heard = text(r, 3)
+    check("heard: who, where, group", re.fullmatch(r"\d\d:\d\d S2 \d+S \d+ OH0TEST Testi, Kyla > TG \d+ Own name", heard) is not None)
+    check("speech goes on without gaps", app(r, "talking") == 1 and app(r, "dmr_gaps") == 0 and view(r)["lost"] == 0)
+    r.turn("MAIN", 20)
+    r.run_for(2)
+    check("another frequency: no repeater, the general name", text(r, 0).startswith("DMR 145.") and text(r, 2) == "S2 OH0TEST Testi > General")
 
 
 def record():

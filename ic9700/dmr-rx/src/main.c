@@ -6,6 +6,7 @@
  *                          queue instead of its own sound, which would be the buzz of the undecoded signal
  * the worker (own thread)  runs one receiver per word that isn't silent, decodes the speech of one call, and writes a short
  *                          recording to the SD card when asked
+ * a second thread          reads the lists of names from the SD card, and looks users up: the card may take its time
  * ui.tick                  draws the lower 120 lines of the screen; integers only
  *
  * Receive only: no permission to transmit, tune or change a setting. */
@@ -14,6 +15,7 @@
 #include "ic705.h"
 #include "ic705_ui.h"
 #include "dmr.h"
+#include "names.h"
 #include "voice.h"
 
 #define NOFPU __attribute__((target("general-regs-only")))       /* interrupts and ui.tick must leave the FPU alone */
@@ -71,6 +73,8 @@ struct view {
     uint32_t emb_ok, emb_bad, bad;
     struct call heard[HEARD];
 };
+static struct names *volatile names;                             /* 0 until the lists are read */
+static volatile uint32_t ask[4], names_gen;                      /* users to look up */
 static struct view views[2];
 static volatile uint32_t gen;                                    /* views[gen & 1] is the finished one */
 
@@ -169,6 +173,59 @@ static void write_dump(void)
 }
 
 static int32_t whole(float x) { return (int32_t)(x < 0 ? x - 0.5f : x + 0.5f); }
+
+/* ---- names ---- */
+
+static int list(const char *file, uint32_t at, void *to, uint32_t n)
+{
+    char path[40];
+    put(put(path, "C:\\IC-705\\DMR\\"), file);                   /* IC-9700\DMR on the card: the SDK changes the folder */
+    const int h = ic_file_open(path, 0);
+    if (h < 0)
+        return -1;
+    uint32_t done = 0;
+    if (!at || ic_file_seek(h, at) >= 0)
+        while (done < n) {
+            const int got = ic_file_read(h, (char *)to + done, n - done > 8192u ? 8192u : n - done);
+            if (got <= 0)
+                break;
+            done += (uint32_t)got;
+        }
+    ic_file_close(h);
+    return (int)done;
+}
+
+static void librarian(void *arg)
+{
+    (void)arg;
+    struct names *s = ic_alloc(sizeof *s);                       /* large, so cached */
+    uint32_t loaded = 0;
+    if (!s)
+        return;
+    while (!ic_module_stopping()) {
+        if (!on) {
+            loaded = 0;                                          /* chosen again: the card may be another one */
+            ic_sleep_ms(50);
+            continue;
+        }
+        if (!loaded) {
+            names_load(s, list);
+            loaded = 1;
+            ic_log_u32("dmr.users", s->users);
+            __asm__ volatile("dmb" ::: "memory");
+            names = s;
+            names_gen++;
+        }
+        for (uint32_t i = 0; i < 4u && on; i++)
+            if (ask[i]) {
+                if (!names_fetch(s, list, ask[i]))
+                    ic_sleep_ms(1000);                           /* the card is out, or busy: asked again at the next drawing */
+                ask[i] = 0;
+                names_gen++;
+            }
+        ic_sleep_ms(20);
+    }
+}
 
 /* ---- speech ---- */
 
@@ -472,20 +529,67 @@ NOFPU static void button(uint32_t n, uint32_t y, const char *s, uint32_t colour)
     ic_gfx_text(BUTTON_X + 41u - 6u * (uint32_t)strlen(s) / 2u, y + 8u, s, 1, colour);
 }
 
-NOFPU static char *who(char *p, uint32_t group, uint32_t target, uint32_t source)
+NOFPU static char *part(char *p, const char *s, uint32_t most)
 {
-    p = put(p, group ? "TG " : "TO ");
-    p = put(num(p, (int32_t)target, 1), " DE ");
-    return num(p, (int32_t)source, 1);
+    while (*s && most--)
+        *p++ = *s++;
+    *p = 0;
+    return p;
+}
+
+NOFPU static const struct names_user *user(uint32_t id)          /* 0 = not known, or not yet */
+{
+    const struct names_user *u = names ? names_kept(names, id) : 0;
+    if (u)
+        return u->call[0] ? u : 0;
+    if (!names || !names->users || !id)
+        return 0;
+    for (uint32_t i = 0; i < 4u; i++)
+        if (ask[i] == id)
+            return 0;
+    for (uint32_t i = 0; i < 4u; i++)
+        if (!ask[i]) {
+            ask[i] = id;
+            break;
+        }
+    return 0;
+}
+
+/* large: "OH0ABC Name > Finland"; small: "1234567 OH0ABC Name, City > 244 Finland" */
+NOFPU static char *who(char *p, const struct names_repeater *at, uint32_t small, uint32_t group, uint32_t target, uint32_t source)
+{
+    const struct names_user *u = user(source);
+    if (!u || small)
+        p = num(p, (int32_t)source, 1);
+    if (u) {
+        p = part(part(part(p, " ", small), u->call, 8), " ", u->first[0] != 0);
+        p = part(p, u->first, 10);
+        if (small && u->city[0])
+            p = part(put(p, ", "), u->city, 20);
+    }
+    p = put(p, " > ");
+    const char *name = 0;
+    if (group)
+        name = names ? names_group(names, at, target) : 0;
+    else if ((u = user(target)) != 0)
+        name = u->call;
+    if (!name || small)
+        p = num(put(p, group ? "TG " : "ID "), (int32_t)target, 1);
+    if (name)
+        p = part(part(p, " ", small), name, 19);
+    return p;
 }
 
 NOFPU static void draw(const struct view *v)
 {
     static const char *const state[] = {"-", "IDLE", "CONTROL", "DATA", "CALL", "VOICE", "END"};
     static const char *const type[] = {"REPEATER", "HANDHELD", "DIRECT 1", "DIRECT 2"};
-    char b[96], *p;
+    char b[140], *p;
+    const struct names_repeater *at = names && v->colour >= 0 && v->type == 0 ? names_repeater(names, v->hz, v->colour) : 0;
     p = put(num(put(num(put(b, "DMR "), (int32_t)(v->hz / 1000000u), 1), "."), (int32_t)(v->hz / 100u % 10000u), 4), "  ");
-    if (v->colour >= 0)
+    if (at)
+        p = put(put(num(put(b, "CC "), v->colour, 1), "  "), at->name);
+    else if (v->colour >= 0)
         p = put(put(num(put(p, "CC "), v->colour, 1), "  "), v->type >= 0 && v->type < 4 ? type[v->type] : "");
     else
         p = put(p, "NO SIGNAL");
@@ -494,12 +598,12 @@ NOFPU static void draw(const struct view *v)
         const uint32_t s = v->slot[i].state;
         const int talk = s == DMR_VOICE || s == DMR_VOICE_HEADER;
         p = put(num(put(b, "S"), (int32_t)i + 1, 1), " ");
-        p = put(p, s < 7u ? state[s] : "?");
-        if (talk && v->slot[i].lc_ok) {
-            p = who(put(p, " "), v->slot[i].group, v->slot[i].target, v->slot[i].source);
-            if (v->slot[i].encrypted)
-                p = put(p, " ENC");
-        }
+        if (talk && v->slot[i].encrypted)
+            p = put(p, "ENC ");
+        if (talk && v->slot[i].lc_ok)
+            p = who(p, at, 0, v->slot[i].group, v->slot[i].target, v->slot[i].source);
+        else
+            p = put(p, s < 7u ? state[s] : "?");
         line(1u + i, ROW(1u + i), b, 2, talk ? IC_COL_ORANGE : GREY);
     }
     for (uint32_t i = 0; i < HEARD; i++) {
@@ -509,9 +613,8 @@ NOFPU static void draw(const struct view *v)
             continue;
         }
         p = put(num(put(num(b, h->hh, 2), ":"), h->mm, 2), " S");
-        p = who(put(num(p, h->slot, 1), " "), h->group, h->target, h->source);
-        p = put(num(put(p, " "), (int32_t)h->secs, 1), "S");
-        *p = 0;
+        p = put(num(put(num(p, h->slot, 1), " "), (int32_t)h->secs, 1), "S ");
+        p = who(p, at, 1, h->group, h->target, h->source);
         line(3u + i, ROW(3) + 10u * i, b, 1, IC_COL_TEXT);
     }
     p = num(put(b, "OFFSET "), v->offset, 1);
@@ -540,13 +643,14 @@ NOFPU static int hidden(void) { return ic_ui_two_bands() || ic_launcher_open(); 
 
 NOFPU void on_tick(void)
 {
-    static uint32_t drawn_dump, drawn_voice;
+    static uint32_t drawn_dump, drawn_voice, drawn_names;
     const uint32_t v = choice | talking << 2;
     if (!started) {
         started = 1;
         if (!ic_overlay_open(0, IC_SCREEN_H))
             ic_log("dmr.no_overlay");
         ic_log_u32("dmr.thread", ic_thread_start(worker, 0, 16384));
+        ic_log_u32("dmr.thread2", ic_thread_start(librarian, 0, 4096));
     }
     if (ic_launcher_epoch() != epoch) {
         epoch = ic_launcher_epoch();
@@ -558,10 +662,11 @@ NOFPU void on_tick(void)
         shown = 0;
         return;
     }
-    const uint32_t g = gen;
-    if (shown && g == drawn_gen && dump_state == drawn_dump && v == drawn_voice)
+    const uint32_t g = gen, n = names_gen;
+    if (shown && g == drawn_gen && n == drawn_names && dump_state == drawn_dump && v == drawn_voice)
         return;
     drawn_gen = g;
+    drawn_names = n;
     drawn_dump = dump_state;
     drawn_voice = v;
     if (!shown)
