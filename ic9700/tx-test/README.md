@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers three questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md) with the radio's own D-STAR transmission: which bit switches the carrier in DV, how fast, and which value of the D-STAR DSP's command `12 30` sets the deviation. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **Works in an emulator; not yet run on a radio.**
+Answers three questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md) with the radio's own D-STAR transmission: which bit switches the carrier in DV, how fast, and which value of the D-STAR DSP's command `12 30` sets the deviation. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **GATE and LEVEL run once each on a radio, 2027-01-01.**
 
 **The app can't key the radio.** It waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -50,6 +50,15 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | Power above 0, FM, not armed | not touched |
 | Together with DMR RX, and with the program built for it | both load |
 
-What the emulator can't show: whether the FPGA and the DSP do anything with it. That is the question for the radio.
+## Measured on a radio, 2027-01-01
+
+| | |
+|---|---|
+| Bit 4 | switches the carrier in DV: off in 3.5 ms, on in about 17 ms, nothing left in the gaps |
+| Bit 16, rise time | no effect in DV |
+| First value | the amplitude: 0x3000 instead of 0x6000 halves the deviation, 1092 to 551 Hz, at once |
+| Third value | no effect, so the two PRE plans weren't needed |
+
+Everything was back to stock afterwards. What it means: [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md).
 
 MIT.

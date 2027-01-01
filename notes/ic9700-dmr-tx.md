@@ -5,7 +5,7 @@ Desk study, PC chain and two measurements on a real IC-9700, 2027-01-01. The IC-
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
 
-**Short answer:** probably yes, and the two measurements went well. The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator (M), but needs an own program in the D-STAR DSP. The carrier can be switched completely (M): in CW by the keying bit, in DV presumably by another bit of the same word, with a ramp of 3.6 ms that is slower than DMR wants. Both, and the input's range, can be tried with an app on the main CPU, without changing the D-STAR DSP or the FPGA.
+**Short answer:** probably yes, with two things to solve: the D-STAR input has too little deviation for DMR as it is, and the carrier comes on too slowly in DV (both M). The sound and the call data are ordinary software. The D-STAR input is a clean way into the modulator, but reaches 1.45 kHz where DMR needs 3.2 (the limit itself is a conclusion, not measured), and needs an own program in the D-STAR DSP. So the sound path (A) leads now; it needs the main CPU only. An app on the main CPU can switch the carrier completely and to 0.2 ms, in CW by the keying bit, in DV by bit 4 of the same word. In DV it takes 17 ms to come up to full level again.
 
 | Piece | State |
 |---|---|
@@ -58,8 +58,8 @@ O: the D-STAR DSP (IC502) sends the modulator finished frequency samples, 16 bit
 - The codec part of Icom's DSP program isn't needed and stays untouched: its licence forbids taking it apart.
 - **The path is flat (M).** 10 s of stock D-STAR, 48,071 bits: the response is that of ideal GMSK (BT 0.5) within 0.1 dB from 8 Hz to 3.2 kHz, only 0.8 dB lower in all (1090 Hz deviation instead of 1200). Runs of up to 13 equal bits keep their deviation; the normal path's 200 Hz high-pass would pull them down within a few bits. DMR's signal ends at 2.9 kHz. So no correction, and no headroom problem as in A. (The sum of DSP and FPGA was measured. That one undoes a filter in the other is unlikely, not excluded.)
 - **Open: the range.** DMR's outer symbols are at 1944 Hz, its peaks at about 3.2 kHz (99.9 % of the time below) and 3.7 kHz at most (S). D-STAR as measured has 1090 Hz.
-  The main CPU sends the DSP its output settings once at start, command `12 30` (O and icom-emu): six 16-bit values 0x6000, 0, 0x2af8 (11000), 10, 80, 80, then three more. OpenHamShack: this command sets amplitude, offset and polarity. Which value is the amplitude isn't known:
-  if 11000, the 16-bit samples reach 3.2 kHz and DMR just fits; if 0x6000, only 1.45 kHz and it doesn't (I).
+  The main CPU sends the DSP its output settings once at start, command `12 30` (O and icom-emu): six 16-bit values 0x6000, 0, 0x2af8 (11000), 10, 80, 80, then three more. OpenHamShack: this command sets amplitude, offset and polarity. **M: the first is the amplitude** (0x3000 halves the deviation, 1092 → 551 Hz; the third does nothing up to 32767, also during a transmission):
+  0x6000 makes 1092 Hz, so 0x7fff makes 1.45 kHz, and DMR's peaks of 3.2 kHz don't fit (I: if the value is signed and the samples have the same full scale).
 - **That can be tried without an own DSP program:** the stock firmware has a function for each of these values (first 0x2020d2c0, third 0x2020d320 in J 1.50), which it never calls itself. Change one, send stock D-STAR into the dummy load, measure the deviation.
 
 ## Time slots
@@ -104,6 +104,22 @@ Read in the listing of E 1.50; J has the same code 0x10 further on and the same 
 - One reason for no: the frequency is not in the list of transmit bands at 0x2047156c, pairs of first and last Hz, ended by 0xffffffff. The list comes from the SUB CPU; JJ1BBY's emulator has none, so there the radio never transmits. With the three amateur bands written into it, a D-STAR transmission runs from start to end: +0x600 = 0x00800000 at 5 ms, 0x00800010 at 8 ms after PTT; at the end 0x00800000, 5 ms later receive.
 - Low byte of `+0x610` = the RF POWER setting, 0 to 255, also at 0x20410624.
 
+### Switched by an app in DV (M, [ic9700/tx-test](../ic9700/tx-test/README.md), lowest power)
+
+Bit 4 off and on every 30 ms in a stock D-STAR transmission, two parts of 2 s:
+
+| | |
+|---|---|
+| Bit 4 | **is the gate.** The carrier follows each time |
+| Bit 16 | does nothing in DV |
+| Gaps | -47 dB in 8 kHz, the same as the HackRF's noise |
+| Off | straight line, 3.5 ms from full to nothing; each within 0.03 ms |
+| On | 5 % to 10 % 1 ms, to half 6.3 ms, to 90 % 15 ms, full after about 17 ms; each within 0.2 ms. The same climb as at the start of a stock transmission |
+| From the word to the carrier | the same for on and off within 0.2 ms |
+| Rise time 8 ms in `+0x620` | no difference |
+
+So the time is exact enough for slots, but the level climbs through more than half of a burst of 27.5 ms. CW on the same hardware needs 1.6 ms. It looks like a soft start or the power control beginning from zero after each gap (I); what sets its speed isn't known. A receiver near by that looks at frequency only may not mind, a repeater would. Higher power may differ.
+
 **What a ramp of 3.6 ms means:** between two bursts there are 2.5 ms. Either the edges of our own burst are weaker (a receiver that looks at frequency only hardly minds), or the other slot hears our ramp for up to 1 ms on each side. Fine for a hotspot or direct mode, not clean for a repeater.
 
 ## Patent
@@ -115,8 +131,8 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 1. **Done. On the PC:** microphone recording → encoder → frames → waveform → our own receiver. No radio.
    Also done: sent by a HackRF at its lowest gain, received by a handheld.
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
-3. **Next. A small test app, same set-up, stock D-STAR as the signal. Built and working in the emulator ([ic9700/tx-test](../ic9700/tx-test/README.md)), not yet on the radio:** (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three need the main CPU only. Then the rest: drive voltage, higher power.
-   If (c) fails, B is out without a change in the FPGA, and A remains. Not looked at: the DSP's own program and the FPGA's contents.
+3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
+   **Next:** (a) in the main CPU's code, what sets the speed of the climb, and what is different in CW; (b) the ceiling of B for certain: amplitude 0x7fff, and the second value, presumably an offset in the samples' own unit; (c) A: our signal through `DR_MOD` in FM. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 4. Bursts into the dummy load, decoded by another DMR receiver.
 5. A hotspot at lowest power. A repeater only when slot timing and the gap are proven.
 
