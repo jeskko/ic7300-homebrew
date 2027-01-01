@@ -12,7 +12,7 @@ What the firmware does with these files (signature, two slots, J against E): [ic
 | 0x0C | 8 characters: version of the front/sub CPU program (`2.10-E00`); zeros in J files |
 | 0x14 | 4 + 4 characters: DSP (`3.62`, in 1.60 `3.71`) and FPGA (`3.27`) versions |
 | 0x1C | length of the main part, always 0x800000 |
-| 0x20, 0x28 | lengths of the two front/sub programs, together one part; after each its unpacked length |
+| 0x20, 0x28 | lengths of the two sub CPU programs, together one part: its 32 KB flash image and the 1,288-byte program that writes it, run from RAM; after each its unpacked length |
 | 0x30, 0x34 | packed and unpacked length of part 3 |
 | 0x38 | main part, MD5 |
 | then | front/sub part, MD5 (E only; J has the 16 bytes for the MD5, but no part) |

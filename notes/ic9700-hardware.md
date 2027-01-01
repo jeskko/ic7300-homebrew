@@ -168,6 +168,20 @@ Reads the region diodes, power amplifier temperatures, paddle and transmit lines
   ST's own boot loader (from memory), so CP302 is presumably where the factory applies 3.3 V (I).
 - Open jumper CP311 (V36.5 / H199.5) sits between its reset line and a header pad (C); the schematic shows the header side unconnected (R).
 
+### Reading the J program out of the chip
+
+J files carry no sub CPU program (all 20 local ones, 1.02 to 1.60: version field zeros, length 0; E150 is longer than J150 by exactly the 15,961 bytes of that part). So the only copy of `2.10-J00` is in the radio. Nothing of this has been tried on a radio; the addresses are from the E program `2.10-E00` (2027-01-01).
+
+**How the sub CPU is updated** ✅ (listing, and E's loader run in a Cortex-M0 simulator): the E part unpacks to a full 32 KB flash image and a 1,288-byte program for RAM. The loader sits in the first 8 KB, the program behind it from 0x08002000.
+The main CPU sends `ICOM3913S`, a start value, a type byte (99 = take any version), 8 characters of version, a 16-bit length, then the RAM program, scrambled. The loader stores it from 0x20000008 on, **erases 0x08002000–0x08007fff**, and only then starts it.
+
+- ⚠ **The regular way destroys what we want to read**: 14 pages were erased in the simulator before the RAM program's first instruction.
+- **A way before the erase** ✅ in the simulator: the loader doesn't check the length, and RAM is only 4 KB. Announce 0xffff bytes, let the data run over the stack, stop sending; the loader times out and returns into our code. Worked at all 65 stack depths tried, no erase, flash unchanged. Such a program can read the whole flash and the option bytes and send them over the same link; it isn't written yet.
+  Read-out protection doesn't stop it: the chip has started from its own flash (from memory of ST's manual).
+- **Open:** is the J chip's loader the same as E's? If not, the likely result is a hang until the next reset, with the program intact, because the erase comes only after a complete transfer. An app on the main CPU would have to drive the link (`SCIF3`) itself.
+- **Over the header (SWD):** needs the radio opened, GND, SWDIO, SWCLK (pin 37, its pad not found yet) and reset. Works at once if read-out protection is off. ⚠ If it is on, **never let the tool "unlock" it: that erases the chip.** Read the option bytes first, nothing else.
+- Scripts: `scratch/ic9700-sub/` (not in git).
+
 ## Region diodes
 
 Eight row lines `IMS0`–`IMS7` (PB8–PB15) and three column lines `IMR0`–`IMR2` (PC13–PC15, pulled down by R317–R319), diodes L1SS400 (N). At V34–56 / H208–211 (R).
