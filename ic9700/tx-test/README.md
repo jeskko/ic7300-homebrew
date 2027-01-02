@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB. Of 0.8.0 SLOTS, three times at 10 W and twice at 50 W: all edges at their step. Of 0.9.0 TIMING, once at 10 W: in step with a handheld, 1.55 ms late. 0.9.1 takes that off and counts the IF without losses; emulator only so far.
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB. Of 0.8.0 SLOTS, three times at 10 W and twice at 50 W: all edges at their step. Of 0.9.0 TIMING, once at 10 W: in step with a handheld, 1.55 ms late. Of 0.9.1 the same: in the middle, 0.01 ms off.
 
 **The app can't key the radio.** GRID measures in receive and stops if anybody transmits. In all other plans the app waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -47,7 +47,7 @@ The FPGA takes changes over in steps of 0.5 ms of its own clock, which part from
 
 In BURSTS and SLOTS the samples are tied to the gaps: the app reads from the DMA's counter which sample is leaving at 0.9 s, adds the time to the step, and counts from there. The sound has the same clock as the steps (measured to 0.4 ppm), so they stay together.
 
-**TIMING:** the IF's samples are counted against the steps the same way. A sync found in the IF is then so and so many samples after a step, and our bursts are planned from there. A step is 0.5 ms, so the edges can be up to 0.25 ms off; the sound makes up for the rest, to one sample. What the signal needs from the aerial to the IF buffer and from a step to the aerial is `DELAY` in the source: 1.548 ms, from one recording of both signals. A second run has to confirm it.
+**TIMING:** the IF's samples are counted against the steps the same way. A sync found in the IF is then so and so many samples after a step, and our bursts are planned from there. A step is 0.5 ms, so the edges can be up to 0.25 ms off; the sound makes up for the rest, to one sample. What the signal needs from the aerial to the IF buffer and from a step to the aerial is `DELAY` in the source: 1.548 ms, from a recording of both signals, confirmed by a second one (0.010 ms off).
 
 At the end, on STOP and when the app is closed, everything is as stock had it. None of it is stored; switching the radio off clears it too.
 
