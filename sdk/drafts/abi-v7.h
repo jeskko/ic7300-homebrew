@@ -1,4 +1,4 @@
-/* DRAFT, 2027-01-02, for discussion: https://github.com/jeskko/ic7300-homebrew/discussions/5
+/* DRAFT, 2027-01-02 (second version: HB_PANEL_FB added), for discussion: https://github.com/jeskko/ic7300-homebrew/discussions/5
  * Nothing uses this file yet. Please don't build loaders or apps from it until it is agreed.
  *
  * Homebrew loader <-> app interface, version 7.
@@ -21,7 +21,12 @@
 #define HB_APP_MAGIC        0x31304248u     /* "HB01" */
 
 /* RAM: as in version 4. An app may use everything from HB_APP_REGION to HB_HEAP_END as one piece, if it uses
- * neither the framebuffers nor the heap (LA5VNA's big apps). The loader only checks the end. */
+ * neither the framebuffers nor the heap (LA5VNA's big apps). The loader only checks the end.
+ * New: HB_PANEL_FB, 128 KB below the loader, also belongs to the running app, normally as the picture for the
+ * lower half of the screen (480x136 RGB565, 0x1fe00 bytes). No loader keeps anything there, and an app finds
+ * it with any content. 0x205fd000 to 0x205fffff is for neither: patches of the firmware may use it. */
+#define HB_PANEL_FB         0x205dd000u
+#define HB_PANEL_FB_SIZE    0x00020000u
 #define HB_APP_REGION       0x20610000u
 #define HB_APP_REGION_SIZE  0x00100000u     /* 1 MB: an app that uses framebuffers and heap */
 #define HB_APP_MAX_SIZE     0x001f0000u     /* 1984 KB: what the loader accepts */
@@ -262,6 +267,7 @@ _Static_assert(sizeof(void *) != 4 || offsetof(struct hb_loader_api, audio_hook)
 _Static_assert(sizeof(void *) != 4 || offsetof(struct hb_loader_api, find) == 0x1c, "find() moved");
 _Static_assert(sizeof(struct hb_app_header) == 32, "app header");
 _Static_assert(sizeof(struct hb_need) == 24, "hb_need");
+_Static_assert(HB_PANEL_FB_SIZE >= 480 * 136 * 2, "panel picture");
 #endif
 
 #endif

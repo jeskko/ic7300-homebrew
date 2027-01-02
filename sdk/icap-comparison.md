@@ -50,7 +50,7 @@ LA5VNA and Cristiano agree to version 7 with `find(name)` and won't use 5 or 6 f
 
 | Point | From | State |
 |---|---|---|
-| "tx" with `end_with`, "ptt", "rxmute", "mic" | LA5VNA | names suggested by us, no objection so far |
+| "tx" with `end_with`, "ptt", "rxmute", "mic" | LA5VNA | agreed 2027-01-02, from reading the code |
 | "decoder": `spectrum_decoder`, `launch_mode` and the metadata trailer of the app file | Cristiano | new |
 | A version and a size at the start of every extension table | Cristiano | new; "tx" then gets two words in front of LA5VNA's table |
 | A list of required extensions in the app file, so the loader can refuse the app before starting it | Cristiano | new |
@@ -63,6 +63,7 @@ LA5VNA and Cristiano agree to version 7 with `find(name)` and won't use 5 or 6 f
 - **`find("mic")` says that the microphone is there at all; its field `while_tx` says whether also during the app's own transmission.** LA5VNA's apps get it with Icom's DSP program too, just not while they transmit.
 - **`find` is at +0x1c, not +0x14:** walker6253's version 4 apps write to +0x14 and +0x18 when they start and end, and would overwrite it.
 - New: "exit" (walker6253), "panel" (K9KJ), apps of up to 1984 KB (LA5VNA). Hardware floating point needs nothing from the loader; it is a build option of the app.
+- **LA5VNA agrees (2027-01-02)**, with one addition, now in the draft: `HB_PANEL_FB`, 128 KB below the loader at `0x205dd000`, where RADERX and MICTEST2 draw the lower half of the screen. The firmware leaves it alone on 1.42 and 1.43 ([memory-map.md](../notes/memory-map.md)), and the sources of the other projects here don't use it. icom-emu's longer menu texts start inside it, at `0x205f0000`; they would fit in the 12 KB above it, from `0x205fd000`. icom-emu hasn't been told yet.
 - Open: whether "task" needs more than a free place and the task's number.
 
 Cristiano's loader also refuses version 4 apps (`HB_ABI_MIN_APP` is 5), which version 7 would end. They would like to rebuild once, when the interface is settled.

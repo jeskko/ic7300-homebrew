@@ -221,6 +221,19 @@ scenario step and diffs it against the previous dump. Any write, zeroing include
   UI framebuffer sits at `0x20974fe0`. A zero-page scan underestimates use there: GR2 read only
   88 KB non-zero of its 255 KB, because black pixels read as zero.
 
+### Below the loader, `0x205dd000`–`0x205fffff` (2027-01-02) ✅ emulator only
+
+Free too. LA5VNA's big apps keep the picture for the lower half of the screen there (`0x205dd000`–`0x205fcdff`), and the
+draft of loader interface version 7 gives the app that area (`sdk/drafts/abi-v7.h`). The sweep above couldn't see it, because
+the loader's own image is padded with zeros there. So `ram_marker_sweep.py --stock` ran on unmodified 1.42 and 1.43, from
+`0x205dc000` to `0x2060ffff`:
+
+- The firmware writes everything up to `0x205dcf5f`, the end of its stacks, and nothing above, on both versions.
+- Same scenario as above, without the apps. Here too the emulated card dropped out during SD save/load, so that part is
+  incomplete, and no voice memory was recorded.
+- icom-emu reserves `0x205f0000`–`0x205fffff` for its own patches and has checked that part on stock 1.42 as well. What it puts
+  there today is menu texts that have become longer than Icom's, from `0x205f0000` up: **a half-screen picture would paint over them**.
+
 ## Screen capture and voice recording: every buffer, traced statically (2026-09-25) ✅
 
 These are the two features the marker sweep couldn't exercise. Every buffer they touch is a fixed

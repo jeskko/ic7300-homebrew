@@ -13,6 +13,11 @@ writes during the scenario does not, so the answer is only as good as the scenar
 --flash is the sdk/loader/ firmware and --sd a card with \homebrew\{ABOUT,CUBE,HELLO,MINES}.BIN
 (sdk/loader/README.md, "Build and test"): the SDK apps are the positive control. The run takes
 about 10 minutes, and exits non-zero if the control fails or the radio stops answering CI-V.
+
+--stock sweeps the RAM below the loader (0x205dd000-0x205fffff) with an unmodified firmware: the
+loader's own image is padded with zeros there, which would wipe the markers. The control is then
+the firmware's stacks right below (0x205dcb60-0x205dcf5f), which must show up as written. Runs can
+share the work: --steps 0:5 and --steps 5: at the same time, each with its own --work.
 Library use: Sweep(..., launch=False) attaches to one already running, for interactive work.
 """
 
@@ -40,6 +45,9 @@ EEPROM = REPO / "qemu-machine" / "riic2_eeprom.img"
 # firmware (2026-09-25), from the page after the loader up to the first firmware-used page.
 START, END = 0x20601000, 0x2080b000
 KEY = 0x5A3C96E1
+STOCK_START, STOCK_END = 0x205DC000, 0x20610000     # --stock
+STOCK_RAM_END = 0x205DD000                          # the firmware's own RAM ends at 0x205dcf60
+STACKS = (0x205DCB60, 0x205DCF60)
 
 
 def marker_words(start: int, end: int) -> bytes:
@@ -329,19 +337,27 @@ def main() -> None:
     ap.add_argument("--sd", type=Path, required=True,
                     help="card image with \\homebrew\\{ABOUT,CUBE,HELLO,MINES}.BIN; a copy is used")
     ap.add_argument("--work", type=Path, default=REPO / "scratch" / "ram_sweep")
-    ap.add_argument("--start", type=lambda s: int(s, 0), default=START)
-    ap.add_argument("--end", type=lambda s: int(s, 0), default=END)
+    ap.add_argument("--start", type=lambda s: int(s, 0))
+    ap.add_argument("--end", type=lambda s: int(s, 0))
+    ap.add_argument("--stock", action="store_true", help="--flash is a firmware without our loader")
+    ap.add_argument("--steps", default=":", help="part of the scenario, as a Python slice, e.g. 0:5")
     args = ap.parse_args()
+    args.start = args.start or (STOCK_START if args.stock else START)
+    args.end = args.end or (STOCK_END if args.stock else END)
+    lo, hi = (int(x) if x else None for x in args.steps.split(":"))
+    steps = [s for s in SCENARIO[lo:hi] if not (args.stock and s[1] is step_apps)]
     args.work.mkdir(parents=True, exist_ok=True)
     sd = args.work / "sd.img"
     sd.write_bytes(args.sd.read_bytes())
 
-    sw = Sweep(args.flash, sd, args.work, args.start, args.end)
+    sw = Sweep(args.flash, sd, args.work, args.start, args.end,
+               sock_dir=str(args.work.resolve()))
     ok = True
     try:
         time.sleep(1.0)
         sw.connect()
-        pre = runs(sw.dump("00-reset"), sw.start)
+        pre = [r for r in runs(sw.dump("00-reset"), sw.start)
+               if not args.stock or r[1] > STOCK_RAM_END]       # the stacks are in use by now
         print(f"markers at reset: {'intact' if not pre else 'DAMAGED'}")
         if not wait_civ(sw):
             sys.exit("no CI-V reply: boot failed")
@@ -350,7 +366,11 @@ def main() -> None:
         prev = sw.dump("01-boot")
         firmware = runs(prev, sw.start)
         print(f"boot: {sum(b - a for a, b in firmware)} B written\n{fmt_runs(firmware)}")
-        for n, (name, fn) in enumerate(SCENARIO, 2):
+        if args.stock:
+            good = any(a < STACKS[1] and b > STACKS[0] for a, b in firmware)
+            print(f"control: {'PASS' if good else 'FAIL'} -- the firmware's stacks show up as written")
+            ok &= good
+        for n, (name, fn) in enumerate(steps, 2):
             fn(sw)
             sw.shot(f"{n:02d}-{name.split()[0]}{n}")
             cur = sw.dump(f"{n:02d}")
@@ -375,6 +395,10 @@ def main() -> None:
                 print(fmt_runs(new))
         print(f"\nfirmware writes into {sw.start:#x}-{sw.end - 1:#x}, whole scenario: "
               f"{sum(b - a for a, b in firmware)} B\n{fmt_runs(firmware)}")
+        if args.stock:
+            above = [(max(a, STOCK_RAM_END), b) for a, b in firmware if b > STOCK_RAM_END]
+            print(f"of these from {STOCK_RAM_END:#x} on:\n{fmt_runs(above)}")
+            ok &= not above
     finally:
         sw.stop()
     sys.exit(0 if ok else 1)
