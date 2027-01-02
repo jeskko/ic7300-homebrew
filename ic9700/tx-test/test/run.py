@@ -420,6 +420,55 @@ def cut():
     let_go(r)
 
 
+def grid(place):
+    """GRID against an FPGA that takes a commit over at its next step of 0.5 ms: the step is found wherever it is (`place`, us), no word is changed"""
+    r = start(6, arm=False, mode=5)
+    step, sent, tick = [0.], [], []
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: sent.append((r.now(), v & 15)), None, 0x0400073C, 0x0400073C)
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: tick.append((r.now(), v - 1)), None, APP["now"], APP["now"])     # at the end of each tick's work
+
+    def taken(uc, acc, a, n, v, _):
+        t = (r.now() - step[0]) // .0005 * .0005 + step[0]                           # the last step
+        has = next((v for at, v in reversed(sent) if at <= t), None)
+        if has is not None:
+            uc.mem_write(0x040007E8, struct.pack("<I", has))
+    r.uc.hook_add(U.UC_HOOK_MEM_READ, taken, None, 0x040007E8, 0x040007E8)
+    before = {reg: r.read(0x204B6A9C + reg) for reg in (0x600, 0x610, 0x620, 0x704)}
+    r.tap(ARM)
+    even = next(t for t, n in tick[2:] if n % 2 == 0)
+    step[0] = even % .0005 + int(place) * 1e-6
+    r.tap(ARM)
+    tick.clear(), r.log.clear()
+    r.tap(ARM)                                                                       # from the start, now that the steps are known
+    r.run(8.5)
+    got = [r.app("grid_step"), r.read(APP["grid_step"] + 4)]
+    fit, bad = r.app("grid_fit") + r.read(APP["grid_fit"] + 4), r.app("grid_bad")
+    r.shot("done")
+    at = {n: t for t, n in tick if n < 64 * 512}
+    want = np.median([(step[0] - t) % .0005 for n, t in at.items() if n % 2 == 0]) * 1e6
+    delay = {}
+    for t, a, v in r.log:
+        if a == 0x73C:
+            n = min(at, key=lambda k: abs(at[k] - t)) if not delay else n + round((t - last) / .016) * 64
+            i, n0 = divmod(n, 64)
+            base = at.get(i * 64 + 8 + (i & 1))
+            if base is not None and 0 <= t - base < .0008:
+                delay.setdefault(i >> 1 & 15, []).append((t - base) * 1e6)
+            last = t
+    print("     commit after the tick, us, by extra words:", {k: f"{np.median(v):.0f} ({min(v):.0f}-{max(v):.0f})" for k, v in sorted(delay.items())})
+    # a step right on a tick: chance decides which tick sees it, so half of the probes can't agree
+    off = max(abs((g - want + 250) % 500 - 250) for g in got)
+    check(f"step {want:.0f} us after an even tick: found {got}, {fit} of 512 probes agree, {bad} spoilt, pause {r.app('grid_pause')} us; state {r.state()}", off < 30 and fit > (200 if min(want, 500 - want, abs(want - 250)) < 10 else 480) and r.state() == "done")
+    words = [(a, v) for _, a, v in r.log if a != 0x73C]
+    check(f"{len(words)} words sent besides the commits, none of them a change", all(a in before and v == before[a] for a, v in words))
+    r.tap(ARM)
+    r.ptt(1)
+    r.run(.1)
+    check(f"a transmission stops it: {r.state()}", r.state() == "refused")
+    r.ptt(0, wait=.5)
+    let_go(r)
+
+
 def refuse():
     """transmissions it must not touch"""
     r = start(power=1)
@@ -493,5 +542,5 @@ def early():
     let_go(r)
 
 
-globals()[WHAT]()
+globals()[WHAT.partition("-")[0]](*WHAT.split("-")[1:])
 sys.exit(wrong)

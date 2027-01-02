@@ -23,8 +23,11 @@
  *              moment stock begins to transmit: 0 - 1 no carrier (CW mode, no mark), 1 - 2 steady with the noise of BURSTS,
  *              2 - 17.6 bursts as in BURSTS, but FM comes 0.5 (2 - 5.9), 0.75 (- 9.8), 1 (- 13.7) and 1.5 ms (- 17.6) after the
  *              mark; then no carrier until stock has ended, and 20 ms more
+ *   GRID   receive, nobody may transmit: when does the FPGA take over what was sent? 8 s, a commit every 16 ms without any change
+ *              in the words, after 0 to 15 of stock's pauses between words and on odd and even ticks; then reads which commit the
+ *              FPGA has. Shows the place of its steps of 0.5 ms against our ticks, for the first and the second 4 s
  *
- * It acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. It lets go at
+ * Except for GRID it acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. It lets go at
  * the end of the transmission, or when any of that stops being true; then it must be armed again.
  *
  * The gate: the "on" value is always the word stock sent last, read at that moment. Stock stores a word before it queues it,
@@ -49,6 +52,10 @@
 #define OUR_SOUND   0x80FFu                                      /* +0x704 as stock has it for sound from the LAN. Byte 0 must not be 0, see the notes */
 #define RISE        0x3000000u                                   /* in +0x620 */
 #define MODE        0xFF0000u
+#define TAKEN       (*(const volatile uint32_t *)(FPGA + 0x7E8u))    /* low 4 bits: the last commit the FPGA has; stock reads it the same way */
+#define QUEUE_IN    (*(const volatile uint8_t *)0x204B7638u)     /* of the 74 places; equal = nothing waits */
+#define QUEUE_OUT   (*(const volatile uint8_t *)0x204B7639u)
+#define QUEUE_BUSY  (*(const volatile uint8_t *)0x204109B8u)
 #define CW          0x020000u
 #define DMA4_STATUS (*(const volatile uint32_t *)0xE8200124u)    /* DR_MOD; bit 7 = which half is being sent, bit 6 = one is done and stock hasn't seen it */
 #define DMA4_LEFT   (*(const volatile uint32_t *)0xE8200120u)    /* bytes of that half still to go */
@@ -66,7 +73,7 @@
 #define LINGER      MS(20u)                                      /* SLOTS: FM again only when stock's own ramp is surely over */
 #define PATIENCE    MS(180000u)                                  /* armed, and nobody transmits */
 
-enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLANS };
+enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLAN_GRID, PLANS };
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t on, plan, state, now;                   /* now: ticks since the carrier came on */
@@ -262,6 +269,83 @@ NOFPU static void fill(void)
         __asm__ volatile("mcr p15, 0, %0, c7, c10, 1\n\tdmb" :: "r"(a) : "memory");
 }
 
+/* ---- GRID, in receive ---- */
+
+enum { PROBE = 64, PROBES = 512 };                               /* ticks from one to the next; how many */
+volatile uint8_t grid[2][2][16][6];                              /* [first, second half of the time][odd tick][extra words]: seen at the 1st to 5th tick after, or later */
+volatile uint32_t grid_bad, grid_step[2], grid_fit[2], grid_pause;           /* spoilt by stock's own words; us after an even tick; how many probes agree */
+static uint32_t sent_at, sent_as;
+
+NOFPU static void grid_plan(void)
+{
+    const uint32_t i = now / PROBE, odd = i & 1u, words = i >> 1 & 15u, t = now % PROBE;
+    if (i >= PROBES) {
+        state = DONE;
+        return;
+    }
+    if (t == 8u + odd) {
+        sent_as = 99u;
+        if (QUEUE_IN != QUEUE_OUT || QUEUE_BUSY || ((TAKEN ^ SENT_COMMIT) & 15u))
+            grid_bad++;
+        else {
+            for (uint32_t n = 0; n < words; n++)
+                queue(SENT(0x704u), FPGA + 0x704u);              /* what it has already */
+            commit();
+            sent_as = WANT_COMMIT, sent_at = now;
+        }
+    } else if (sent_as < 99u && now > sent_at) {
+        const uint32_t later = now - sent_at;
+        if (WANT_COMMIT != sent_as)
+            grid_bad++, sent_as = 99u;
+        else if (!((TAKEN ^ sent_as) & 15u) || later >= 6u)
+            grid[i >= PROBES / 2][odd][words][(later < 6u ? later : 6u) - 1u]++, sent_as = 99u;
+    }
+    now++;
+}
+
+/* From the main loop, once: the place of the steps and the pause between two words (35 us by stock's timer, and its interrupt)
+ * that explain most probes; the middle where several do equally well */
+NOFPU static void grid_result(void)
+{
+    static uint16_t places[100];
+    uint32_t most = 0;
+    static const uint8_t pauses[7] = {40, 42, 38, 44, 36, 46, 48};   /* the likeliest first: it stays if others fit no better */
+    for (uint32_t i = 0; i < 7u; i++) {
+        const uint32_t pause = pauses[i];
+        uint32_t fit[2] = {0, 0}, place[2] = {0, 0};
+        for (uint32_t half = 0; half < 2u; half++) {
+            uint32_t longest = 0, run = 0;
+            for (uint32_t b = 0; b < 500u; b += 5u) {
+                uint32_t n = 0;
+                for (uint32_t k = 0; k < 32u; k++) {
+                    const uint32_t tick = (k >> 4) * 250u, there = tick + (k & 15u) * pause + 3u;
+                    uint32_t step = b, seen = 1;                 /* the first step after it got there, and the first tick after that */
+                    while (step < there)
+                        step += 500u;
+                    while (tick + seen * 250u < step)
+                        seen++;
+                    if (seen <= 6u)
+                        n += grid[half][k >> 4][k & 15u][seen - 1u];
+                }
+                places[b / 5u] = (uint16_t)n;
+                if (n > fit[half])
+                    fit[half] = n;
+            }
+            for (uint32_t i2 = 0; i2 < 200u; i2++) {             /* the longest row of equally good places, also past 500 = 0 */
+                run = places[i2 % 100u] == fit[half] ? run + 1u : 0u;
+                if (run > longest)
+                    longest = run, place[half] = (i2 * 5u + 500u - (run - 1u) * 5u / 2u) % 500u;
+            }
+        }
+        if (fit[0] + fit[1] > most) {
+            most = fit[0] + fit[1];
+            grid_pause = pause;
+            for (uint32_t half = 0; half < 2u; half++)
+                grid_step[half] = place[half], grid_fit[half] = fit[half];
+        }
+    }
+}
+
 NOFPU void on_time(void)
 {
     if (settle && --settle == 0u)                                /* once more, should stock's own commit have met ours */
@@ -273,6 +357,22 @@ NOFPU void on_time(void)
             restore();
             settle = MS(2u);
         }
+        return;
+    }
+    if (plan == PLAN_GRID) {
+        if (!on || (SENT(0x600u) & SENDING)) {
+            state = REFUSED;
+            return;
+        }
+        if (s == ARMED) {
+            for (uint32_t i = 0; i < sizeof grid; i++)
+                ((volatile uint8_t *)grid)[i] = 0;
+            now = grid_bad = grid_fit[0] = grid_fit[1] = 0;
+            sent_as = 99u;
+            tx_runs++;
+            state = RUNNING;
+        }
+        grid_plan();
         return;
     }
     if (!stock_sends()) {
@@ -399,16 +499,37 @@ NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, ui
 
 NOFPU static void draw(void)
 {
-    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS"};
-    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", "STOPPED: POWER OR BAND"};
+    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID"};
+    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;
     line(0, "TX TEST  DUMMY LOAD ONLY", IC_COL_WARN);
     line(1, states[s], s == ARMED || s == RUNNING ? IC_COL_ORANGE : s == REFUSED ? IC_COL_WARN : IC_COL_TEXT);
-    p = put(num(put(b, "TIME "), now / MS(1000u)), ".");
-    num(put(num(p, now / MS(100u) % 10u), "  SWITCHED "), tx_switches);
-    line(2, b, IC_COL_TEXT);
-    if (plan < PLAN_KEY) {
+    if (plan != PLAN_GRID) {
+        p = put(num(put(b, "TIME "), now / MS(1000u)), ".");
+        num(put(num(p, now / MS(100u) % 10u), "  SWITCHED "), tx_switches);
+        line(2, b, IC_COL_TEXT);
+    }
+    if (plan == PLAN_GRID) {                                     /* even ticks, 0 to 15 extra words; the digit: seen at which tick after, X = not always the same */
+        p = b;
+        for (uint32_t k = 0; k < 16u; k++) {
+            char c = '-';
+            for (uint32_t d = 0; d < 6u; d++)
+                if (grid[0][0][k][d] + grid[1][0][k][d])
+                    c = c == '-' ? (char)('1' + d) : 'X';
+            *p++ = c;
+        }
+        num(put(p, "  BAD "), grid_bad);
+        line(2, b, IC_COL_TEXT);
+        if (s == DONE) {
+            if (!(grid_fit[0] + grid_fit[1]))
+                grid_result();
+            p = num(put(b, "STEP "), grid_step[0]);
+            p = num(put(num(put(p, "/"), grid_step[1]), " FIT "), grid_fit[0] + grid_fit[1]);
+            num(put(p, " P"), grid_pause);
+        } else
+            num(put(b, "PROBE "), now / PROBE);
+    } else if (plan < PLAN_KEY) {
         p = num(put(b, "DSP "), swap(DSP_FIRST));
         num(put(p, " / "), swap(DSP_SECOND));
     } else
