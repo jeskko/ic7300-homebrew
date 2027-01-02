@@ -95,7 +95,7 @@ UI thread, so blocking calls like `ui_message_box()` work without freezing the r
 building the loader and the full end-to-end test. Worked examples are under `sdk/examples/`
 (`hello-gui`, `about-box`, `cube`, `minesweeper`, `sstv-rx`).
 
-For the IC-9700 there is one experiment, built on JJ1BBY's framework instead of this SDK: a [DMR receiver with voice](ic9700/dmr-rx/README.md), running on a real radio since 2027-01-01. The sending side works [from a PC and a HackRF](ic9700/dmr-tx/README.md), not from the radio yet; a [measuring app](ic9700/tx-test/README.md) has shown what is in the way. [SUB READ](ic9700/sub-read/README.md) reads the sub CPU's program out to the SD card, [SUB WRITE](ic9700/sub-write/README.md) fills a wiped one again, both so far only in the emulator (on the radio, SUB READ's check gets no answer yet).
+For the IC-9700 there is one experiment, built on JJ1BBY's framework instead of this SDK: a [DMR receiver with voice](ic9700/dmr-rx/README.md), running on a real radio since 2027-01-01. The sending side works [from a PC and a HackRF](ic9700/dmr-tx/README.md); from the radio, a [test app](ic9700/tx-test/README.md) has sent a first finished call into a dummy load, played by a handheld with gaps in the speech. [SUB READ](ic9700/sub-read/README.md) reads the sub CPU's program out to the SD card, [SUB WRITE](ic9700/sub-write/README.md) fills a wiped one again, both so far only in the emulator (on the radio, SUB READ's check gets no answer yet).
 
 ## Built with this project
 

@@ -7,15 +7,19 @@
     test/call_file.py make PATH.npz CALL.iq CALL.SND [--centre 180] [--check OUT.wav] [--seed 1]
                                     CALL.iq from test/chain (mode handheld or direct, balanced: 37 12). OUT.wav: what would be on the air by
                                     the path found, with errors as they were in the recordings, for dmr-rx's test/host.c
+    test/call_file.py check PATH.npz CALL.SND OUT.wav [--seed 1]           OUT.wav as above, from a finished file
     test/call_file.py air RECORDING.cs8 OUT.wav                            a recording of the radio sending it, for the same receiver
 
 Times T: ms after a gap begins (half level), on a clock that lets the sound come out 22.5 ms after it went in. Everything at 12 kHz.
 CALL.SND: "DMRCALL1", number of bursts, number of samples (32 bits, little-endian), samples of 16 bits at 12 kHz, 32767 = 1/6 of DR_MOD's
 full scale. The first sample leaves 0.96 s after the plan began, the bursts' gaps begin at 1.02 s and every 60 ms from there."""
 import argparse
+import os
 import sys
 import wave
 from pathlib import Path
+
+os.environ.setdefault("OMP_NUM_THREADS", "1")            # small matrices: more threads only get in each other's way
 
 import numpy as np
 import scipy.signal as sg
@@ -33,8 +37,9 @@ END = 59.1 * 12                                         # SLOTS: the sound stops
 CW, FM = (36.5 * 12, 51.8 * 12), 58.6 * 12              # where CW's filter alone, and FM's alone, was at work
 LAG, LAG_CW = np.arange(-48, 144), np.arange(-60, 420)
 BURSTS = np.arange(1, 259)
-QUIET = 3600                                            # Hz: what the path may make of our sound between bursts. Its limiter, at LIMITER, stays turned down for a while
-CHANGE = range(52 * 12, 54 * 12)
+QUIET = 3000                                            # Hz: what the path may make of our sound at any time, heard or not
+TURNS, BACK = 3000, 5                                   # the radio turns the sound down above this many Hz, at once, and comes back in so many ms: fitted to a recorded
+                                                        # call (10 W, 208 bursts) that asked for 6 to 9 kHz at the bursts' start and lost a third of its speech
 rms = lambda v, axis=None: np.sqrt(np.mean(np.square(v), axis))
 
 
@@ -127,18 +132,32 @@ def compare(path, other):
     told("error", Y - noise_in() @ np.load(path)["B"].T, Y)
 
 
-def between(B):
-    """the path's output between bursts, by this period's input and by the last one's: FM's filter for what went in during FM, CW's from 22 ms on.
-    And both where the path changes from one to the other, 53 ms: there either may be at work"""
+def filters(B):
+    """FM's filter at LAG and CW's at LAG_CW"""
     row = lambda t: int(np.flatnonzero(T == t)[0])
-    cw, fm = B[row(45 * 12), 45 * 12 - COL[0] - LAG_CW], B[row(60 * 12), 60 * 12 - COL[0] - LAG]
+    return B[row(60 * 12), 60 * 12 - COL[0] - LAG], B[row(45 * 12), 45 * 12 - COL[0] - LAG_CW]
+
+
+def inside(B):
+    """what the path has before its limiter, by this period's input and by the last one's: FM's filter for what went in during FM, CW's from
+    22 to 53 ms. Around both changes either may be at work. Beyond 63 ms: what this period leaves behind for the next"""
+    fm, cw = filters(B)
     rows = []
-    for t, g, lag in [(t, fm, LAG) for t in (*range(-12, 23 * 12), *range(60 * 12, 62 * 12), *CHANGE)] + [(t, cw, LAG_CW) for t in (*range(21 * 12, 386), *CHANGE)]:
+    for t, g, lag in [(t, fm, LAG) for t in (*range(4 * 12, 23 * 12), *range(52 * 12, 76 * 12))] + [(t, cw, LAG_CW) for t in range(21 * 12, 54 * 12)]:
         r, c = np.zeros(1440), t - lag - 36 + 720
         r[c[(c >= 0) & (c < 1440)]] = g[(c >= 0) & (c < 1440)]
         rows.append(r)
     rows = np.array(rows)
     return rows[:, 720:], rows[:, :720]
+
+
+def smooth():
+    """inputs of one period with nothing above 3.1 kHz, of which the recordings say nothing, as columns. They fade out at both ends of the
+    period, where the carrier is off"""
+    h = sg.firwin(91, 3100, fs=12000, pass_zero=False)
+    D = np.array([np.convolve(v, h) for v in np.eye(720)])
+    size, V = np.linalg.eigh(D @ D.T)
+    return V[:, size < 1e-4]
 
 
 def make(a):
@@ -157,34 +176,40 @@ def make(a):
     here = (COL >= 36) & (COL < 36 + 720)                                                # the input that is this burst's own: T from 3 to 63 ms
     before = np.flatnonzero(COL < 36)
     A, A0, last = B[:, here], B[:, before], np.zeros(720)
+    see *= 1 / np.sqrt(1 + (rms(k["E"][:, use], 0) / a.trust) ** 2)                         # no force where the path hardly follows
     q = see @ A[use]
-    G, G0 = between(B)
-    little = 1e-4
-    Qi = np.linalg.inv(q.T @ q + np.linalg.norm(q, 2) ** 2 * a.weight * np.eye(720) + little * G.T @ G)
-    P = Qi @ G.T
-    S, K = G @ P, Qi @ q.T @ see
-    u, peaks, gaps = [], [], []
+    (G, G0), V, little = inside(B), smooth(), 1e-4
+    G, Qv = G @ V, q @ V
+    Q = Qv.T @ Qv + np.linalg.norm(q, 2) ** 2 * a.weight * np.eye(V.shape[1]) + little * G.T @ G
+    plain, K = np.linalg.inv(Q), Qv.T @ see
+    u, peaks, gaps, worst = [], [], [], []
     for i in range(n):
-        old, w = G0 @ last, np.full(len(G), little)
-        x = plain = K @ (want(i) - A0 @ last[COL[before] + 720 - 36])[use] - little * P @ old
-        for _ in range(a.rounds):                                                        # more weight where it is still too much; only those rows are solved again
-            out = abs(G @ x + old)
+        old = G0 @ last
+        y, w = K @ (want(i) - A0 @ last[COL[before] + 720 - 36])[use] - little * G.T @ old, np.zeros(len(G))
+        v = plain @ y
+        for _ in range(a.rounds):                                                        # more weight where it is still too much
+            out = abs(G @ v + old)
             if out.max() < QUIET * 1.05:
                 break
-            w *= np.clip(out / QUIET, 1, 3) ** 3
-            over = np.flatnonzero(w > little)
-            x = plain - P[:, over] @ np.linalg.solve(np.diag(1 / (w[over] - little)) + S[np.ix_(over, over)], G[over] @ plain + old[over])
-        out = abs(G @ x + old)
+            w = np.minimum(np.clip(w, little, None) * np.clip(out / QUIET, 1, 3) ** 3, 1)
+            over = w > little
+            v = np.linalg.solve(Q + (G[over].T * w[over]) @ G[over], y - G[over].T @ (w[over] * old[over]))
+        out, x = abs(G @ v + old), V @ v
+        worst.append(out.argmax())
         gaps.append(out.max())
         peaks.append(abs(x).max())
         last = np.clip(x, -.95 * LIMIT, .95 * LIMIT)
         u.append(last)
     u = np.concatenate(u)
+    f, power = sg.welch(u, 12000, nperseg=720)
     print(f"{n} bursts, {1.02 + .06 * n:.1f} s from the plan's start; largest input usually {np.median(peaks) / LIMIT:.2f}, at most {max(peaks) / LIMIT:.2f} of what the path takes, "
-          f"{100 * np.mean(np.array(peaks) > .95 * LIMIT):.0f} % of the bursts cut; between bursts and at the change at most {max(gaps):.0f} Hz")
+          f"{100 * np.mean(np.array(peaks) > .95 * LIMIT):.0f} % of the bursts cut; before the limiter at most {max(gaps):.0f} Hz; "
+          f"above 3.3 kHz {10 * np.log10(power[f > 3300].sum() / power.sum()):.0f} dB")
     first = (PERIOD + 4 * 36 - DELAY) // 4                                               # in the file: the gap of burst 0 begins 60 ms after its first sample
     out = np.rint(np.r_[np.zeros(first), u] / LIMIT * 32767).astype("<i2")
     Path(a.out).write_bytes(b"DMRCALL1" + np.array([n, len(out)], "<u4").tobytes() + out.tobytes())
+    if a.verbose:
+        print('most before the limiter, by burst: ' + ' '.join(f'{r}:{g:.0f}' for r, g in zip(worst, gaps)))
     if a.check:
         onair(a.check, k, a.out, np.random.default_rng(a.seed))
 
@@ -198,13 +223,19 @@ def onair(path, k, file, rng):
         raise SystemExit("not a good call file")
     size, E, air, level = rms(tones.noise() / 2. ** 31 * 600), k["E"], [], k["level"]
     change = (T > 52 * 12) & (T < 56 * 12)
+    fm, cw = (np.convolve(u, g)[-lag[0]:][:len(u)] for g, lag in zip(filters(k["B"]), (LAG, LAG_CW)))
+    t = (np.arange(len(u)) - 450) % 720 / 12
+    gain, top = np.ones(len(u)), TURNS
+    for j, v in enumerate(abs(np.where((t >= 22.3) & (t < 53), cw, fm))):                # the limiter, which works on what is heard later
+        top = max(v, TURNS + (top - TURNS) * np.exp(-1 / (12 * BACK)))
+        gain[j] = TURNS / top
     for i in range(n):
         leaves = 1.02 + .06 * i + (COL * 4 - DELAY) / FS                                 # s from the plan's start; in SLOTS the gap after 2 s heard the noise's sample 48000 - DELAY + 4 COL
         at = np.rint((leaves - .96) * 12000).astype(int)
         x = np.where(at < 0, 0, u[np.maximum(at, 0)])
         own = x[(COL >= 36) & (COL < 756)]
         louder = np.where(T < CW[0], rms(own), np.where(change, rms(x[(COL >= 52.3 * 12) & (COL < 53.7 * 12)]), size)) / size      # the path's own errors grow with the input
-        air.append(k["B"] @ x + E[rng.integers(len(E))] * louder)
+        air.append((k["B"] @ x) * gain[450 + 720 * i + T] + E[rng.integers(len(E))] * louder)
     y, amp = np.zeros((n + 12) * PERIOD), np.zeros((n + 12) * PERIOD)
     burst = np.arange(31 * 48 - 72, PERIOD + 48)                                         # from before the mark to after the fall
     for i, f in enumerate(air):
@@ -233,7 +264,8 @@ if __name__ == "__main__":
     q = s.add_parser("learn"); q.add_argument("path"); q.add_argument("recordings", nargs="+")
     q = s.add_parser("try"); q.add_argument("path"); q.add_argument("recording")
     q = s.add_parser("make"); q.add_argument("path"), q.add_argument("call"), q.add_argument("out"), q.add_argument("--centre", type=float, default=180)
-    q.add_argument("--weight", type=float, default=1e-5), q.add_argument("--rounds", type=int, default=12), q.add_argument("--check"), q.add_argument("--seed", type=int, default=1)
+    q.add_argument("--weight", type=float, default=1e-4), q.add_argument("--rounds", type=int, default=20), q.add_argument("--trust", type=float, default=150), q.add_argument("--check"), q.add_argument("--verbose", action="store_true"), q.add_argument("--seed", type=int, default=1)
+    q = s.add_parser("check"); q.add_argument("path"), q.add_argument("out"), q.add_argument("wav"), q.add_argument("--seed", type=int, default=1)
     q = s.add_parser("air"); q.add_argument("recording"); q.add_argument("out")
     a = p.parse_args()
-    air(a.recording, a.out) if a.what == "air" else learn(a.path, a.recordings) if a.what == "learn" else compare(a.path, a.recording) if a.what == "try" else make(a)
+    air(a.recording, a.out) if a.what == "air" else onair(a.wav, np.load(a.path), a.out, np.random.default_rng(a.seed)) if a.what == "check" else learn(a.path, a.recordings) if a.what == "learn" else compare(a.path, a.recording) if a.what == "try" else make(a)

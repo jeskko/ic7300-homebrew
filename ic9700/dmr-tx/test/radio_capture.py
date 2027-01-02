@@ -20,6 +20,7 @@ import serial
 
 RATE, UP = 2880000, 500000
 MODE = {"dstar": b"\x17\x00\x01", "cw": b"\x03\x00\x01", "fm": b"\x05\x00\x01"}      # mode, data mode off, filter 1
+SHAPE = {b"\x1a\x05\x00\x23": "bass", b"\x1a\x05\x00\x24": "treble"}     # SET > Tone Control > TX > FM; 5 is the middle
 TONES = {b"\x16\x42": "repeater tone", b"\x16\x43": "tone squelch", b"\x16\x4b": "DTCS", b"\x16\x5d": "tone function"}
 
 
@@ -181,6 +182,14 @@ def one(r, a, kind):
                 raise RuntimeError(f"{name} is on: it would be in the recording, switch it off first")
         except Refused:                                     # not every model and version knows all four
             pass
+    if kind == "fm":                                        # only read: a learned path belongs to these settings
+        shape = []
+        for command, name in SHAPE.items():
+            try:
+                shape.append(f"{name} {int(r.ask(command).hex()) - 5:+d}")
+            except (Refused, TimeoutError, ValueError):
+                shape.append(f"{name} unknown")
+        print("FM TX tone: " + ", ".join(shape))
     timing = bool(says) and says["plan"] == 7
     if timing:
         handheld(r, a.wait)

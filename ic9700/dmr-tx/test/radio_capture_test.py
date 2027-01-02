@@ -71,6 +71,8 @@ class Pretended:
             return c + b(200 if self.fault == "swr" and time.monotonic() - self.since > .5 else 10)
         if c in (b"\x16\x42", b"\x16\x43", b"\x16\x4b"):                                  # and 16 5D is refused
             return c + bytes([self.fault == "tone" and c[1] == 0x42 and self.mode[0] == 5])
+        if c == b"\x1a\x05\x00\x23":                                                      # and the treble is refused
+            return c + b"\x07"
         if c == b"\x16\x47":
             return c + self.bk
         if c[:2] == b"\x16\x47":
@@ -134,7 +136,7 @@ def one(case, t, hack):
     if name == "named file":
         good = good and [f.name for f in Path(t, name).iterdir()] == ["dstar-gate.cs8"]
     if name == "FM":
-        good = good and [f.name for f in Path(t, name).iterdir()] == ["fm-key.cs8"] and b"\x26\x00\x05\x00\x01" in r.log
+        good = good and [f.name for f in Path(t, name).iterdir()] == ["fm-key.cs8"] and b"\x26\x00\x05\x00\x01" in r.log and "FM TX tone: bass +2, treble unknown" in out
     if "power" in name and sent and code == 0:
         good = good and b"\x14\x0a" + bytes.fromhex("0255" if name == "full power" else "0051") in r.log
     print(f"{'ok   ' if good else 'FAIL '} {name}: exit {p.returncode}, sent {r.longest:.1f} s, off {not r.tx}, settings back {r.now() == r.first}; {out.strip().splitlines()[-1][:110]}")
