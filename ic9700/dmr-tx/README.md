@@ -38,15 +38,19 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 
 `test/air_files.sh` makes a file that sends one recording three times, to compare encoders by ear: old mbelib-neo, new one, new one with balanced bursts. With mbelib-neo 2.6.16 all tests pass as with 2.4.0.
 
-**On the air, 2027-01-02:** such a file with a computer voice (14 s a call), sent by the HackRF. The handheld, a Motorola DP4800, played all three calls to the end. Its speaker was recorded with a microphone and compared with the speech that went in (STOI, a measure of intelligibility from 0 to 1; only the differences count, the small speaker and the room lower all values):
+**On the air, 2027-01-02:** such files sent by the HackRF with three computer voices, one old-fashioned (espeak-ng) and two natural ones (Piper: Ryan, Lessac), 12 to 14 s a call. The handheld, a Motorola DP4800, played every call to the end. Its speaker was recorded with a microphone and compared with the speech that went in (STOI, a measure of intelligibility from 0 to 1; only the differences count, the small speaker and the room lower all values):
 
-| Call | Handheld | Our own decoder |
-|---|---|---|
-| mbelib-neo 2.4.0 | 0.779 | 0.809 |
-| 2.6.16 | 0.814 | 0.827 |
-| 2.6.16, balanced bursts | 0.799 | 0.819 |
+| Call | espeak-ng (1) | Ryan (2) | Lessac | Our own decoder: espeak-ng, Ryan, Lessac |
+|---|---|---|---|---|
+| mbelib-neo 2.4.0 | 0.779 | 0.819 | 0.852 | 0.809, 0.898, 0.911 |
+| 2.6.16 | 0.814 | 0.824 | 0.865 | 0.827, 0.896, 0.897 |
+| 2.6.16, balanced bursts | 0.799 | 0.842 | 0.852 | 0.819, 0.882, 0.883 |
 
-On the handheld 2.6.16 is better than 2.4.0 (+0.035, 95 % range 0.024 to 0.048), and balancing costs less than half of that (-0.014, range -0.026 to -0.003). One voice, one handheld, one recording.
+(1) The sound mixer processed this recording (dynamics, perhaps more), so its differences prove little. By ear, 2.6.16 with and without balancing was better than 2.4.0 there, and all three were readable.
+(2) The recording level was still being adjusted during the first two calls.
+
+- **With the natural voices the handheld shows no certain difference between the three:** 2.6.16 against 2.4.0 +0.008 (95 % range -0.003 to +0.019), balanced against not +0.002 (-0.010 to +0.014).
+- **So balanced bursts do no measurable harm on a real handheld.** Our own decoder sees a small loss, 0.013. STOI measures how well speech is understood, not how pleasant it sounds.
 
 Not checked: human speech, group calls and other handhelds on the air, a repeater, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
 
