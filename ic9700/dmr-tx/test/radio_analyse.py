@@ -360,7 +360,7 @@ def bursts(path, save=None):
     return out
 
 
-LEADS = (.5, .75, 1., 1.5)                                                               # SLOTS: ms from the mark to FM, 65 bursts each
+LEADS = (.5, 1., 1.5, 2.)                                                                # SLOTS since 0.6.0 (before: .5, .75, 1, 1.5): ms from the mark to FM, 65 bursts each
 
 
 def slots(path, known=None):

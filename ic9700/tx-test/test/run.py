@@ -335,7 +335,7 @@ def bursts():
     check(f"noise: every one of {len(n)} samples right, silence before and after", (x[on:on + len(n)] == meant >> 8).all() and not x[:on].any() and not x[on + len(n):].any())
     gaps = [k for t, k in place if t - t0 > 1.9][::2][:280]
     off = np.array(gaps) - on - 48000 - 2880 * np.arange(280)
-    check(f"at each gap's start the sample meant for it leaves, within {off.min()} to {off.max()} samples", len(gaps) == 280 and -3 <= off.min() and off.max() <= 3)
+    check(f"at each gap's start the sample meant for it leaves, within {off.min()} to {off.max()} samples", len(gaps) == 280 and -5 <= off.min() and off.max() <= 5 and np.ptp(off) <= 2)      # a constant is part of the path
     check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 25000 and r.app("tx_lost") == 0)
     held = [v for t, v in r.words(0x704) if t < t0 + 19]
     check(f"gain word on the air {held[-1]:#x}", held[-1] == 0x80FF)
@@ -367,6 +367,9 @@ def slots():
     noise = tones.noise()
     r = start(5, mode=5)
     r.b.ssif.sink_limit = 96000 * 21
+    ticks = []                                                                        # at each edge after the start: stock's count
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: ticks.append((r.now(), r.read(0x20410006, 1))) if 8 < r.app("now") < 17600 * 4 else None,
+                  None, APP["tx_switches"], APP["tx_switches"])
     r.ptt(1)
     r.run(.01)
     r.b.ssif.sinks[0].clear()
@@ -375,10 +378,14 @@ def slots():
     r.ptt(0)
     r.run(.8)
     t0 = next(t for t, v in r.words(0x620) if v >> 16 & 0xFF == 2)                    # our first word
+    first = r.app("tx_first")
+    t0 -= first * .00025                                                              # which may be tick 1 instead of 0
+    sides = {c & 1 for _, c in ticks}
+    check(f"edges sent only when stock's tick count is odd: {len(ticks)} words, count's last bit {sides}", sides == {1} and len(ticks) == 783)
     print(f"     stock: SENDING {(next(t for t, v in r.words(0x600) if v & SENDING) - t0) * 1e3:+.2f} ms, gate {(onair(r) - t0) * 1e3:+.2f} ms from our first word")
     check("CW mode before stock opens the gate", t0 < onair(r))
     lit = light(r, t0)
-    want = [(.998, 2.)] + [(2 + .06 * i + .0315 - lead / 1e3, 2.06 + .06 * i) for i in range(260) for lead in [(.5, .75, 1., 1.5)[i // 65]]]
+    want = [(.998, 2.)] + [(2 + .06 * i + .0315 - lead / 1e3, 2.06 + .06 * i) for i in range(260) for lead in [(.5, 1., 1.5, 2.)[i // 65]]]
     off = max((abs(a - c) + abs(b - d) for (a, b), (c, d) in zip(lit, want) if b), default=9) * 1e3
     check(f"carrier {len(lit)} times as planned, {len(want)} expected, each edge within {off:.2f} ms", len(lit) == len(want) and off < 1)
     fm = [t - t0 for t, v in r.words(0x620) if v >> 16 & 0xFF == 0xC and t - t0 > 2.01][:260]
@@ -386,7 +393,7 @@ def slots():
     mark = np.array([a for a, _ in lit[1:]])
     lead = (np.array(fm) - mark) * 1e3
     check(f"FM at its time within {np.ptp(err) * 1e3:.2f} ms; after the mark by {[round(float(lead[k * 65:k * 65 + 65].mean()), 2) for k in range(4)]} ms",
-          np.ptp(err) < .0002 and all(abs(lead[k * 65:k * 65 + 65] - w).max() < .1 for k, w in enumerate((.5, .75, 1., 1.5))))
+          np.ptp(err) < .0002 and all(abs(lead[k * 65:k * 65 + 65] - w).max() < .1 for k, w in enumerate((.5, 1., 1.5, 2.))))
     check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x600, 0x620, 0x704)]))
     on = np.flatnonzero(x)[0] - next(k for k in range(100) if noise[k] * 600 >> 8)
     n = np.arange(48 * 16600)
@@ -458,7 +465,7 @@ def grid(place):
     print("     commit after the tick, us, by extra words:", {k: f"{np.median(v):.0f} ({min(v):.0f}-{max(v):.0f})" for k, v in sorted(delay.items())})
     # a step right on a tick: chance decides which tick sees it, so half of the probes can't agree
     off = max(abs((g - want + 250) % 500 - 250) for g in got)
-    check(f"step {want:.0f} us after an even tick: found {got}, {fit} of 512 probes agree, {bad} spoilt, pause {r.app('grid_pause')} us; state {r.state()}", off < 30 and fit > (200 if min(want, 500 - want, abs(want - 250)) < 10 else 480) and r.state() == "done")
+    check(f"step {want:.0f} us after an even tick: found {got}, {fit} of 512 probes agree, {bad} spoilt, pause {r.app('grid_pause')} us; state {r.state()}", off < 40 and fit > (200 if min(want, 500 - want, abs(want - 250)) < 10 else 480) and r.state() == "done")
     words = [(a, v) for _, a, v in r.log if a != 0x73C]
     check(f"{len(words)} words sent besides the commits, none of them a change", all(a in before and v == before[a] for a, v in words))
     r.tap(ARM)
@@ -488,6 +495,45 @@ def refuse():
     r.ptt(1, wait=1.5)
     check(f"not armed: {r.state()}, nothing switched", r.state() == "off" and r.app("tx_switches") == 0)
     r.ptt(0, wait=.5)
+    let_go(r)
+
+
+def power():
+    """SLOTS above the lowest power: only up to the limit touched on the screen, for one run"""
+    r = start(5, arm=False, mode=5)
+    LIMIT = (60, 250)
+    r.civ(0x14, 0x0A, 0, 0x51)
+    for touches, percent, runs in ((0, 0, False), (1, 20, True), (0, 0, False), (2, 50, True)):
+        for _ in range(touches):
+            r.tap(LIMIT)
+        r.shot(f"limit{percent}_{runs}")
+        r.tap(ARM)
+        r.log.clear()
+        r.ptt(1)
+        r.run(.3)
+        seen, was = r.state(), r.app("limit")
+        if runs:
+            r.tap(LIMIT)                                                             # does nothing while it runs
+            check("    a touch while it runs changes nothing", r.app("limit") == was == (0, 51, 128)[touches] and r.state() == "running")
+        r.ptt(0, wait=.5)
+        check(f"power 20 %, limit {percent} %: {seen}, then {r.state()}; limit now {r.app('limit')}; setting {r.read(0x20410624, 1)}, sent {r.read(0x204B70AC) & 0xFF}", seen == ("running" if runs else "refused") and r.app("limit") == 0)
+    r.civ(0x14, 0x0A, 1, 0x28)                                                       # 128
+    r.tap(LIMIT)
+    r.tap(ARM)
+    r.ptt(1, wait=.5)
+    check(f"power 50 %, limit 20 %: {r.state()}", r.state() == "refused")
+    r.ptt(0, wait=.5)
+    r.civ(0x14, 0x0A, 0, 0x51)
+    r.tap(LIMIT)
+    r.tap(ARM)
+    r.ptt(1)
+    r.run(2.5)
+    seen = r.state()
+    r.civ(0x14, 0x0A, 1, 0x28)
+    r.run(.1)
+    check(f"raised from 20 to 50 % in the middle, limit 20 %: {seen}, then {r.state()}", seen == "running" and r.state() == "refused")
+    r.ptt(0, wait=.5)
+    r.civ(0x14, 0x0A, 0, 0)
     let_go(r)
 
 

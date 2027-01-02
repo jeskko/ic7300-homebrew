@@ -21,13 +21,14 @@
  *              2 - 15.2   220 bursts      15.2 - 18.8   60 bursts, noise at half the level. Its samples are tied to the gaps
  *   SLOTS  FM  20 s, how close to its burst the carrier can come up, and whether the radio can be keyed without one. From the
  *              moment stock begins to transmit: 0 - 1 no carrier (CW mode, no mark), 1 - 2 steady with the noise of BURSTS,
- *              2 - 17.6 bursts as in BURSTS, but FM comes 0.5 (2 - 5.9), 0.75 (- 9.8), 1 (- 13.7) and 1.5 ms (- 17.6) after the
+ *              2 - 17.6 bursts as in BURSTS, but FM comes 0.5 (2 - 5.9), 1 (- 9.8), 1.5 (- 13.7) and 2 ms (- 17.6) after the
  *              mark; then no carrier until stock has ended, and 20 ms more
  *   GRID   receive, nobody may transmit: when does the FPGA take over what was sent? 8 s, a commit every 16 ms without any change
  *              in the words, after 0 to 15 of stock's pauses between words and on odd and even ticks; then reads which commit the
- *              FPGA has. Shows the place of its steps of 0.5 ms against our ticks, for the first and the second 4 s
+ *              FPGA has. Shows the place of its steps of 0.5 ms after the ticks on which BURSTS and SLOTS send (should be near 250 us), for the first and the second 4 s
  *
- * Except for GRID it acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. It lets go at
+ * Except for GRID it acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. For one run of
+ * BURSTS or SLOTS a higher limit can be chosen by a touch on the power line; after the run it is 0 again. It lets go at
  * the end of the transmission, or when any of that stops being true; then it must be armed again.
  *
  * The gate: the "on" value is always the word stock sent last, read at that moment. Stock stores a word before it queues it,
@@ -53,6 +54,8 @@
 #define RISE        0x3000000u                                   /* in +0x620 */
 #define MODE        0xFF0000u
 #define TAKEN       (*(const volatile uint32_t *)(FPGA + 0x7E8u))    /* low 4 bits: the last commit the FPGA has; stock reads it the same way */
+#define TICKS       (*(const volatile uint8_t *)0x20410006u)     /* stock's count of the timer's interrupts, one up before we run. When it is even stock
+                                                                    has just done its work with the FPGA, and the FPGA takes over what was sent */
 #define QUEUE_IN    (*(const volatile uint8_t *)0x204B7638u)     /* of the 74 places; equal = nothing waits */
 #define QUEUE_OUT   (*(const volatile uint8_t *)0x204B7639u)
 #define QUEUE_BUSY  (*(const volatile uint8_t *)0x204109B8u)
@@ -76,6 +79,7 @@
 enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLAN_GRID, PLANS };
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
+static volatile uint32_t limit;                                  /* the RF power the next run may have; 0 again after it */
 static volatile uint32_t on, plan, state, now;                   /* now: ticks since the carrier came on */
 static uint32_t changed;                                         /* which words are ours at the moment: 1 = +0x600, 2 = +0x620, 8 = +0x704 */
 static uint32_t last_gate, settle, waited, lingers, seen_600, seen_704;
@@ -86,7 +90,7 @@ static int32_t ours_first, ours_last;                            /* in the half 
 static uint32_t shown, started, epoch, touching;
 
 /* for the test and the screen */
-volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost, tx_zero;    /* tx_zero: the sample that left at 0.9 s, BURSTS */
+volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost, tx_zero, tx_first;    /* tx_zero: the sample that left at 0.9 s, BURSTS */
 
 /* ---- the FPGA, from the timer interrupt ---- */
 
@@ -181,7 +185,7 @@ NOFPU static uint32_t burst_state(void)
 
 NOFPU static uint32_t slot_state(void)
 {
-    static const uint8_t lead[4] = {2, 3, 4, 6};                 /* ticks from the mark to FM */
+    static const uint8_t lead[4] = {2, 4, 6, 8};                 /* ticks from the mark to FM: even, as all the others */
     const uint32_t fm = MS(31u) + 2u;
     if (now < MS(1000u) || now >= DARK_END)
         return TONE | AS_CW | (now >= MS(998u) && now < MS(1000u) ? 0u : NO_MARK);
@@ -367,7 +371,8 @@ NOFPU void on_time(void)
         if (s == ARMED) {
             for (uint32_t i = 0; i < sizeof grid; i++)
                 ((volatile uint8_t *)grid)[i] = 0;
-            now = grid_bad = grid_fit[0] = grid_fit[1] = 0;
+            now = ~TICKS & 1u;                                   /* even = stock's odd ticks, where BURSTS and SLOTS send */
+            grid_bad = grid_fit[0] = grid_fit[1] = 0;
             sent_as = 99u;
             tx_runs++;
             state = RUNNING;
@@ -387,14 +392,16 @@ NOFPU void on_time(void)
         return;
     }
     const uint32_t hz = ic_frequency_hz();
-    if (!on || (SENT(0x610u) & 0xFFu) || RF_POWER || hz < 430000000u || hz > 440000000u) {
+    if (!on || (SENT(0x610u) & 0xFFu) > limit || RF_POWER > limit || hz < 430000000u || hz > 440000000u) {
         restore();
         state = REFUSED;
         settle = MS(2u);
         return;
     }
     if (s == ARMED) {
-        now = last_gate = at = lingers = 0;
+        now = plan >= PLAN_BURSTS ? ~TICKS & 1u : 0u;            /* even ticks of ours = stock's odd ones: as far from the FPGA's steps as can be */
+        tx_first = now;
+        last_gate = at = lingers = 0;
         last_half = 2;
         tx_halves = tx_lost = tx_zero = 0;
         tx_runs++;
@@ -503,6 +510,8 @@ NOFPU static void draw(void)
     const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;
+    if ((s != OFF && s != ARMED && s != RUNNING) || plan < PLAN_BURSTS || plan == PLAN_GRID)
+        limit = 0;
     line(0, "TX TEST  DUMMY LOAD ONLY", IC_COL_WARN);
     line(1, states[s], s == ARMED || s == RUNNING ? IC_COL_ORANGE : s == REFUSED ? IC_COL_WARN : IC_COL_TEXT);
     if (plan != PLAN_GRID) {
@@ -535,8 +544,12 @@ NOFPU static void draw(void)
     } else
         num(put(num(put(b, "SOUND "), tx_halves), "  LOST "), tx_lost);
     line(3, b, dsp_ours ? IC_COL_ORANGE : plan >= PLAN_KEY && tx_lost ? IC_COL_WARN : IC_COL_TEXT);
-    num(put(b, "RF POWER "), power);
-    line(4, b, power ? IC_COL_WARN : IC_COL_TEXT);
+    p = num(put(b, "RF POWER "), (power * 100u + 127u) / 255u);
+    num(put(p, "%  LIMIT "), limit * 100u / 255u);
+    for (p = b; *p; p++)
+        ;
+    put(p, "%");
+    line(4, b, power || limit ? IC_COL_WARN : IC_COL_TEXT);
     button(0, PLAN_Y, plan + 1u, plans[plan], IC_COL_TEXT);
     button(1, ARM_Y, s == ARMED || s == RUNNING ? 2u : 1u, s == ARMED || s == RUNNING ? "STOP" : "ARM", IC_COL_ORANGE);
 }
@@ -589,9 +602,14 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
         return;
     ic_input_grab(1);
     holding = 1;
-    if (x < BUTTON_X)
-        return;
     const uint32_t busy = state == ARMED || state == RUNNING;
+    if (x < BUTTON_X) {
+        if (y >= ARM_Y && !busy && (plan == PLAN_BURSTS || plan == PLAN_SLOTS)) {     /* 0, 20, 50, 100 % */
+            state = OFF;                                         /* a result on the screen goes, or it would set the limit back */
+            limit = limit == 0u ? 51u : limit == 51u ? 128u : limit == 128u ? 255u : 0u;
+        }
+        return;
+    }
     if (y >= ARM_Y)
         state = busy ? OFF : ARMED;
     else if (y >= PLAN_Y && !busy)
@@ -601,6 +619,7 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
 NOFPU void on_launch(void)
 {
     state = OFF;
+    limit = 0;
     on = !on;
     ic_log(on ? "txtest.on" : "txtest.off");
 }

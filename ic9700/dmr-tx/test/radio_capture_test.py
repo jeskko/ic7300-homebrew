@@ -64,7 +64,7 @@ class Pretended:
                 self.lv[c[1]] = int(c[2:].hex())
             return ok
         if c == b"\x15\x11":
-            return c + b(4)
+            return c + b(213 if self.fault == "hot" and time.monotonic() - self.since > .5 else 4)
         if c == b"\x15\x12":
             return c + b(200 if self.fault == "swr" and time.monotonic() - self.since > .5 else 10)
         if c in (b"\x16\x42", b"\x16\x43", b"\x16\x4b"):                                  # and 16 5D is refused
@@ -100,6 +100,8 @@ class Pretended:
 
 
 CASES = (("only look", "", [], 0, False), ("address given", "", ["--address", "94"], 0, False), ("wrong address", "", ["--address", "a2"], 1, False), ("both", "", ["--transmit", "both"], 0, True), ("named file", "", ["--transmit", "dstar", "--name", "gate"], 0, True), ("FM", "", ["--transmit", "fm", "--name", "key"], 0, True), ("FM with a tone", "tone", ["--transmit", "fm"], 1, False),
+         ("20 % power", "", ["--transmit", "fm", "--power", "20"], 0, True), ("power in D-STAR", "", ["--transmit", "dstar", "--power", "20"], 1, False), ("too long at power", "", ["--transmit", "fm", "--power", "20", "--seconds", "25"], 1, False),
+         ("more power than asked", "hot", ["--transmit", "fm", "--power", "20"], 1, True), ("full power", "hot", ["--transmit", "fm", "--power", "100"], 0, True),
          ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
          ("repeater shift found while sending", "shift", ["--transmit", "dstar"], 1, True), ("repeater shift set", "duplex", ["--transmit", "dstar"], 1, False),
          ("power can't be set", "power stuck", ["--transmit", "dstar"], 1, False), ("no HackRF", "no hackrf", ["--transmit", "cw"], 1, False),
@@ -121,6 +123,8 @@ def one(case, t, hack):
         good = good and [f.name for f in Path(t, name).iterdir()] == ["dstar-gate.cs8"]
     if name == "FM":
         good = good and [f.name for f in Path(t, name).iterdir()] == ["fm-key.cs8"] and b"\x26\x00\x05\x00\x01" in r.log
+    if "power" in name and sent and code == 0:
+        good = good and b"\x14\x0a" + bytes.fromhex("0255" if name == "full power" else "0051") in r.log
     print(f"{'ok   ' if good else 'FAIL '} {name}: exit {p.returncode}, sent {r.longest:.1f} s, off {not r.tx}, settings back {r.now() == r.first}; {out.strip().splitlines()[-1][:110]}")
     return good
 

@@ -6,7 +6,7 @@ over USB (CI-V), a HackRF a few metres away records. DUMMY LOAD on the radio's 4
     test/radio_capture.py --freq 434400000 --transmit dstar|cw|both|fm
 
 Set by hand before (menu numbers differ between firmware versions, so they aren't touched here): CW rise time 2 ms, time-out timer
-3 min, USB SEND and USB keying off. Lowest power. The transmitter is switched off after --seconds, on any error, on Ctrl-C, and when the
+3 min, USB SEND and USB keying off. Lowest power unless --power says more (FM only, 20 s at most). The transmitter is switched off after --seconds, on any error, on Ctrl-C, and when the
 SWR or the power reads too high; the old frequency, mode, power, key speed and break-in come back at the end."""
 import argparse
 import glob
@@ -116,13 +116,14 @@ def one(r, a, kind):
     """One recording with one transmission in the middle."""
     r.ask(b"\x05" + bytes.fromhex(f"{a.freq:010d}")[::-1])
     r.ask(b"\x26\x00" + MODE[kind])
-    r.ask(b"\x14\x0a" + bcd(0))
+    setting = round(a.power * 255 / 100)
+    r.ask(b"\x14\x0a" + bcd(setting))
     if kind == "cw":
         r.ask(b"\x14\x0c" + bcd(255))                       # 48 WPM: a dot is 25 ms
         r.ask(b"\x16\x47\x00")                              # break-in off: PTT holds the radio in transmit between the dots
     time.sleep(.3)
     now = state(r)
-    if now["frequency"] != a.freq or now["mode"][0] != MODE[kind][0] or now["power"] != 0 or r.ask(b"\x1c\x00") != b"\x00":
+    if now["frequency"] != a.freq or now["mode"][0] != MODE[kind][0] or now["power"] != setting or r.ask(b"\x1c\x00") != b"\x00":
         raise RuntimeError(f"the radio is not set as asked: {now}")
     for command, name in TONES.items() if kind == "fm" else ():
         try:
@@ -144,13 +145,15 @@ def one(r, a, kind):
         if sent != a.freq:
             raise RuntimeError(f"transmitting on {sent} Hz: repeater shift or split is on")
         swr = power = 0
+        expected = a.power * 143 / 50 if a.power <= 50 else 143 + (a.power - 50) * 70 / 50     # the meter: 143 = half, 213 = full
+        most = max(60, expected + 40)
         keyed = 0.
         while time.monotonic() - start < a.seconds:
             if kind == "cw" and time.monotonic() - start >= keyed:
                 r.ask(b"\x17" + b"^" + b"5" * 24)           # 120 dots without a pause: 6 s
                 keyed += 5.9
             power, swr = max(power, r.level(b"\x15\x11")), max(swr, r.level(b"\x15\x12"))
-            if swr > 80 or power > 60:
+            if swr > 80 or power > most:
                 raise RuntimeError(f"stopped: SWR reading {swr} (80 = 2.0), power reading {power} (143 = half)")
             time.sleep(.1)
         print(f"{kind}: sent {time.monotonic() - start:.1f} s; highest readings: power {power}, SWR {swr} (0 = 1.0, 48 = 1.5)")
@@ -174,11 +177,14 @@ def main():
     p.add_argument("--port"), p.add_argument("--baud", type=int, default=115200), p.add_argument("--address", type=lambda v: int(v, 16), help="CI-V address in hex; found by itself when left out")
     p.add_argument("--seconds", type=float, default=10), p.add_argument("--out", type=Path, default=Path("scratch/dmr-tx/radio")), p.add_argument("--name", default="", help="added to the file name: gate -> dstar-gate.cs8")
     p.add_argument("--lna", type=int, default=16), p.add_argument("--vga", type=int, default=16), p.add_argument("--hackrf", default="hackrf_transfer")
+    p.add_argument("--power", type=int, default=0, help="percent; the dummy load must take it")
     a = p.parse_args()
     if not 430000000 <= a.freq <= 440000000:
         p.error("70 cm only")
     if not 1 <= a.seconds <= 30:
         p.error("1 to 30 seconds")
+    if not 0 <= a.power <= 100 or a.power and (a.transmit != "fm" or a.seconds > 20):
+        p.error("more than the lowest power: 1 to 100 %, only --transmit fm, 20 s at most")
     if not a.name.replace("-", "").isalnum() and a.name:
         p.error("a name of letters, digits and -")
     ports = [a.port] if a.port else sorted(glob.glob("/dev/serial/by-id/*IC-9700*A-if00*"))
@@ -194,7 +200,7 @@ def main():
         sys.exit("the radio is transmitting already")
     if old["duplex"] not in (b"\x00", b"\x10"):
         sys.exit("split or repeater shift is on: switch it off first")
-    print(f"plan: {a.transmit or 'dstar, cw'} on {a.freq / 1e6} MHz, lowest power, {a.seconds:.0f} s each")
+    print(f"plan: {a.transmit or 'dstar, cw'} on {a.freq / 1e6} MHz, {f'POWER {a.power} %' if a.power else 'lowest power'}, {a.seconds:.0f} s each")
     if not a.transmit:
         return print("nothing was changed or sent")
     a.out.mkdir(parents=True, exist_ok=True)
