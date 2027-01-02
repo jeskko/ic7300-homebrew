@@ -59,6 +59,13 @@ class Radio:
     def app(self, name):
         return self.read(APP[name])
 
+    def signed(self, name):
+        return struct.unpack("<i", bytes(self.uc.mem_read(APP[name], 4)))[0]
+
+    def arm(self):
+        self.tap(ARM)
+        self.fpga.tell()
+
     def state(self):
         return STATES[self.app("state")]
 
@@ -108,7 +115,46 @@ class Radio:
         return [(t - t0, v) for t, a, v in self.log if a == reg]
 
 
-def start(plan=0, power=0, arm=True, mode=0x17):
+class Fpga:
+    """Takes over what was sent at its steps of 0.5 ms, as the radio's does: a commit counts from the first step that comes 0.197 ms or
+    more after it. The steps move against the processor's clock by `drift` us a second"""
+    LATE = .000197
+
+    def __init__(self, r, place=.000123, drift=-13.3):
+        self.r, self.place, self.period, self.drift, self.sent, self.k, self.ticked = r, place, .0005 * (1 + drift * 1e-6), drift, [], 0, 0.
+        r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: self.sent.append((self.step(r.now()), v & 15)), None, 0x0400073C, 0x0400073C)
+        r.uc.hook_add(U.UC_HOOK_MEM_READ, self.taken, None, 0x040007E8, 0x040007E8)
+        r.uc.hook_add(U.UC_HOOK_MEM_WRITE, self.tick, None, APP["clock"], APP["clock"])
+
+    def step(self, t):                                   # number of the step at which a commit sent at t counts
+        return int(np.ceil((t + self.LATE - self.place) / self.period))
+
+    def time(self, k):
+        return self.place + k * self.period
+
+    def taken(self, uc, acc, a, n, v, _):
+        now = (self.r.now() - self.place) / self.period
+        while self.k < len(self.sent) and self.sent[self.k][0] <= now:
+            self.k += 1
+        if self.k:
+            uc.mem_write(0x040007E8, struct.pack("<I", self.sent[self.k - 1][1]))
+
+    def tick(self, *_):
+        self.ticked = self.r.now()
+
+    def next(self):                                      # us from the app's last tick to the next step
+        return (self.place - self.ticked) % self.period * 1e6
+
+    def error(self):                                     # the app's forecast, us
+        return (self.r.signed("step_in") / 2 ** 20 - self.next() + 250) % 500 - 250
+
+    def tell(self):
+        """the app knows the steps from now on: saves the seconds of looking for them"""
+        w = lambda name, v: self.r.uc.mem_write(APP[name], struct.pack("<i", v))
+        w("step_in", int(self.next() * 2 ** 20)), w("step_pace", int(self.drift / 4000 * 2 ** 20)), w("step_miss", 0), w("step_since", 1000)
+
+
+def start(plan=0, power=0, arm=True, mode=0x17, **steps):
     """434.400 MHz, DV or FM, the app on the screen with this plan, armed"""
     sd = HERE / f"card_{WHAT}.img"
     subprocess.run(["cp", "--sparse=always", str(CARD), str(sd)], check=True)
@@ -124,8 +170,9 @@ def start(plan=0, power=0, arm=True, mode=0x17):
         r.tap(PLAN)
     check(f"plan {plan}", r.app("plan") == plan)
     r.armed = r.now()
+    r.fpga = Fpga(r, **steps)
     if arm:
-        r.tap(ARM)
+        r.arm()
         check("armed", r.state() == "armed")
     r.watch()
     return r
@@ -136,10 +183,10 @@ def onair(r):
     return next(t for t, v in r.words(0x600) if v & GATE)
 
 
-def committed(r, at):
-    """a commit with a new number within 0.3 ms after each of these words"""
+def committed(r, at, within=.0003):
+    """a commit with a new number soon after each of these words"""
     c = r.words(0x73C)
-    return all(a[1] != b[1] for a, b in zip(c, c[1:])) and all(any(0 < t - w < .0003 for t, _ in c) for w in at)
+    return all(a[1] != b[1] for a, b in zip(c, c[1:])) and all(any(0 < t - w < within for t, _ in c) for w in at)
 
 
 def let_go(r):
@@ -317,67 +364,66 @@ def bursts():
     ssif.sink_limit = 96000 * 21
     ssif.sinks[0].clear()
     place = []                                           # at each mode word: time, and the sample leaving then
-    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: place.append((r.now(), len(ssif.sinks[0]) + 36 - left() // 16)), None, 0x04000620, 0x04000620)
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: place.append((r.now(), len(ssif.sinks[0]) + 36 - left() // 16, v >> 16 & 0xFF)), None, 0x04000620, 0x04000620)
     r.run(19.3)
     x = np.array(ssif.sinks[0])[:, 0]
     r.ptt(0)
     r.run(.8)
     t0 = onair(r)
-    good, first = 0, None
-    mode = lambda a, v: v if a != 0x620 else v >> 16 & 0xFF
-    fm = 0x01800016
-    want = [(0, 0x600, fm), (0, 0x620, 2), (29.5, 0x600, fm | MARK), (31.5, 0x600, fm | MARK), (31.5, 0x620, 0xC)]
-    for i in range(280):
-        p = 2 + .06 * i
-        got = [((t - t0 - p) * 1e3, a, mode(a, v)) for t, a, v in r.log if a in (0x600, 0x620) and p - .0005 < t - t0 < p + .059]
-        good += len(got) == 5 and all(g[1:] == w[1:] and abs(g[0] - w[0]) < .5 and abs(g[0] - got[0][0] - w[0]) < .1 for g, w in zip(got, want))
-        if good <= i:
-            print("     period", i, [(round(g[0], 2), hex(g[1]), hex(g[2])) for g in got])
-            break
-    check(f"{good} of 280 bursts as planned", good == 280)
-    check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x600, 0x620, 0x704)]))
+    lit, modes = light(r)
+    base = lit[0][1] - 4000                              # the plan's steps: the first gap begins at 2 s
+    want = [(4000 + 120 * i + 59, 4000 + 120 * i + 120) for i in range(280)]
+    got = [(a - base, b and b - base) for a, b in lit[1:281]]
+    check(f"{sum(a == b for a, b in zip(got[:-1], want))} of 279 bursts at their steps", got[:-1] == want[:-1])
+    check("FM at its step", [k - base for k, m in modes if m == 0xC and k - base > 4000][:280] == [4000 + 120 * i + 63 for i in range(280)])
+    check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x600, 0x620, 0x704)], .0008))
     on = np.flatnonzero(x)[0]
     n = np.arange(48 * 17800)
     meant = noise[n % tones.LONG] * np.where(n < 48 * 14200, 600, 300)
     on -= next(k for k in range(100) if noise[k] * 600 >> 8)
     check(f"noise: every one of {len(n)} samples right, silence before and after", (x[on:on + len(n)] == meant >> 8).all() and not x[:on].any() and not x[on + len(n):].any())
-    gaps = [k for t, k in place if t - t0 > 1.9][::2][:280]
-    off = np.array(gaps) - on - 48000 - 2880 * np.arange(280)
-    check(f"at each gap's start the sample meant for it leaves, within {off.min()} to {off.max()} samples", len(gaps) == 280 and -5 <= off.min() and off.max() <= 5 and np.ptp(off) <= 2)      # a constant is part of the path
+    gaps = [k + (r.fpga.time(r.fpga.step(t)) - t) * 48000 for t, k, m in place if r.fpga.step(t) - base > 3990 and (r.fpga.step(t) - base - 4000) % 120 == 0][:280]
+    off = np.array(gaps) - on - 48000 - 2880 * np.arange(280) * (1 + r.fpga.drift * 1e-6)    # the emulator's sound has the processor's clock, a radio's the FPGA's
+    check(f"at each gap's start the sample meant for it leaves, within {off.min():.1f} to {off.max():.1f} samples", len(gaps) == 280 and -6 <= off.min() and off.max() <= 6 and np.ptp(off) <= 3)      # a constant is part of the path
     check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 25000 and r.app("tx_lost") == 0)
     held = [v for t, v in r.words(0x704) if t < t0 + 19]
     check(f"gain word on the air {held[-1]:#x}", held[-1] == 0x80FF)
+    after(r)
     let_go(r)
 
 
-def light(r, t0=0.):
-    """[(from, to)]: when there is a carrier, from the words as the FPGA takes them over with each commit"""
-    want, have, out, since = {0x600: 0, 0x620: 0x0C0000}, {}, [], None
+def after(r):
+    """how well the app knew the steps to the end"""
+    check(f"the steps: forecast {r.fpga.error():+.0f} us off, {r.app('tx_late')} edges at another step, {r.app('probe_bad')} observations spoilt, of {r.app('probe_last')}; found {r.says().split(b' ')[13].decode()}",
+          abs(r.fpga.error()) < 50 and r.app("tx_late") == 0)
+
+
+def light(r):
+    """[(from, to)]: the steps between which there is a carrier, and [(step, mode)], from the words as the FPGA takes them over"""
+    want, out, modes, since = {0x600: 0, 0x620: 0x0C0000}, [], [], None
     for t, a, v in r.log:
         if a in want:
             want[a] = v
         elif a == 0x73C:
-            have = dict(want)
-            cw = have[0x620] >> 16 & 0xFF == 2
-            lit = bool(have[0x600] & GATE and (not cw or have[0x600] & MARK))
+            k, mode = r.fpga.step(t), want[0x620] >> 16 & 0xFF
+            lit = bool(want[0x600] & GATE and (mode != 2 or want[0x600] & MARK))
+            if not modes or modes[-1][1] != mode:
+                modes.append((k, mode))
             if lit and since is None:
-                since = t - t0
+                since = k
             elif not lit and since is not None:
-                out.append((since, t - t0))
+                out.append((since, k))
                 since = None
-    return out + ([(since, None)] if since is not None else [])
+    return out + ([(since, None)] if since is not None else []), modes
 
 
-def slots():
+def slots(place=0, drift=-13.3):
     """SLOTS: no carrier from the very start and at the end; each burst's mark and FM at their time; the noise all through"""
     sys.path.insert(0, str(WORK / "ic_cfw_apps/mods/tx-test"))
     import tones
     noise = tones.noise()
-    r = start(5, mode=5)
+    r = start(5, mode=5, place=.000123 + int(place) * 1e-6, drift=float(drift))
     r.b.ssif.sink_limit = 96000 * 21
-    ticks = []                # at each edge of a burst: stock's count. Before the first carrier the app answers stock's own words on any tick
-    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: ticks.append((r.now(), r.read(0x20410006, 1))) if 3000 < r.app("now") < 17600 * 4 else None,
-                  None, APP["tx_switches"], APP["tx_switches"])
     r.ptt(1)
     r.run(.01)
     r.b.ssif.sinks[0].clear()
@@ -386,23 +432,19 @@ def slots():
     r.ptt(0)
     r.run(.8)
     t0 = next(t for t, v in r.words(0x620) if v >> 16 & 0xFF == 2)                    # our first word
-    first = r.app("tx_first")
-    t0 -= first * .00025                                                              # which may be tick 1 instead of 0
-    sides = {c & 1 for _, c in ticks}
-    check(f"edges sent only when stock's tick count is odd: {len(ticks)} words, count's last bit {sides}", sides == {1} and len(ticks) == 782)
     print(f"     stock: SENDING {(next(t for t, v in r.words(0x600) if v & SENDING) - t0) * 1e3:+.2f} ms, gate {(onair(r) - t0) * 1e3:+.2f} ms from our first word")
     check("CW mode before stock opens the gate", t0 < onair(r))
-    lit = light(r, t0)
-    want = [(.998, 2.)] + [(2 + .06 * i + .0315 - lead / 1e3, 2.06 + .06 * i) for i in range(260) for lead in [(.5, 1., 1.5, 2.)[i // 65]]]
-    off = max((abs(a - c) + abs(b - d) for (a, b), (c, d) in zip(lit, want) if b), default=9) * 1e3
-    check(f"carrier {len(lit)} times as planned, {len(want)} expected, each edge within {off:.2f} ms", len(lit) == len(want) and off < 1)
-    fm = [t - t0 for t, v in r.words(0x620) if v >> 16 & 0xFF == 0xC and t - t0 > 2.01][:260]
-    err = np.array(fm) - 2.0315 - .06 * np.arange(260)
-    mark = np.array([a for a, _ in lit[1:]])
-    lead = (np.array(fm) - mark) * 1e3
-    check(f"FM at its time within {np.ptp(err) * 1e3:.2f} ms; after the mark by {[round(float(lead[k * 65:k * 65 + 65].mean()), 2) for k in range(4)]} ms",
-          np.ptp(err) < .0002 and all(abs(lead[k * 65:k * 65 + 65] - w).max() < .1 for k, w in enumerate((.5, 1., 1.5, 2.))))
-    check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x600, 0x620, 0x704)]))
+    lit, modes = light(r)
+    base = lit[0][1] - 4000                                                           # the plan's steps
+    got = [(a - base, b and b - base) for a, b in lit]
+    want = [(1996, 4000)] + [(4000 + 120 * i + 63 - lead, 4120 + 120 * i) for i in range(260) for lead in [(4, 2, 3, 4)[i // 65]]]
+    late = [a[0] - b[0] for a, b in zip(got[1:66], want[1:])]
+    check(f"carrier {len(got)} times, {len(want)} expected; apart from the first 65 marks every edge at its step", len(got) == len(want) and [b for _, b in got] == [b for _, b in want] and got[66:] == want[66:] and got[0] == want[0])
+    check(f"marks after 0 to 12 more words: late by {[sorted({late[k] for k in range(w, 65, 13)}) for w in range(13)]} steps", all(0 <= v <= 2 for v in late) and not any(late[::13]) and min(late[12::13]) >= 1)
+    fm = [k - base for k, m in modes if m == 0xC and k - base > 4000][:260]
+    check("FM at its step", fm == [4000 + 120 * i + 63 for i in range(260)])
+    after(r)
+    check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x600, 0x620, 0x704)], .0008))
     on = np.flatnonzero(x)[0] - next(k for k in range(100) if noise[k] * 600 >> 8)
     n = np.arange(48 * 16600)
     check(f"noise: every one of {len(n)} samples right, silence before and after", (x[on:on + len(n)] == noise[n % tones.LONG] * 600 >> 8).all() and not x[:on].any() and not x[on + len(n):].any())
@@ -419,76 +461,48 @@ def cut():
     stock has closed the gate"""
     r = start(5, arm=False, mode=5)
     for i, after in enumerate((.3, 1.3, 2.1, 2.11, 2.12, 2.13, 2.14, 2.15)):
-        r.tap(ARM)
+        r.arm()
         r.log.clear()
         r.ptt(1)
         r.run(after)
         t1 = r.log[-1][0]                                                            # words come all the time
         r.ptt(0, wait=.5)
         t0 = next(t for t, v in r.words(0x620) if v >> 16 & 0xFF == 2)
-        end = next(t for t, v in r.words(0x600) if t > t1 and not v & GATE) - t0     # stock closes the gate 5 ms before it ends the rest
-        lit = light(r, t0)
-        want = sum(f < end for f in [.998] + [2.031 + .06 * k for k in range(8)])
-        over = all(b is not None and b <= end + .0005 for _, b in lit)
-        check(f"end {i}: {end * 1e3:.1f} ms after our first word; {len(lit)} times a carrier, {want} expected, the last until {lit[-1][1] * 1e3 if lit and over else 0:.1f} ms; state {r.state()}",
+        end = next(t for t, v in r.words(0x600) if t > t1 and not v & GATE)          # stock closes the gate 5 ms before it ends the rest
+        lit = [(r.fpga.time(a), b and r.fpga.time(b)) for a, b in light(r)[0]]
+        want = sum(f < end - t0 for f in [.998] + [2.0295 + .06 * k for k in range(8)])
+        over = all(b is not None and b <= end + .0012 for _, b in lit)
+        check(f"end {i}: {(end - t0) * 1e3:.1f} ms after our first word; {len(lit)} times a carrier, {want} expected, the last until {(lit[-1][1] - t0) * 1e3 if lit and over else 0:.1f} ms; state {r.state()}",
               len(lit) == want and over and r.state() == "done")
     let_go(r)
 
 
-def grid(place, drift=0, seconds=8.5):
-    """GRID against an FPGA that takes a commit over at its next step of 0.5 ms: the step is found wherever it is (`place`, us), no word is changed"""
-    r = start(6, arm=False, mode=5)
-    step, sent, tick, begun, got = [0.], [], [], [0.], {}
-    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: sent.append((r.now(), v & 15)), None, 0x0400073C, 0x0400073C)
-    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: tick.append((r.now(), v - 1)), None, APP["now"], APP["now"])     # at the end of each tick's work
-
-    def taken(uc, acc, a, n, v, _):
-        s0 = step[0] + drift * 1e-6 * (r.now() - begun[0])
-        t = (r.now() - s0) // .0005 * .0005 + s0                                     # the last step
-        has = next((v for at, v in reversed(sent) if at <= t), None)
-        if has is not None:
-            uc.mem_write(0x040007E8, struct.pack("<I", has))
-    r.uc.hook_add(U.UC_HOOK_MEM_READ, taken, None, 0x040007E8, 0x040007E8)
+def grid(place, drift, seconds=12):
+    """The emulator's pause between two words is 35 us, the radio's and so the app's 39: its pace is less exact here than on a radio.
+    GRID: the steps are found wherever they are (`place`, us) and however they move, on the screen and over CI-V, and no word is changed"""
+    r = start(6, arm=False, mode=5, place=int(place) * 1e-6, drift=float(drift.replace("m", "-")))
     before = {reg: r.read(0x204B6A9C + reg) for reg in (0x600, 0x610, 0x620, 0x704)}
+    r.log.clear()
     r.tap(ARM)
-    even = next(t for t, n in tick[2:] if n % 2 == 0)
-    step[0] = even % .0005 + int(place) * 1e-6
-    r.tap(ARM)
-    tick.clear(), r.log.clear()
-    r.tap(ARM)                                                                       # from the start, now that the steps are known
-    begun[0] = r.now()
-    while r.now() < begun[0] + seconds:
-        r.run(.3)
+    begun, got, since, worst = r.now(), {}, None, 0.
+    while r.now() < begun + float(seconds):
+        r.run(.25)
         f = r.says().split(b" ")
-        last = int(f[10])
-        got.update({last - len(f[11]) + k: c - 48 for k, c in enumerate(f[11])})
-    if drift:
-        i = np.array(sorted(got))
-        check(f"{len(i)} probes read over CI-V, none missing", len(i) > 1000 and i[-1] + 1 == len(i))
-        found = grid_usb.report(i, np.array([got[k] for k in i]))
-        check(f"the steps move by {drift} us a second: found {found[0]:.2f}", abs(found[0] - drift) < 1.5 and abs(found[2]).max() < 40)
-        shown = r.app("grid_step"), r.read(APP["grid_step"] + 4)
-        r.shot("running")
-        r.tap(ARM)
-        return check(f"the screen's first and last step: {shown}; state {r.state()}", r.state() == "off" and 0 < (shown[1] - shown[0]) % 500 - drift * (seconds // 4.1 - 2) * 4.1 + 45 < 90)
-    got = [r.app("grid_step"), r.read(APP["grid_step"] + 4)]
-    fit, bad = r.app("grid_fit") + r.read(APP["grid_fit"] + 4), r.app("grid_bad")
-    r.shot("done")
-    at = {n: t for t, n in tick if n < 64 * 512}
-    want = np.median([(step[0] - t) % .0005 for n, t in at.items() if n % 2 == 0]) * 1e6
-    delay = {}
-    for t, a, v in r.log:
-        if a == 0x73C:
-            n = min(at, key=lambda k: abs(at[k] - t)) if not delay else n + round((t - last) / .016) * 64
-            i, n0 = divmod(n, 64)
-            base = at.get(i * 64 + 8 + (i & 1))
-            if base is not None and 0 <= t - base < .0008:
-                delay.setdefault(i >> 1 & 15, []).append((t - base) * 1e6)
-            last = t
-    print("     commit after the tick, us, by extra words:", {k: f"{np.median(v):.0f} ({min(v):.0f}-{max(v):.0f})" for k, v in sorted(delay.items())})
-    # a step right on a tick: chance decides which tick sees it, so half of the probes can't agree
-    off = max(abs((g - want + 250) % 500 - 250) for g in got)
-    check(f"step {want:.0f} us after an even tick: found {got}, {fit} of 512 probes agree, {bad} spoilt, pause {r.app('grid_pause')} us; state {r.state()}", off < 40 and fit > (200 if min(want, 500 - want, abs(want - 250)) < 10 else 480) and r.state() == "running")
+        last = int(f[11])
+        got.update({last - len(f[16]) + k: c - 48 for k, c in enumerate(f[16])})
+        if f[13] == b"1":
+            since = since or r.now() - begun
+            worst = max(worst, abs(r.fpga.error()))
+    if not r.fpga.drift:                                  # far from the pace the app begins with: it may not find them, but must not say so wrongly
+        check(f"steps that stand still: {'found' if since else 'not found, so nothing would be sent'}; while it says found at most {worst:.0f} us off", worst < 60)
+    else:
+        check(f"found after {since or -1:.1f} s; from then on at most {worst:.0f} us off; moves by {r.signed('step_pace') / 2 ** 20 * 4000:.1f} us a second, really {r.fpga.drift}; state {r.state()}",
+              since and since < float(seconds) - 2 and worst < 60 and abs(r.signed("step_pace") / 2 ** 20 * 4000 - r.fpga.drift) < 20 and r.state() == "running")
+    i = np.array(sorted(got))
+    check(f"{len(i)} probes read over CI-V, numbers {i[0]} to {i[-1]}", len(i) > 700 and i[0] < 8 and i[-1] - i[0] + 1 == len(i))
+    found = grid_usb.report(i, np.array([got[k] for k in i]))
+    check(f"the same from the probes alone: {found[0]:.2f} us a second", abs(found[0] - r.fpga.drift) < 1.5)
+    r.shot("running")
     words = [(a, v) for _, a, v in r.log if a != 0x73C]
     check(f"{len(words)} words sent besides the commits, none of them a change", all(a in before and v == before[a] for a, v in words))
     r.ptt(1)
@@ -498,21 +512,23 @@ def grid(place, drift=0, seconds=8.5):
     let_go(r)
 
 
-def drift():
-    """GRID while the steps move, read over CI-V as grid_usb.py does"""
-    grid(200, 9, 21)
-
-
 def usb():
     """CI-V 1A D6 while the app is open and after it"""
     ENTRY = 0x202E974C
     r = start(5, arm=False, mode=5)
     ours = r.read(ENTRY)
     f = r.says().split(b" ")
-    check(f"open: {b' '.join(f).decode()}", f[:2] == [b"TXTEST", b"1"] and len(f) == 12 and f[2:6] == [b"5", b"0", b"0", b"0"] and ours != 0x2001B874)
+    check(f"open: {b' '.join(f).decode()}", f[:2] == [b"TXTEST", b"2"] and len(f) == 17 and f[2:6] == [b"5", b"0", b"0", b"0"] and ours != 0x2001B874)
     r.civ(0x14, 0x0A, 0, 0x51)
     r.tap((60, 250))
     r.tap(ARM)
+    r.log.clear()
+    r.ptt(1)
+    r.run(.3)
+    check(f"on the air before the steps are found: {r.state()}, nothing switched", r.state() == "refused" and r.app("unfound") == 1 and not r.words(0x600)[0][1] & MARK and not any(v >> 16 & 0xFF == 2 for _, v in r.words(0x620)))
+    r.ptt(0, wait=.5)
+    r.tap((60, 250))
+    r.arm()
     f = r.says().split(b" ")
     check(f"armed with a limit: {b' '.join(f).decode()}", f[2:6] == [b"5", b"1", b"51", b"51"])
     r.ptt(1)
@@ -529,7 +545,7 @@ def usb():
     f = r.says()
     check(f"closed: stock's answer, {f.hex()}", r.read(ENTRY) == 0x2001B874 and len(f) == 2)
     r.launch()
-    check("opened again: ours", r.says()[:8] == b"TXTEST 1" and r.read(ENTRY) == ours)
+    check("opened again: ours", r.says()[:8] == b"TXTEST 2" and r.read(ENTRY) == ours)
     let_go(r)
 
 
@@ -564,7 +580,7 @@ def power():
         for _ in range(touches):
             r.tap(LIMIT)
         r.shot(f"limit{percent}_{runs}")
-        r.tap(ARM)
+        r.arm()
         r.log.clear()
         r.ptt(1)
         r.run(.3)
@@ -576,13 +592,13 @@ def power():
         check(f"power 20 %, limit {percent} %: {seen}, then {r.state()}; limit now {r.app('limit')}; setting {r.read(0x20410624, 1)}, sent {r.read(0x204B70AC) & 0xFF}", seen == ("running" if runs else "refused") and r.app("limit") == 0)
     r.civ(0x14, 0x0A, 1, 0x28)                                                       # 128
     r.tap(LIMIT)
-    r.tap(ARM)
+    r.arm()
     r.ptt(1, wait=.5)
     check(f"power 50 %, limit 20 %: {r.state()}", r.state() == "refused")
     r.ptt(0, wait=.5)
     r.civ(0x14, 0x0A, 0, 0x51)
     r.tap(LIMIT)
-    r.tap(ARM)
+    r.arm()
     r.ptt(1)
     r.run(2.5)
     seen = r.state()

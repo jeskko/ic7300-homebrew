@@ -14,50 +14,37 @@ import numpy as np
 PROBE, WINDOW, STEP = .016, 256, 500.                            # s from one probe to the next; probes in 4 s; us
 
 
-def expected(i, step, pause):
-    """After how many ticks of 250 us probe i is seen, if a step lies `step` us after our even ticks and two words are `pause` us apart"""
-    at = (i & 1) * 250. + (i >> 1 & 15) * pause + 3.
-    return np.minimum(np.ceil((at + (step - at) % STEP - (i & 1) * 250.) / 250. - 1e-9), 6).astype(int)
-
-
-def line(i, seen):
-    """The windows of 4 s first, each by itself; then one line through the places that don't jump, then all probes around it"""
-    middle, place, share = [], [], []
-    pauses = {}
-    for pause in np.arange(36., 50., 2.):                        # one pause for all: the one that lets the windows agree best
-        rows = []
-        for a in range(0, len(i) - WINDOW // 2, WINDOW):
-            j, s = i[a:a + WINDOW], seen[a:a + WINDOW]
-            j, s = j[s > 0], s[s > 0]
-            if len(j) < 32:
-                continue
-            p = np.arange(0., STEP, 5.)
-            n = np.array([np.mean(expected(j, v, pause) == s) for v in p])
-            top = n >= n.max() - 1e-9                            # several places may do equally well: the middle, round the circle
-            z = np.sum(np.exp(2j * np.pi * p[top] / STEP))
-            rows.append((j.mean() * PROBE, np.angle(z) / 2 / np.pi * STEP % STEP, n.max()))
-        pauses[pause] = np.array(rows)
-    pause = max(pauses, key=lambda v: pauses[v][:, 2].mean())
-    middle, place, share = pauses[pause].T
-    return middle, place, share, pause
+def expected(i, step, first, pause):
+    """After how many ticks of 250 us probe i is seen. `step`: where a step lies then, us after our even ticks; a commit counts from the
+    first step that comes `first` us after its tick, and `pause` us more for each word before it"""
+    odd = (i & 1) * 250.
+    there = odd + first + (i >> 1 & 15) * pause
+    return np.clip(np.ceil((there + (step - there) % STEP - odd) / 250. - 1e-9), 1, 6).astype(int)
 
 
 def report(i, seen):
-    middle, place, share, pause = line(i, seen)
-    print(f"{len(i)} probes in {(i[-1] - i[0]) * PROBE:.0f} s, {np.sum(seen == 0)} spoilt by stock's own words, pause {pause:.0f} us")
-    for a in range(0, len(middle), 1 + len(middle) // 30):
-        print(f"  {middle[a]:6.1f} s: step at {place[a]:5.1f} us, {share[a]:.0%} agree")
-    if len(middle) < 3:
-        return None
-    t0 = middle.mean()                                           # drift: the one that turns all windows the same way
-    drifts = np.arange(-60., 60.01, .05)
-    z = np.array([np.sum(share ** 4 * np.exp(2j * np.pi * (place - d * (middle - t0)) / STEP)) for d in drifts])
-    k = np.argmax(abs(z))
-    drift, at = drifts[k], np.angle(z[k]) / 2 / np.pi * STEP % STEP
-    left = (place - at - drift * (middle - t0) + STEP / 2) % STEP - STEP / 2
-    print(f"one line: {drift:+.2f} us a second, {at:.0f} us at {t0:.0f} s; the windows lie {np.sqrt(np.mean(left ** 2)):.0f} us around it, the farthest {np.abs(left).max():.0f} us")
-    print(f"  at that pace a step is {'never' if abs(drift) < .05 else f'every {STEP / abs(drift):.0f} s'} at the same place again")
-    return drift, at, left
+    """One straight line through all probes: every place and pace is tried roughly, then the best one is made better"""
+    print(f"{len(i)} probes in {(i[-1] - i[0]) * PROBE:.0f} s, {np.sum(seen == 0)} spoilt by stock's own words")
+    i, seen = i[seen > 0], seen[seen > 0]
+    t0 = i.mean() * PROBE
+    t = i * PROBE - t0
+    share = lambda x, k=slice(None): np.mean(expected(i[k], x[0] + x[1] * t[k], x[2], x[3]) == seen[k])
+    near = abs(t) < 10.                                          # roughly, in 20 s
+    x = np.array(max(((share((p, d, 199., 39.), near), p, d) for d in np.arange(-45., 45.1, 1.5) for p in np.arange(0., STEP, 20.)))[1:] + (199., 39.))
+    rng, best = np.random.default_rng(1), share(x)
+    for n in range(5000):
+        y = x + rng.normal(size=4) * (15., 1., 10., 1.) * rng.choice((1., .3, .1))
+        if (v := share(y)) >= best:
+            x, best = y, v
+    place, drift, first, pause = x
+    print(f"the steps move by {drift:+.2f} us a second; at {t0:.0f} s one lies {place % STEP:.0f} us after an even tick. {best:.1%} of the probes agree")
+    print(f"a commit counts from the first step that comes {first:.0f} us after its tick, {pause:.1f} us more for each word before it")
+    for a in range(0, len(i) - 200, max(250, len(i) // 15)):     # pieces of 4 s or more by themselves: does the line bend?
+        k = slice(a, a + max(250, len(i) // 15))
+        by = np.arange(-100., 101., 5.)
+        n = np.array([share((place + e, drift, first, pause), k) for e in by])
+        print(f"  {t[k].mean() + t0:5.0f} s: {np.mean(by[n >= n.max() - 1e-9]):+4.0f} us off the line, {n.max():.0%} agree")
+    return drift, place % STEP, best
 
 
 def read(r, app, seconds):

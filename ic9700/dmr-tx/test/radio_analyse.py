@@ -360,7 +360,39 @@ def bursts(path, save=None):
     return out
 
 
-LEADS = (.5, 1., 1.5, 2.)                                                                # SLOTS since 0.6.0 (before: .5, .75, 1, 1.5): ms from the mark to FM, 65 bursts each
+LEADS = (2., 1., 1.5, 2.)                                                                # SLOTS since 0.8.0 (0.6.0: .5, 1, 1.5, 2; before: .5, .75, 1, 1.5): ms from the mark to FM, 65 bursts each
+
+
+def slot_steps(path, level, fall, fs):
+    """Did each edge come at its step of 0.5 ms? -> (falls, marks) late by so many steps, 260 of each. In the first 65 bursts the app sends
+    0 to 12 words more before the mark, so some marks must be late. What the app saw itself (the .txt beside the recording) is compared"""
+    down, up = [], []
+    for i in range(260):
+        a = fall + int(.06 * i * fs)
+        w = level[a - int(.003 * fs):a + int(.045 * fs)]
+        d = np.argmax(w < .3)
+        down.append(d / fs * 1e3 - 3)
+        up.append((d + np.argmax(w[d + int(.02 * fs):] > .2)) / fs * 1e3 + 17)
+    down, up = np.array(down), np.array(up) + np.repeat(LEADS, 65)
+    late = [np.round((v - np.median(v[-65:])) / .5).astype(int) for v in (down, up)]
+    rest = [np.abs(v - np.median(v[-65:]) - .5 * n).max() for v, n in zip((down, up), late)]
+    print(f"steps of 0.5 ms: {np.sum(late[0] != 0)} of 260 falls and {np.sum(late[1][65:] != 0)} of the last 195 marks at another step than most; off their step by at most {rest[0]:.2f} and {rest[1]:.2f} ms")
+    for name, v in (("falls", late[0]), ("marks", late[1][65:])):
+        if v.any():
+            print(f"    {name}, bursts at another step: " + " ".join(f"{i + (65 if name == 'marks' else 0)}:{v[i]:+d}" for i in np.flatnonzero(v)[:40]))
+    log, seen = Path(path).with_suffix(".txt"), {}
+    if log.exists():
+        seen = dict(map(int, l.split()) for l in log.read_text().split("\n") if l)
+    print("    the first 65 marks, by words sent before them: late in the recording" + (" / as the app saw it" if seen else ""))
+    agree = []
+    for w in range(13):
+        mine = range(w, 65, 13)                                                          # the app's list: mark and FM at 1 s, then fall, probe, mark, FM of each burst
+        its = [(seen[4 * i + 4] >= 4) + (seen[4 * i + 4] >= 6) if seen.get(4 * i + 4) else None for i in mine]
+        agree += [a == b for a, b in zip(late[1][list(mine)], its) if b is not None]
+        print(f"    {w:2d}: " + " ".join(f"{late[1][i]}" for i in mine) + (" / " + " ".join("-" if v is None else str(int(v)) for v in its) if seen else ""))
+    if seen:
+        print(f"    {sum(agree)} of {len(agree)} the same")
+    return late
 
 
 def slots(path, known=None):
@@ -394,12 +426,13 @@ def slots(path, known=None):
             rows.append((low, half, high, db(p[:int(4.7 * 480)].max()), (p[:int(4.7 * 480)] > 10 ** .1).sum() / 480, (p[:int(4.7 * 480)] > 10 ** .4).sum() / 480,
                          db(p[int(4.7 * 480):int(5.7 * 480)].mean()), db(p[int(4.7 * 480):int(32 * 480)].max()), end / 480 - 4))
         m = np.median(rows, 0)
-        out[lead] = m
+        out[part] = m
         print(f"FM {lead:g} ms after the mark: over -30 dB at {m[0]:+.2f} ms, half {m[1]:+.2f}, 0.9 {m[2]:+.2f} (each within {np.ptp([q[1] for q in rows]):.2f} ms); "
               f"before the first symbol (+0.7 ms) at most {m[3]:+.1f} dB against the burst's mean, over +1 dB for {m[4]:.2f} ms, over +4 dB for {m[5]:.2f} ms; "
               f"in its first ms {m[6]:+.1f} dB, highest {m[7]:+.1f} dB; down to half at {m[8]:+.2f}")
     z = np.convolve(load(path, RATE // fs), sg.firwin(129, 9000, fs=fs), "same")
     f = np.r_[0, np.angle(z[1:] * np.conj(z[:-1]))] * fs / 2 / np.pi
+    out["steps"] = slot_steps(path, np.convolve(np.abs(wide), np.ones(10) / 10, "same"), fall * 5, wf)
     zero = fall // 2 - fs                                                                # where the noise's first sample leaves, if nothing took time
     x = tones.noise() / 2. ** 31
     at = zero + int(.15 * fs)

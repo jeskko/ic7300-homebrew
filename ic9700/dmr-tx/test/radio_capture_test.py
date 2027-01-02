@@ -19,6 +19,7 @@ ADDRESS = 0x94                                                   # not the facto
 
 class Pretended:
     def __init__(self, fault="", app=None):
+        self.made = time.monotonic()
         self.app = app                                           # (plan, state, limit) of TX TEST
         self.fault, self.tx, self.log, self.longest, self.since = fault, 0, [], 0, 0
         self.freq, self.mode, self.lv, self.bk = 145600000, b"\x05\x00\x01", {0x0A: 128, 0x0C: 90}, b"\x01"
@@ -82,7 +83,7 @@ class Pretended:
             return ok
         if c == b"\x1a\xd6" and self.app is not None:
             plan, state, limit = self.app
-            return c + f"TXTEST 1 {plan} {state} {limit} {self.lv[0x0A]} 0 0 0 0 0 ".encode()
+            return c + f"TXTEST 2 {plan} {state} {limit} {self.lv[0x0A]} 0 0 0 0 0 0 0 {int(time.monotonic() - self.made > 2 and self.fault != 'no steps')} 0 -3487 ".encode()
         if c == b"\x1a\xd6" and self.fault == "no app":
             return c + b"\x49"                                                       # stock's answer: a temperature
         return ok if c[0] == 0x17 else b"\xfa"
@@ -110,7 +111,7 @@ CASES = (("only look", "", [], 0, False), ("address given", "", ["--address", "9
          ("more power than asked", "hot", ["--transmit", "fm", "--power", "20"], 1, True, (5, 1, 51)), ("full power", "hot", ["--transmit", "fm", "--power", "100"], 0, True, (4, 1, 255)),
          ("without the app", "no app", ["--transmit", "fm"], 0, True), ("20 %, without the app", "no app", ["--transmit", "fm", "--power", "20"], 1, False),
          ("app not armed", "", ["--transmit", "fm"], 1, False, (5, 0, 0)), ("20 %, app's limit 0", "", ["--transmit", "fm", "--power", "20"], 1, False, (5, 1, 0)),
-         ("app armed for D-STAR", "", ["--transmit", "fm"], 1, False, (0, 1, 0)), ("app armed for GRID", "", ["--transmit", "fm"], 1, False, (6, 1, 0)),
+         ("app armed for D-STAR", "", ["--transmit", "fm"], 1, False, (0, 1, 0)), ("steps not found", "no steps", ["--transmit", "fm"], 1, False, (5, 1, 0)), ("app armed for GRID", "", ["--transmit", "fm"], 1, False, (6, 1, 0)),
          ("bad antenna", "swr", ["--transmit", "dstar"], 1, True),
          ("repeater shift found while sending", "shift", ["--transmit", "dstar"], 1, True), ("repeater shift set", "duplex", ["--transmit", "dstar"], 1, False),
          ("power can't be set", "power stuck", ["--transmit", "dstar"], 1, False), ("no HackRF", "no hackrf", ["--transmit", "cw"], 1, False),

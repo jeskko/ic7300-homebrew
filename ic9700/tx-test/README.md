@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB.
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB. 0.8.0 has run in the emulator only.
 
 **The app can't key the radio.** GRID measures in receive and stops if anybody transmits. In all other plans the app waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -26,22 +26,22 @@ Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how
 | | 15.2 to 18.8 | 60 more, with the noise at half the level |
 | SLOTS, needs 20 s; counted from the moment stock begins to transmit, before its carrier | 0 to 1 | **no carrier:** CW mode without the mark, sent 3 ms before stock opens the gate |
 | | 1 to 2 | steady carrier with BURSTS' noise |
-| | 2 to 17.6 | 260 bursts as in BURSTS, FM at the same place, but the mark only 0.5 (65 bursts), 1, 1.5 and 2 ms before it (0.4.0 and 0.5.0: 0.5, 0.75, 1, 1.5) |
+| | 2 to 17.6 | 260 bursts as in BURSTS, FM at the same place, but the mark only 2 (65 bursts), 1, 1.5 and 2 ms before it (until 0.7.0 the first was 0.5). In the first 65 bursts 0 to 12 words that change nothing go out before the mark, so that some marks miss their step: the recording shows whether the carrier follows the step the app believes in |
 | | 17.6 to the end | no carrier until 20 ms after stock has closed the gate |
 | GRID, **in receive**, from ARM to STOP, 10 min at most | | when does the FPGA take over what was sent to it? 62 commits a second without any change in the words, sent at different moments within its steps of 0.5 ms; the app reads back from `+0x7e8` which commit the FPGA has |
 
-GRID shows `STEP a/b`: where the steps lie, in us after every second tick of the timer (0.6.0: after stock's odd ones), in the first 4 s and the last; `FIT`: how many of the last 512 agree (about 500; near 256 to 300 the steps lie right on a tick, and chance decides which one sees them); `P`: the pause between two queued words in us. The row of 16 digits: after how many ticks a commit was seen, with 0 to 15 words before it (X = not always the same).
+GRID shows `STEP`: us from now to the next step; `PACE`: how many us the steps move against the timer in a second; `FOUND` once it knows them (6 s or more); `PROBES`, `BAD` (spoilt by stock's own words) and `MISS`, the per cent of wrong forecasts (up to 15 is normal: chance decides when a step lies right on a tick).
 
-**Read over USB (0.7.0).** While the app is open, the hidden CI-V command `1A D6` (stock: temperature of the power stage, read only) answers with text: plan, state, limit, power, runs, ticks, switches, lost blocks, and the last 40 probes of GRID. Closing the app gives the command back to stock. It only reads; choosing a plan, the limit and ARM stay on the radio's screen.
+**Read over USB (since 0.7.0; the answer's form is new in 0.8.0).** While the app is open, the hidden CI-V command `1A D6` (stock: temperature of the power stage, read only) answers with text: plan, state, limit, power, runs, ticks, switches, lost blocks, late edges, and for the steps the number of observations, the first of this run, found or not, the next step, the pace and the last 32 observations. Closing the app gives the command back to stock. It only reads; choosing a plan, the limit and ARM stay on the radio's screen.
 
 - `ic9700/tx-test/grid_usb.py --seconds 120 --out FILE`, after GRID and ARM on the radio: collects all probes and says where the steps lie and how fast they move.
-- `radio_capture.py` asks before it keys the radio. It doesn't transmit if the app is open but not armed, armed for another mode, or its LIMIT is below `--power`; more than the lowest power only with the app.
+- `radio_capture.py` asks before it keys the radio. It doesn't transmit if the app is open but not armed, armed for another mode, hasn't found the steps (it waits 25 s), or its LIMIT is below `--power`; more than the lowest power only with the app. During BURSTS and SLOTS it keeps what the app saw of its own edges in a `.txt` beside the recording.
 
 KEY, SOUND, BURSTS and SLOTS switch the microphone and the analogue inputs off for the time. In all of them, the screen counts the blocks of sound (`SOUND`) and those that stock wrote over (`LOST`, must be 0).
 
-The FPGA takes changes over in steps of 0.5 ms. Since 0.6.0 BURSTS and SLOTS send on stock's odd ticks, and GRID counts from those. That was meant to keep the edges 0.25 ms from a step, but the steps don't keep their place against the timer (below).
+The FPGA takes changes over in steps of 0.5 ms of its own clock, which part from the processor's timer by 13 us a second. **Since 0.8.0 BURSTS and SLOTS are planned in steps.** The app finds the steps while it is armed, and sends each edge on the tick that gets it there at least 60 us after one step and 125 us before the next. It goes on watching: its own edges, and one commit that changes nothing in every gap. `LATE` counts edges that weren't taken over at their step. A transmission that begins before the steps are found is left alone.
 
-In BURSTS and SLOTS the samples are tied to the gaps: the app reads from the DMA's counter which sample is leaving at 0.9 s and counts from there. The sound clock and the timer part by about 13 us a second, so over a run of 20 s the gaps move by up to a quarter of a ms, in steps of 0.5 ms.
+In BURSTS and SLOTS the samples are tied to the gaps: the app reads from the DMA's counter which sample is leaving at 0.9 s, adds the time to the step, and counts from there. The sound has the same clock as the steps (measured to 0.4 ppm), so they stay together.
 
 At the end, on STOP and when the app is closed, everything is as stock had it. None of it is stored; switching the radio off clears it too.
 
@@ -73,10 +73,9 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | KEY | 100 periods in five parts, each word at its time, followed by its commit word |
 | SOUND | every sample at the `DR_MOD` output is the one meant, silence before, between and after; the same when the buffer's half always changes at the worst moment (`late`; 0.2.0 was silent then) |
 | BURSTS | 280 bursts, each word at its time; each of 854,400 samples right; at each gap's start the sample meant for it is leaving, within 3 |
-| GRID, with an FPGA that takes commits over in steps | the step found within 40 us at five places, one of them right on a tick; no word changed; stops when somebody transmits |
-| GRID for 21 s with steps that move by 9 us a second, read over CI-V | all probes read, 8.8 us a second found |
+| GRID against an FPGA that takes commits over in steps, at four places, moving by -30, -13.3, 0 and 9 us a second | found after 6 to 17 s, and from then on the forecast within 60 us. Not found at 0: the app begins with the pace of the radio it was made for (-13.3), and one far from that may never be found; then it sends nothing; the same pace from the probes read over CI-V, none missing; no word changed; stops when somebody transmits |
 | CI-V `1A D6` | our text while the app is open, stock's answer after closing; can't be set; the command beside it unchanged |
-| SLOTS | carrier 261 times as planned, each edge within 0.05 ms, none before 1 s and after 17.6 s; FM 0.5, 1, 1.5 and 2 ms after the mark, all sent on stock's odd ticks; each of 796,800 samples right |
+| SLOTS against the same FPGA, at two places and paces | carrier 261 times; apart from the 65 marks that are meant to be late every edge exactly at its step; none before 1 s and after 17.6 s; each of 796,800 samples right |
 | SLOTS, and the transmission ends at 8 points, also before the first carrier | no carrier after stock has closed the gate |
 | The transmission ends while we switch, at 8 points | no carrier after stock has closed it |
 | STOP, or closed from the menu, while we switch | stock's carrier is back at once |

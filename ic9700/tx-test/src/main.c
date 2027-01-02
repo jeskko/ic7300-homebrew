@@ -19,14 +19,19 @@
  *   BURSTS FM  a transmission of 20 s: noise below the limiter (tones.py), 1 - 2 with a steady carrier, then bursts as DMR
  *              needs them, every 60 ms: CW mode and mark off, 29.5 ms later the mark, 2 ms after it FM for 28.5 ms:
  *              2 - 15.2   220 bursts      15.2 - 18.8   60 bursts, noise at half the level. Its samples are tied to the gaps
- *   SLOTS  FM  20 s, how close to its burst the carrier can come up, and whether the radio can be keyed without one. From the
- *              moment stock begins to transmit: 0 - 1 no carrier (CW mode, no mark), 1 - 2 steady with the noise of BURSTS,
- *              2 - 17.6 bursts as in BURSTS, but FM comes 0.5 (2 - 5.9), 1 (- 9.8), 1.5 (- 13.7) and 2 ms (- 17.6) after the
- *              mark; then no carrier until stock has ended, and 20 ms more
+ *   SLOTS  FM  20 s, bursts as in BURSTS, and the radio keyed without a carrier. From the moment stock begins to transmit:
+ *              0 - 1 no carrier (CW mode, no mark), 1 - 2 steady with the noise of BURSTS, 2 - 17.6 bursts, but FM comes 2 (2 - 5.9),
+ *              1 (- 9.8), 1.5 (- 13.7) and 2 ms (- 17.6) after the mark; then no carrier until stock has ended, and 20 ms more.
+ *              In the first 65 bursts 0 to 12 words without any change go out before the mark, so that some marks miss their step:
+ *              a recording then shows whether the carrier follows the step that we think it does
  *   GRID   receive, nobody may transmit: when does the FPGA take over what was sent? Until STOP, 10 min at most: a commit every 16 ms
  *              without any change in the words, after 0 to 15 of stock's pauses between words and on odd and even ticks; then reads
- *              which commit the FPGA has. Shows the place of its steps of 0.5 ms after the ticks on which BURSTS and SLOTS send, for
- *              the first 4 s and the last
+ *              which commit the FPGA has. Shows where its steps of 0.5 ms are now and how fast they move
+ *
+ * The FPGA takes over what was sent in steps of 0.5 ms of its own clock, which also gives the sound its pace. Our ticks are the
+ * processor's; the two part by 13 us a second. BURSTS and SLOTS are planned in steps, and each edge goes out on the tick that
+ * gets it there near the middle between two steps. For that the app finds the steps while it is armed (6 s or more; a transmission
+ * before that is left alone), and goes on with one commit in every gap.
  *
  * Except for GRID it acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. For one run of
  * BURSTS or SLOTS a higher limit can be chosen by a touch on the power line; after the run it is 0 again. It lets go at
@@ -58,8 +63,6 @@
 #define RISE        0x3000000u                                   /* in +0x620 */
 #define MODE        0xFF0000u
 #define TAKEN       (*(const volatile uint32_t *)(FPGA + 0x7E8u))    /* low 4 bits: the last commit the FPGA has; stock reads it the same way */
-#define TICKS       (*(const volatile uint8_t *)0x20410006u)     /* stock's count of the timer's interrupts, one up before we run. When it is even stock
-                                                                    has just done its work with the FPGA, and the FPGA takes over what was sent */
 #define QUEUE_IN    (*(const volatile uint8_t *)0x204B7638u)     /* of the 74 places; equal = nothing waits */
 #define QUEUE_OUT   (*(const volatile uint8_t *)0x204B7639u)
 #define QUEUE_BUSY  (*(const volatile uint8_t *)0x204109B8u)
@@ -91,10 +94,10 @@ static uint32_t dsp_ours;                                        /* the values a
 static uint16_t stock_first, stock_second;
 static uint32_t at, last_half;                                   /* DR_MOD: the next sample of our sound */
 static int32_t ours_first, ours_last;                            /* in the half we filled last */
-static uint32_t shown, started, epoch, touching;
+static uint32_t shown, started, epoch, touching, unfound;       /* unfound: refused because the steps weren't known */
 
 /* for the test and the screen */
-volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost, tx_zero, tx_first;    /* tx_zero: the sample that left at 0.9 s, BURSTS */
+volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost, tx_zero, tx_late;    /* tx_late: edges that weren't taken over at their step; tx_zero: the sample that left at 0.9 s, BURSTS */
 
 /* ---- the FPGA, from the timer interrupt ---- */
 
@@ -157,6 +160,139 @@ NOFPU static void gate_plan(void)
     last_gate = what;
 }
 
+/* ---- the FPGA's steps (tried on a recording of the radio first) ---- */
+
+#define US(x)       ((int32_t)(x) * 1048576)                     /* times here: us * 2^20; a tick is 250 us, a step 500 */
+#define STEP        US(500)
+#define TICK        US(250)
+#define PACE        (-3487)                                      /* how much a step moves from tick to tick: -13.3 us a second, measured */
+#define PACE_MOST   10486                                        /* 40 us a second */
+enum { FIRST = 199, PAUSE = 39, EDGE = FIRST + 2 * PAUSE };      /* us until a commit counts: alone, for each word before it, for our edges */
+enum { RING = 64, FOUND = 400, HOLD = 300, NEVER = 99 };
+
+static uint32_t clock;                                           /* ticks, all the time */
+volatile int32_t step_in = STEP, step_pace = PACE;               /* from this tick to the next step; how that changes with each tick */
+static uint32_t step_no;                                         /* the next step's number */
+static uint32_t step_miss = 32768, step_since, step_tries;       /* share of wrong forecasts * 65536; observations since we began; beginnings */
+static uint32_t sent_at, sent_as = NEVER, sent_edge;             /* the commit being watched */
+static int32_t sent_there, sent_for;                             /* when it gets there, and the step meant for it, from the tick it was sent */
+volatile uint32_t probe_last, probe_bad, probe_run;              /* how many were watched; spoilt by stock's own words; the first of this run */
+static volatile uint8_t probe_seen[RING];                        /* the last ones: seen at the 1st to 5th tick after, or later; 0 = spoilt */
+
+NOFPU static uint32_t found(void) { return step_since >= FOUND && step_miss < 6554u; }
+
+NOFPU static void step_tick(void)
+{
+    clock++;
+    step_in += step_pace - TICK;
+    if (step_in <= 0)
+        step_in += STEP, step_no++;
+}
+
+NOFPU static void watch_over(uint32_t seen)
+{
+    if (!seen)
+        probe_bad++;
+    probe_seen[probe_last % RING] = (uint8_t)seen;
+    probe_last++;
+    sent_as = NEVER;
+}
+
+/* just committed, after `words` other words */
+NOFPU static void watch(uint32_t words, uint32_t edge, int32_t step)
+{
+    if (sent_as != NEVER)
+        watch_over(0);
+    sent_as = WANT_COMMIT, sent_at = clock, sent_edge = edge, sent_for = step;
+    sent_there = US(FIRST) + (int32_t)words * US(PAUSE);
+}
+
+/* The commit was seen n ticks after it was sent. So the first step after it got there lies in the last of these ticks. Where our
+ * forecast says something else, it moves a little. */
+NOFPU static void watch_tick(void)
+{
+    const uint32_t n = clock - sent_at;
+    if (sent_as == NEVER || !n)
+        return;
+    if (WANT_COMMIT != sent_as) {
+        watch_over(0);
+        return;
+    }
+    if (((TAKEN ^ sent_as) & 15u) && n < 6u)
+        return;
+    watch_over(n < 6u ? n : 6u);
+    const int32_t seen = (int32_t)(n < 6u ? n : 6u) * TICK, low = seen - TICK > sent_there ? seen - TICK : sent_there;
+    const int32_t high = seen < sent_there + STEP ? seen : sent_there + STEP;
+    if (sent_edge && (sent_for + US(60) < seen - TICK || sent_for - US(60) > seen))
+        tx_late++;
+    if (low > high)
+        return;
+    int32_t x = step_in + seen;
+    while (x > sent_there + STEP)
+        x -= STEP;
+    while (x <= sent_there)
+        x += STEP;
+    int32_t e = x < low ? low - x : x > high ? high - x : 0;
+    if (e > STEP / 2)
+        e -= STEP;
+    if (e < -STEP / 2)
+        e += STEP;
+    step_miss = (uint32_t)((int32_t)step_miss + (((e > US(20) || e < -US(20) ? 65536 : 0) - (int32_t)step_miss) >> 6));
+    step_since++;
+    e = e > US(60) ? US(60) : e < -US(60) ? -US(60) : e;
+    step_in += e >> 4;
+    if (step_since > HOLD || step_tries >= 3u)                   /* first the place alone: the pace is known well from a radio */
+        step_pace += e / 131072;
+    step_pace = step_pace > PACE_MOST ? PACE_MOST : step_pace < -PACE_MOST ? -PACE_MOST : step_pace;
+    if (step_since >= 160u && step_miss > 16384u && state != RUNNING) {       /* settled in a wrong place: begin somewhere else */
+        step_in += US(170);
+        step_pace = PACE, step_miss = 32768u, step_since = 0, step_tries++;
+    }
+    if (step_in <= 0)
+        step_in += STEP, step_no++;
+    else if (step_in > STEP)
+        step_in -= STEP, step_no--;
+}
+
+NOFPU static uint32_t sound_word(void) { return changed & 8u ? OUR_SOUND : SENT(0x704u); }      /* what the FPGA has there already */
+
+/* a commit that changes nothing, after 0 to 15 words that change nothing */
+NOFPU static void probe(uint32_t words)
+{
+    if (QUEUE_IN != QUEUE_OUT || QUEUE_BUSY || ((TAKEN ^ SENT_COMMIT) & 15u)) {
+        watch_over(0);
+        return;
+    }
+    for (uint32_t n = 0; n < words; n++)
+        queue(sound_word(), FPGA + 0x704u);
+    commit();
+    watch(words, 0, 0);
+}
+
+enum { PROBE = 64 };                                             /* in receive: ticks from one to the next. Number i: on tick 8 or 9, i / 2 mod 16 words */
+
+NOFPU static void probes(uint32_t t)
+{
+    const uint32_t i = t / PROBE;
+    if (t % PROBE == 8u + (i & 1u))
+        probe(i >> 1 & 15u);
+}
+
+/* Is this the tick for something that shall count from a step on? Each step has one; -> that step's number, and when it comes */
+static uint32_t step_sent, step_base;                            /* the last one we had; the one at which the plan began */
+NOFPU static uint32_t step_turn(int32_t *when)
+{
+    int32_t x = step_in;
+    uint32_t n = step_no;
+    while (x - US(EDGE) < US(60))
+        x += STEP, n++;
+    if (x - US(EDGE) >= US(375) || (int32_t)(n - step_sent) <= 0)
+        return 0;
+    step_sent = n;
+    *when = x;
+    return 1;
+}
+
 /* The whole state the FPGA should have now, as bits; what differs from the last one is sent. */
 enum { AS_CW = 2, NO_MARK = 4, NO_INPUT = 16, TONE = 32 };
 
@@ -189,7 +325,7 @@ NOFPU static uint32_t burst_state(void)
 
 NOFPU static uint32_t slot_state(void)
 {
-    static const uint8_t lead[4] = {2, 4, 6, 8};                 /* ticks from the mark to FM: even, as all the others */
+    static const uint8_t lead[4] = {8, 4, 6, 8};                 /* ticks from the mark to FM: even, two to a step, as all the others */
     const uint32_t fm = MS(31u) + 2u;
     if (now < MS(1000u) || now >= DARK_END)
         return TONE | AS_CW | (now >= MS(998u) && now < MS(1000u) ? 0u : NO_MARK);
@@ -199,16 +335,25 @@ NOFPU static uint32_t slot_state(void)
     return TONE | (t < fm ? AS_CW : 0u) | (t < fm - lead[part] ? NO_MARK : 0u);
 }
 
-NOFPU static void key_plan(void)
+/* turn: this is a step's tick, and the step comes in `when`. Without it only what stock has overwritten is sent again */
+NOFPU static void key_plan(uint32_t turn, int32_t when)
 {
     const uint32_t what = plan == PLAN_SLOTS ? slot_state() : plan == PLAN_BURSTS ? burst_state() : key_state();
     uint32_t diff = what ^ last_gate;
     if (plan >= PLAN_BURSTS && (!changed || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
         seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* all of it, at the start and should stock send its own in between */
         diff = AS_CW | NO_MARK | TONE;
+        turn = 0;
     }
     if (!diff)
         return;
+    uint32_t words = 2;
+    if (plan >= PLAN_BURSTS && diff & (AS_CW | NO_MARK)) {
+        diff |= AS_CW;                                           /* always both words, so that all edges take equally long */
+        if (plan == PLAN_SLOTS && turn && !(what & NO_MARK) && what & AS_CW && now >= MS(2000u) && now < MS(5900u))
+            for (uint32_t n = (now - MS(2000u)) / MS(60u) % 13u; n; n--, words++)
+                queue(OUR_SOUND, FPGA + 0x704u);
+    }
     if (diff & (AS_CW | NO_MARK)) {
         const uint32_t w = SENT(0x600u) | QUIET;                 /* the mark does nothing outside CW */
         queue(what & NO_MARK ? w & ~MARK : w | MARK, FPGA + 0x600u);
@@ -226,6 +371,8 @@ NOFPU static void key_plan(void)
     }
     commit();
     last_gate = what;
+    if (turn)
+        watch(words, words == 2u, when);
 }
 
 NOFPU static int32_t sound(uint32_t n)                           /* sample n of our sound, at this moment of the plan */
@@ -277,104 +424,23 @@ NOFPU static void fill(void)
         __asm__ volatile("mcr p15, 0, %0, c7, c10, 1\n\tdmb" :: "r"(a) : "memory");
 }
 
-/* ---- GRID, in receive ---- */
-
-enum { PROBE = 64, WINDOW = 256, WINDOWS = 150, RING = 64 };      /* ticks from one to the next; probes in 4 s; the longest run: 10 min */
-volatile uint8_t grid[3][2][16][6];                              /* [this and the last two 4 s, in turn][odd tick][extra words]: seen at the 1st to 5th tick after, or later */
-volatile uint32_t grid_bad, grid_step[2], grid_fit[2], grid_pause;           /* spoilt by stock's own words; us after an even tick, the first 4 s and the last; how many probes agree */
-volatile uint32_t probe_last;                                    /* how many probes are over */
-static volatile uint8_t probe_seen[RING];                        /* the last ones: as in grid, 1 to 6, or 0 = spoilt */
-static uint32_t fitted;                                          /* windows the screen has seen */
-static uint32_t sent_at, sent_as;
-
-NOFPU static void probe_over(uint32_t i, uint32_t seen)
+/* BURSTS and SLOTS: `now` counts two for each step */
+NOFPU static void step_plan(uint32_t turn, int32_t when)
 {
-    if (seen)
-        grid[i / WINDOW % 3u][i & 1u][i >> 1 & 15u][seen - 1u]++;
-    else
-        grid_bad++;
-    probe_seen[i % RING] = (uint8_t)seen;
-    probe_last = i + 1u;
-    sent_as = 99u;
-}
-
-NOFPU static void grid_plan(void)
-{
-    const uint32_t i = now / PROBE, odd = i & 1u, words = i >> 1 & 15u, t = now % PROBE;
-    if (i >= WINDOW * WINDOWS) {
-        state = DONE;
+    if (turn)
+        now = 2u * (step_sent - step_base);
+    key_plan(turn, when);
+    if (!turn || !(last_gate & NO_MARK) || now < MS(2000u) || now >= DARK_END)
         return;
-    }
-    if (t < 2u && i % WINDOW == 0u) {                            /* a new window: the older one goes */
-        volatile uint8_t *const g = (volatile uint8_t *)grid[i / WINDOW % 3u];
-        for (uint32_t n = 0; n < sizeof grid[0]; n++)
-            g[n] = 0;
-    }
-    if (t == 8u + odd) {
-        if (QUEUE_IN != QUEUE_OUT || QUEUE_BUSY || ((TAKEN ^ SENT_COMMIT) & 15u))
-            probe_over(i, 0);
-        else {
-            for (uint32_t n = 0; n < words; n++)
-                queue(SENT(0x704u), FPGA + 0x704u);              /* what it has already */
-            commit();
-            sent_as = WANT_COMMIT, sent_at = now;
-        }
-    } else if (sent_as < 99u && now > sent_at) {
-        const uint32_t later = now - sent_at;
-        if (WANT_COMMIT != sent_as)
-            probe_over(i, 0);
-        else if (!((TAKEN ^ sent_as) & 15u) || later >= 6u)
-            probe_over(i, later < 6u ? later : 6u);
-    }
-    now++;
-}
-
-/* From the main loop, after every window: the place of the steps and the pause between two words (35 us by stock's timer, and its interrupt)
- * that explain most probes; the middle where several do equally well */
-NOFPU static void grid_result(uint32_t windows)                  /* so many are over; the last two are looked at */
-{
-    static uint16_t places[100];
-    uint32_t most = 0;
-    static const uint8_t pauses[7] = {40, 42, 38, 44, 36, 46, 48};   /* the likeliest first: it stays if others fit no better */
-    for (uint32_t i = 0; i < 7u; i++) {
-        const uint32_t pause = pauses[i];
-        uint32_t fit[2] = {0, 0}, place[2] = {0, 0};
-        for (uint32_t half = 0; half < 2u; half++) {
-            uint32_t longest = 0, run = 0;
-            for (uint32_t b = 0; b < 500u; b += 5u) {
-                uint32_t n = 0;
-                for (uint32_t k = 0; k < 32u; k++) {
-                    const uint32_t tick = (k >> 4) * 250u, there = tick + (k & 15u) * pause + 3u;
-                    uint32_t step = b, seen = 1;                 /* the first step after it got there, and the first tick after that */
-                    while (step < there)
-                        step += 500u;
-                    while (tick + seen * 250u < step)
-                        seen++;
-                    if (seen <= 6u)
-                        n += grid[(windows - 2u + half) % 3u][k >> 4][k & 15u][seen - 1u];
-                }
-                places[b / 5u] = (uint16_t)n;
-                if (n > fit[half])
-                    fit[half] = n;
-            }
-            for (uint32_t i2 = 0; i2 < 200u; i2++) {             /* the longest row of equally good places, also past 500 = 0 */
-                run = places[i2 % 100u] == fit[half] ? run + 1u : 0u;
-                if (run > longest)
-                    longest = run, place[half] = (i2 * 5u + 500u - (run - 1u) * 5u / 2u) % 500u;
-            }
-        }
-        if (fit[0] + fit[1] > most) {
-            most = fit[0] + fit[1];
-            grid_pause = pause;
-            if (windows == 2u)
-                grid_step[0] = place[0];                         /* stays: the first 4 s */
-            grid_step[1] = place[1], grid_fit[0] = fit[0], grid_fit[1] = fit[1];
-        }
-    }
+    const uint32_t k = (now - MS(2000u)) / MS(60u), t = (now - MS(2000u)) % MS(60u);
+    if (t == MS(10u) + 2u * (k & 1u))                            /* in the gap: keep to the steps */
+        probe(k >> 1 & 15u);
 }
 
 NOFPU void on_time(void)
 {
+    step_tick();
+    watch_tick();
     if (settle && --settle == 0u)                                /* once more, should stock's own commit have met ours */
         commit();
     const uint32_t s = state;
@@ -392,15 +458,13 @@ NOFPU void on_time(void)
             return;
         }
         if (s == ARMED) {
-            for (uint32_t i = 0; i < sizeof grid; i++)
-                ((volatile uint8_t *)grid)[i] = 0;
-            now = ~TICKS & 1u;                                   /* even = stock's odd ticks, where BURSTS and SLOTS send */
-            grid_bad = grid_fit[0] = grid_fit[1] = probe_last = fitted = 0;
-            sent_as = 99u;
             tx_runs++;
             state = RUNNING;
         }
-        grid_plan();
+        if (now >= MS(600000u))
+            state = DONE;
+        else
+            probes(now++);
         return;
     }
     if (!stock_sends()) {
@@ -412,28 +476,36 @@ NOFPU void on_time(void)
             settle = MS(2u);
         } else if (++waited >= PATIENCE)
             state = OFF;
+        else if (plan >= PLAN_BURSTS && !(SENT(0x600u) & SENDING))
+            probes(waited);
         return;
     }
     const uint32_t hz = ic_frequency_hz();
-    if (!on || (SENT(0x610u) & 0xFFu) > limit || RF_POWER > limit || hz < 430000000u || hz > 440000000u) {
+    unfound = s == ARMED && plan >= PLAN_BURSTS && !found();
+    if (!on || unfound || (SENT(0x610u) & 0xFFu) > limit || RF_POWER > limit || hz < 430000000u || hz > 440000000u) {
         restore();
         state = REFUSED;
         settle = MS(2u);
         return;
     }
     if (s == ARMED) {
-        now = plan >= PLAN_BURSTS ? ~TICKS & 1u : 0u;            /* even ticks of ours = stock's odd ones: as far from the FPGA's steps as can be */
-        tx_first = now;
+        now = tx_late = 0;
+        step_base = step_sent = step_no;
+        probe_run = probe_last;
         last_gate = at = lingers = 0;
         last_half = 2;
         tx_halves = tx_lost = tx_zero = 0;
         tx_runs++;
         state = RUNNING;
     }
+    int32_t when = 0;
+    uint32_t turn = 0;
     if (plan == PLAN_GATE)
         gate_plan();
-    else if (plan == PLAN_KEY || plan >= PLAN_BURSTS)
-        key_plan();
+    else if (plan == PLAN_KEY)
+        key_plan(0, 0);
+    else if (plan >= PLAN_BURSTS)
+        turn = step_turn(&when), step_plan(turn, when);
     else if (plan == PLAN_SOUND && (!(changed & 8u) || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
         seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* again, should stock send its own in between */
         queue(seen_600 | QUIET, FPGA + 0x600u);
@@ -443,9 +515,10 @@ NOFPU void on_time(void)
     }
     if (plan >= PLAN_KEY)
         fill();
-    if (plan >= PLAN_BURSTS && now == MS(900u))
-        tx_zero = leaving();
-    now++;
+    if (turn && !tx_zero && now >= MS(900u))                     /* the sample that leaves with this step */
+        tx_zero = leaving() + ((uint32_t)when >> 20) * 6u / 125u;
+    if (plan < PLAN_BURSTS)
+        now++;
 }
 
 /* ---- the DSP's command, from the main loop ---- */
@@ -530,7 +603,7 @@ NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, ui
 NOFPU static void draw(void)
 {
     static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID"};
-    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : "STOPPED: POWER OR BAND"};
+    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : plan >= PLAN_BURSTS && !found() ? "ARMED, FINDING THE STEPS" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : unfound ? "STOPPED: NO STEPS YET" : "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;
     if ((s != OFF && s != ARMED && s != RUNNING) || plan < PLAN_BURSTS || plan == PLAN_GRID)
@@ -542,32 +615,19 @@ NOFPU static void draw(void)
         num(put(num(p, now / MS(100u) % 10u), "  SWITCHED "), tx_switches);
         line(2, b, IC_COL_TEXT);
     }
-    if (plan == PLAN_GRID) {                                     /* even ticks, 0 to 15 extra words; the digit: seen at which tick after, X = not always the same */
-        p = b;
-        for (uint32_t k = 0; k < 16u; k++) {
-            char c = '-';
-            for (uint32_t d = 0; d < 6u; d++)
-                if (grid[0][0][k][d] + grid[1][0][k][d] + grid[2][0][k][d])
-                    c = c == '-' ? (char)('1' + d) : 'X';
-            *p++ = c;
-        }
-        num(put(p, "  BAD "), grid_bad);
+    if (plan == PLAN_GRID) {
+        const int32_t pace = step_pace / 262 * 10;               /* us in 100 s * 10: 2^20 / 4000 ticks = 262 */
+        p = num(put(b, "STEP "), (uint32_t)step_in >> 20);
+        p = num(put(p, pace < 0 ? "  PACE -" : "  PACE "), (uint32_t)(pace < 0 ? -pace : pace) / 10u);
+        put(p, found() ? "  FOUND" : "  ...");
         line(2, b, IC_COL_TEXT);
-        const uint32_t windows = probe_last / WINDOW;
-        if (windows >= 2u && windows != fitted)
-            grid_result(windows), fitted = windows;
-        if (fitted) {
-            p = num(put(b, "STEP "), grid_step[0]);
-            p = num(put(num(put(p, "/"), grid_step[1]), " FIT "), grid_fit[0] + grid_fit[1]);
-            num(put(p, " P"), grid_pause);
-        } else
-            num(put(b, "PROBE "), probe_last);
+        num(put(num(put(num(put(b, "PROBES "), probe_last), " BAD "), probe_bad), " MISS "), step_miss * 100u >> 16);
     } else if (plan < PLAN_KEY) {
         p = num(put(b, "DSP "), swap(DSP_FIRST));
         num(put(p, " / "), swap(DSP_SECOND));
     } else
-        num(put(num(put(b, "SOUND "), tx_halves), "  LOST "), tx_lost);
-    line(3, b, dsp_ours ? IC_COL_ORANGE : plan >= PLAN_KEY && tx_lost ? IC_COL_WARN : IC_COL_TEXT);
+        num(put(num(put(num(put(b, "SOUND "), tx_halves), " LOST "), tx_lost), " LATE "), tx_late);
+    line(3, b, dsp_ours ? IC_COL_ORANGE : plan >= PLAN_KEY && plan != PLAN_GRID && (tx_lost || tx_late) ? IC_COL_WARN : IC_COL_TEXT);
     if (plan == PLAN_GRID)
         put(num(put(b, "TIME "), now / MS(1000u)), " S");
     else
@@ -633,9 +693,13 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
         }
         return;
     }
-    if (y >= ARM_Y)
+    if (y >= ARM_Y) {
+        if (!busy) {                                             /* the steps are looked for anew */
+            step_since = step_tries = probe_last = probe_bad = probe_run = now = waited = 0;
+            step_miss = 32768u;
+        }
         state = busy ? OFF : ARMED;
-    else if (y >= PLAN_Y && !busy)
+    } else if (y >= PLAN_Y && !busy)
         plan = (plan + 1u) % PLANS;
 }
 
@@ -645,16 +709,19 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
  * the place for its answer and returns the end of it. Text only: FA to FF mean something in CI-V. At most 110 characters. */
 #define CIV_READ    (*(volatile uint32_t *)0x202E974Cu)
 #define CIV_STOCK   0x2001B874u
-enum { SHOWN = 40 };
+enum { SHOWN = 32 };
 
 NOFPU static uint8_t *civ_answer(uint8_t *out)
 {
-    const uint32_t over = probe_last, values[] = {plan, state, limit, RF_POWER, tx_runs, now, tx_switches, tx_lost, over};
-    char *p = put((char *)out, "TXTEST 1");
+    const uint32_t over = probe_last;
+    const int32_t pace = step_pace;
+    const uint32_t values[] = {plan, state, limit, RF_POWER, tx_runs, now, tx_switches, tx_lost, tx_late, over, probe_run, found(), (uint32_t)step_in >> 20};
+    char *p = put((char *)out, "TXTEST 2");
     for (uint32_t i = 0; i < sizeof values / sizeof *values; i++)
         p = num(put(p, " "), values[i]);
+    p = num(put(p, pace < 0 ? " -" : " "), (uint32_t)(pace < 0 ? -pace : pace));
     p = put(p, " ");
-    for (uint32_t i = over > SHOWN ? over - SHOWN : 0u; i < over; i++)      /* the last of them is probe number `over` - 1 */
+    for (uint32_t i = over > SHOWN ? over - SHOWN : 0u; i < over; i++)      /* the last of them is number `over` - 1 */
         *p++ = (char)('0' + probe_seen[i % RING]);
     return (uint8_t *)p;
 }

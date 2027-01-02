@@ -169,7 +169,7 @@ def bursts_case(name, save=None):
 
 
 def slots_case(name):
-    """SLOTS: as above, no carrier before and after, 0.8 ms late edges that overshoot with the shortest lead; a weak one is left before (-30 dB)"""
+    """SLOTS: as above, no carrier before and after, edges that overshoot with the shortest lead, every second of the first 65 marks a step late; a weak one is left before (-30 dB)"""
     fs = ra.tones.RATE
     n = np.arange(21 * fs)                                                               # the app begins at 0.5 s
     now = n / fs - .5
@@ -183,9 +183,11 @@ def slots_case(name):
     s = np.where(cw, sg.lfilter(*other, x) * 1.5, x)
     s = np.r_[np.zeros(1056), s[:-1056]]
     f = np.clip(sg.lfilter(*pre, sg.lfilter(*hp, s)), -4400, 4400) * ~cw + 300
-    lit = (now >= 1) & (now < 17.6) & ~(on & (t < 31.5 - lead))
+    burst = ((now - 2) // .06).astype(int)
+    slow = on & (burst < 65) & (burst % 2 == 1)
+    lit = (now >= 1) & (now < 17.6) & ~(on & (t < 31.5 - lead + .5 * slow))
     a = np.convolve(np.repeat(lit, 2), np.ones(96) / 96, "same")
-    a = a * (1 + .8 * np.repeat(on & (lead == .5) & (t > 31.5) & (t < 31.7), 2))
+    a = a * (1 + .8 * np.repeat(on & (lead == 1) & (t > 31.5) & (t < 31.7), 2))
     a[(np.repeat(now, 2) > 0) & (np.repeat(now, 2) < .9)] = 10 ** (-30 / 20)
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
         p, known = Path(d, "x.cs8"), Path(d, "known.npz")
@@ -193,7 +195,8 @@ def slots_case(name):
         signal(p, a, np.repeat(f, 2))
         o = ra.slots(p, known)
     good = abs(o["from"] - 1) < .002 and abs(o["to"] - 17.6) < .002 and abs(o["before"] + 30) < 1.5 and o["after"] < -35
-    good = good and all(abs(o[v][1] + v) < .12 for v in ra.LEADS) and o[.5][5] > .1 and o[1.][5] == 0 and abs(o["delay"] - 22) < .1
+    good = good and all(abs(o[v][1] + ra.LEADS[v]) < .12 for v in (1, 2, 3)) and o[1][5] > .1 and o[2][5] == 0 and abs(o["delay"] - 22) < .1
+    good = good and not o["steps"][0].any() and not o["steps"][1][65:].any() and (o["steps"][1][:65] == np.arange(65) % 2).all()
     return good and o["known"][:, 24:-12].max() < .2 and o["own"][:, 24:-12].max() < .15, name, said.getvalue()
 
 

@@ -112,17 +112,17 @@ def restore(r, old):
     return ok
 
 
-APP = ("plan", "state", "limit", "power", "runs", "ticks", "switched", "lost", "probes")
+APP = ("plan", "state", "limit", "power", "runs", "ticks", "switched", "lost", "late", "probes", "first", "found", "step", "pace")
 APP_PLANS, APP_STATES = ("GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID"), ("not armed", "armed", "running", "done", "stopped")
 
 
 def app(r):
-    """What TX TEST (0.7.0 and later) says while it is open: it answers CI-V 1A D6 with text. -> None without it"""
+    """What TX TEST (0.8.0 and later) says while it is open: it answers CI-V 1A D6 with text. -> None without it"""
     try:
         words = r.ask(b"\x1a\xd6").split(b" ")
     except Refused:
         return None
-    if words[:2] != [b"TXTEST", b"1"] or len(words) != len(APP) + 3:
+    if words[:2] != [b"TXTEST", b"2"] or len(words) != len(APP) + 3:
         return None
     return dict(zip(APP, map(int, words[2:]))) | {"seen": words[-1].decode()}
 
@@ -141,23 +141,29 @@ def one(r, a, kind):
     if now["frequency"] != a.freq or now["mode"][0] != MODE[kind][0] or now["power"] != setting or r.ask(b"\x1c\x00") != b"\x00":
         raise RuntimeError(f"the radio is not set as asked: {now}")
     says = app(r)
+    until = time.monotonic() + 25
+    while says and says["state"] == 1 and says["plan"] in (4, 5) and not says["found"] and time.monotonic() < until:
+        time.sleep(.5)                                      # it looks for the FPGA's steps, 6 s or more after ARM
+        says = app(r)
     if says:
         print(f"TX TEST: {APP_PLANS[says['plan']]}, {APP_STATES[says['state']]}, limit {says['limit']} of 255, power {says['power']}")
         if says["state"] != 1:
             raise RuntimeError("TX TEST is open but not armed: nothing was sent")
         if (APP_PLANS[says["plan"]] in ("GATE", "LEVEL")) != (kind == "dstar") or says["plan"] == 6:
             raise RuntimeError("TX TEST's plan is for another mode: nothing was sent")
+        if says["plan"] in (4, 5) and not says["found"]:
+            raise RuntimeError("TX TEST has not found the FPGA's steps: nothing was sent")
         if setting > says["limit"]:
             raise RuntimeError("TX TEST's LIMIT is below the power asked for: nothing was sent")
     elif a.power:
-        raise RuntimeError("more than the lowest power only with TX TEST 0.7.0 open and armed: nothing was sent")
+        raise RuntimeError("more than the lowest power only with TX TEST 0.8.0 open and armed: nothing was sent")
     for command, name in TONES.items() if kind == "fm" else ():
         try:
             if r.ask(command).strip(b"\0"):
                 raise RuntimeError(f"{name} is on: it would be in the recording, switch it off first")
         except Refused:                                     # not every model and version knows all four
             pass
-    out = a.out / f"{kind}{a.name and '-' + a.name}.cs8"
+    out, seen = a.out / f"{kind}{a.name and '-' + a.name}.cs8", {}
     total = a.seconds + 3.5
     hack = subprocess.Popen([a.hackrf, "-r", str(out), "-f", str(a.freq - UP), "-s", str(RATE), "-l", str(a.lna), "-g", str(a.vga), "-a", "0",
                              "-n", str(int(total * RATE))], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -181,7 +187,14 @@ def one(r, a, kind):
             power, swr = max(power, r.level(b"\x15\x11")), max(swr, r.level(b"\x15\x12"))
             if swr > 80 or power > most:
                 raise RuntimeError(f"stopped: SWR reading {swr} (80 = 2.0), power reading {power} (143 = half)")
-            time.sleep(.1)
+            if says and (now := app(r)):                    # what it saw of its own edges, 67 in a second, the last 32 each time
+                seen.update({now["probes"] - len(now["seen"]) + k: int(c) for k, c in enumerate(now["seen"])})
+            else:
+                time.sleep(.1)
+        if says and now:
+            first = now["first"]
+            out.with_suffix(".txt").write_text("".join(f"{k - first} {seen[k]}\n" for k in sorted(seen) if k >= first))
+            print(f"TX TEST: {APP_STATES[now['state']]}, {now['switched']} edges, {now['late']} at another step than planned, {now['lost']} blocks of sound lost, found {now['found']}")
         print(f"{kind}: sent {time.monotonic() - start:.1f} s; highest readings: power {power}, SWR {swr} (0 = 1.0, 48 = 1.5)")
     finally:
         if kind == "cw":
