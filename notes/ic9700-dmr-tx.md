@@ -35,7 +35,7 @@ Main CPU only, nothing else to replace. But it is made for speech. O-radio: 6 dB
 - The limiter behind it is at 4.39 kHz. It works like an automatic gain: a sine comes out as a sine, and after an overload it stays turned down for a while. From two recorded calls (10 W, M, model fitted):
   - It sits behind the filter and before the delay, and **looks about 14 ms ahead**: the sound gets quieter before the peak that causes it. It then holds for about 12 ms and comes back with about 7 ms. Gain x peak is 4.2 to 4.4 kHz.
   - It works on what the filter of the moment gives, also while the carrier is off.
-  - **In the first 10 ms or so after the change to CW it also sees the lowest notes**, which the settled filter takes out. Why isn't known.
+  - **For 10 to 15 ms after the change to CW it also hears low notes**, mostly 80 to 200 Hz, which the settled filter takes out. Why isn't known.
 - **FM's path is the 6 dB pre-emphasis and then the same filter as in CW** (the two measured filters agree to 0.9999).
 - **Above 3.4 kHz nothing was measured.** So a correction must not send anything there.
 - **The radio's TX tone settings are in the FPGA** (emulator): SET > Tone Control > TX > FM, CI-V `1A 05 00 23` bass and `00 24` treble, go to `+0x640` as `0xTTBB`, 5 each for the middle, also while sending. The user's radio has 8 and 8 (+3, +3), read on 2027-01-02, so the path here was most likely measured with that. Whether that stage also shapes `DR_MOD` or only the microphone isn't known. So leave them alone after a path was learned; `radio_capture.py` prints them with each FM run.
@@ -331,7 +331,13 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 
    Wherever the limiter was not at work, the level was right within 1 %.
 
-   **The third file, not yet sent:** `call_file.py` covers the seam, keeps the unfiltered sound below 3.3 kHz from 16 to 42 ms, and uses fewer low notes. Its check has the limiter as above: 62 and 59 frames lost for the two calls sent (225 and 95 in reality; the first also had the sound above 3.3 kHz), and **15 to 22 of about 600 for the new files, limiter never at work** (S; two voices, three sets of errors each).
+   **Third call (same set-up, same day; seam covered, whole sound below 3.3 kHz from 16 to 42 ms):** 207 of 208 bursts, 4 bad, **83 of 612 speech frames repeated**, 15 to 22 calculated. No edge slipped, no sound lost.
+
+   - The seam is solved: after 46 ms the limiter is out in nearly every burst.
+   - At 36 to 40 ms it was still at work in 61 % of the bursts. Where it wasn't, the error is only 50 to 60 Hz.
+   - **The limiter hears the low notes after the change to CW from about 65 Hz up, 80 to 200 Hz most, and nothing below.** The third file had notes below 65 Hz that cancelled those above for the tool, but not for the limiter. Fitted to calls 2 and 3 together (error 0.20 without a limiter, 0.125 with it, 0.086 at best); the exact form isn't settled.
+
+   **The fourth file, not yet sent:** `call_file.py` keeps the sound below the limiter for four such forms at once (`HEARS`), and uses a smaller input. Its check: 74, 65 and 43 frames lost for the three calls sent (225, 95 and 83 in reality), and **17 to 25 of about 600 for the new files, with 1 or 2 bad bursts**, limiter never at work (S; two voices, three sets of errors each).
 
    **How the files are made (`ic9700/dmr-tx/test/call_file.py`).** The path was learned again from both SLOTS recordings at 10 W (0.8.0). Found on the way:
 

@@ -38,10 +38,17 @@ CW, FM = (36.5 * 12, 51.8 * 12), 58.6 * 12              # where CW's filter alon
 LAG, LAG_CW = np.arange(-48, 144), np.arange(-60, 420)
 BURSTS = np.arange(1, 259)
 QUIET = 3000                                            # Hz: what the path may make of our sound at any time, heard or not
-# What the radio's limiter does, from two recorded calls (10 W): it looks AHEAD ms, holds HOLD and comes back with BACK. It always works on what
-# the filter at that time gives (FM's or CW's), but for some ms after the change to CW on the sound with its lowest notes still in it
-AHEAD, HOLD, BACK, RAW = 14, 12, 7, (20, 26)            # the best fit. What make() stays clear of is wider:
-RAW_SAFE = 16, 42
+# What the radio's limiter does, from recorded calls (10 W): it looks AHEAD ms, holds HOLD and comes back with BACK. It always works on what
+# the filter at that time gives (FM's or CW's), but for some ms after the change to CW (RAW) on the sound with some of its low notes still in it
+AHEAD, HOLD, BACK, RAW = 14, 5, 8, (20, 35)
+RAW_SAFE = 16, 42                                       # when make() stays clear of it
+KNOTS = 30, 50, 65, 80, 100, 125, 160, 200, 260, 340, 450, 700      # Hz: how it hears the low notes then, size and degrees. Four ways that fit two
+HEARS = (                                               # recordings about equally well: one plain high-pass, three found by trying. The second fits best
+    ((0.03, 0.10, 0.42, 0.88, 1.00, 0.96, 0.94, 0.95, 0.96, 0.98, 0.99, 0.99), (63, 219, 188, 141, 95, 71, 54, 44, 34, 26, 20, 13)),
+    ((0.00, 0.18, 0.57, 1.05, 1.87, 0.69, 0.88, 0.49, 0.70, 0.82, 1.41, 0.72), (31, 195, 212, 133, 70, 54, 83, 22, 137, 26, 1, -4)),
+    ((0.20, 0.26, 0.20, 1.13, 1.66, 0.95, 0.50, 1.02, 1.83, 0.08, 1.01, 0.86), (49, 254, 226, 102, 71, 80, 103, 120, 38, -28, -56, 25)),
+    ((0.38, 0.05, 0.39, 1.12, 1.45, 1.15, 0.87, 1.06, 0.95, 0.34, 0.97, 1.02), (11, 178, 211, 141, 65, 64, 114, 55, 69, 43, -11, 38)),
+)
 rms = lambda v, axis=None: np.sqrt(np.mean(np.square(v), axis))
 
 
@@ -140,24 +147,25 @@ def filters(B):
     return B[row(60 * 12), 60 * 12 - COL[0] - LAG], B[row(45 * 12), 45 * 12 - COL[0] - LAG_CW]
 
 
-def unfiltered(cw):
-    """CW's filter, at LAG_CW, without its high-pass: as it is above 500 Hz, level and straight in phase below"""
+def hears(cw):
+    """what the limiter may hear just after the change to CW, filters at LAG_CW: CW's as it is above 500 Hz, and below as in HEARS"""
     n = 12000
     x = np.zeros(n)
     x[LAG_CW % n] = cw
     h, f = np.fft.rfft(x), np.arange(n // 2 + 1)
     slope = np.polyfit(f[600:1500], np.unwrap(np.angle(h))[600:1500], 1)[0]
-    w = np.interp(f, [300, 500], [0, 1])
-    return np.fft.irfft(np.where(f > 3600, 0, h * w + np.abs(h[600:1500]).mean() * np.exp(1j * slope * f) * (1 - w)), n)[LAG_CW % n]
+    w, at, knots = np.interp(f, [300, 500], [0, 1]), np.log(np.maximum(f, 1)), np.log(KNOTS)
+    h = np.where((f > 3600) | (f < 15), 0, h * w + np.abs(h[600:1500]).mean() * np.exp(1j * slope * f) * (1 - w))
+    return [np.fft.irfft(h * np.interp(at, knots, size, right=1) * np.exp(1j * np.radians(np.interp(at, knots, turn, right=0))), n)[LAG_CW % n] for size, turn in HEARS]
 
 
 def inside(B):
     """what the limiter may look at, by this period's input and by the last one's: FM's filter for what went in during FM, CW's from 22 to
-    53 ms, and the sound with its lowest notes for a while after the change to CW. Around the changes any of them may be at work. From before
+    53 ms, and the sound with low notes for a while after the change to CW. Around the changes any of them may be at work. From before
     3 ms, where this period's input begins, to beyond 63: what it leaves behind for the next"""
     fm, cw = filters(B)
     rows = []
-    for g, lag, parts in ((fm, LAG, ((-2, 24), (52, 76))), (cw, LAG_CW, ((21, 54),)), (unfiltered(cw), LAG_CW, (RAW_SAFE,))):
+    for g, lag, parts in ((fm, LAG, ((-2, 24), (52, 76))), (cw, LAG_CW, ((21, 54),)), *((h, LAG_CW, (RAW_SAFE,)) for h in hears(cw))):
         for t in (t for a, b in parts for t in range(a * 12, b * 12)):
             r, c = np.zeros(1440), t - lag - 36 + 720
             r[c[(c >= 0) & (c < 1440)]] = g[(c >= 0) & (c < 1440)]
@@ -247,7 +255,7 @@ def onair(path, k, file, rng):
     fm, cw = (np.convolve(u, g)[-lag[0]:][:len(u)] for g, lag in zip(filters(k["B"]), (LAG, LAG_CW)))
     t = (np.arange(len(u)) - 450) % 720 / 12
     heard = np.where((t >= 22.3) & (t < 53), cw, fm)                                     # the limiter's input
-    heard = np.where((t >= RAW[0]) & (t < RAW[1]), np.convolve(u, unfiltered(filters(k["B"])[1]))[-LAG_CW[0]:][:len(u)], heard)
+    heard = np.where((t >= RAW[0]) & (t < RAW[1]), np.convolve(u, hears(filters(k["B"])[1])[1])[-LAG_CW[0]:][:len(u)], heard)
     held = np.r_[abs(heard), np.zeros(12 * AHEAD)]
     gain, top = np.ones(len(u)), LIMITER
     for j in range(len(u)):
@@ -289,7 +297,7 @@ if __name__ == "__main__":
     q = s.add_parser("learn"); q.add_argument("path"); q.add_argument("recordings", nargs="+")
     q = s.add_parser("try"); q.add_argument("path"); q.add_argument("recording")
     q = s.add_parser("make"); q.add_argument("path"), q.add_argument("call"), q.add_argument("out"), q.add_argument("--centre", type=float, default=180)
-    q.add_argument("--weight", type=float, default=1e-4), q.add_argument("--low", type=float, default=3e-2), q.add_argument("--rounds", type=int, default=20), q.add_argument("--trust", type=float, default=150), q.add_argument("--check"), q.add_argument("--verbose", action="store_true"), q.add_argument("--seed", type=int, default=1)
+    q.add_argument("--weight", type=float, default=3e-4), q.add_argument("--low", type=float, default=3e-2), q.add_argument("--rounds", type=int, default=20), q.add_argument("--trust", type=float, default=150), q.add_argument("--check"), q.add_argument("--verbose", action="store_true"), q.add_argument("--seed", type=int, default=1)
     q = s.add_parser("check"); q.add_argument("path"), q.add_argument("out"), q.add_argument("wav"), q.add_argument("--seed", type=int, default=1)
     q = s.add_parser("air"); q.add_argument("recording"); q.add_argument("out")
     a = p.parse_args()
