@@ -116,7 +116,8 @@ int main(int c, char **v)
     for (int i = 0; i < 3; i++)                                 /* three, as a real handheld does */
         tx_header(&t, burst), send(burst);
     for (int more_in = 1; more_in || t.at; ) {
-        uint8_t u[3][49], quiet[3];
+        uint8_t u[3][49], quiet[3], tone[3];
+        const mbe_parms before = prev;
         for (int k = 0; k < 3; k++) {
             int16_t pcm[160] = { 0 };
             char d[49], fr[4][24];
@@ -132,7 +133,8 @@ int main(int c, char **v)
             tones += kind == MBE_AMBE2450_FRAME_TONE;
             for (int i = 0; i < 160; i++)
                 power += pcm[i] * (double)pcm[i] / 160;
-            quiet[k] = power < 40 * 40;
+            tone[k] = kind == MBE_AMBE2450_FRAME_TONE;
+            quiet[k] = tone[k] ? 2 : power < 40 * 40;
             for (int i = 0; i < 49; i++)
                 u[k][i] = (uint8_t)d[i];
             tx_speech(u[k], sound + 72 * k);
@@ -143,8 +145,17 @@ int main(int c, char **v)
             }
             frames++;
         }
-        if (c == 9)
+        if (c == 9) {
             changed += (unsigned)tx_balance(&t, u, quiet, atoi(v[7]), atoi(v[8]));
+            prev = before;                                      /* each frame builds on the one before: show the encoder what really goes out */
+            for (int k = 0; k < 3; k++) {                       /* (Arancormonk's advice, mbelib-neo discussion 284) */
+                char d[49];
+                for (int i = 0; i < 49; i++)
+                    d[i] = (char)u[k][i];
+                if (!tone[k] && mbe_decodeAmbe2450Parms(d, &cur, &prev) == MBE_AMBE2450_FRAME_VOICE)
+                    prev = cur;
+            }
+        }
         for (int k = 0; k < 3; k++)
             tx_speech(u[k], sound + 72 * k);
         tx_voice(&t, sound, burst), send(burst);

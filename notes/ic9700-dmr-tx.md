@@ -40,14 +40,17 @@ Main CPU only, nothing else to replace. But it is made for speech. O-radio: 6 dB
 |---|---|---|---|
 | Not corrected | all | none | all |
 | Corrected | 13 | 23 / 4 | 10 |
-| **Corrected, bursts balanced** | 7 | 27 / 3 | 4 |
-| the same, filter 3 % off in level and phase | 5 | 27 / 4 | 3 |
-| the same, all its frequencies 3 % higher | 8 | 22 / 7 | 2 |
-| the same, 3 % lower | 15 | 25 / 1 | 8 |
+| **Corrected, bursts balanced** | 12 | 22 / 7 | 3 |
+| the same, filter 3 % off in level and phase | 10 | 20 / 9 | 3 |
+| the same, all its frequencies 3 % higher | 16 | 15 / 6 | 3 |
+| the same, 3 % lower | 16 | 19 / 5 | 12 |
+
+One call says little: one changed bit alters all speech data after it. Over 18 calls (five computer voices and one human, three balance settings each) 0.5 to 0.7 % of the speech frames are lost, 1.5 to 1.9 % with the frequencies 3 % lower.
 
 - **The headroom is enough.** The usual burst needs 15 times the 1 kHz tone, the worst 45, and cutting those costs little. Without balancing, a slower search for the best input lost 6 frames within 0.95 of the limit, 8 within half and 11 within a quarter of it.
 - **The weak point is each burst's mean frequency.** Nothing below 70 Hz gets through, so a burst comes out around the carrier, whatever its mean was: 170 Hz (standard deviation) away from what the receiver expects, where 648 Hz make a wrong decision. Our receiver takes the centre from the first burst of six and keeps it. One that looks for the centre in each burst may do better or worse; not tried.
 - **Balancing** (`tx_balance` in `ic9700/dmr-tx/src/tx.c`) changes the last bits of loudness and spectrum in the speech data until every burst has about the same mean; two bits a frame on average, more in pauses, where the encoder's silence leans by 500 Hz. The speech spectrum changes by 2 dB (middle value) for it. Not listened to yet.
+- **The encoder must know about the changed bits** (advice of mbelib-neo's author, [discussion 284](https://github.com/arancormonk/mbelib-neo/discussions/284)): each frame is predicted from the one before. `test/chain.c` therefore decodes the three changed frames, from the state before the burst, and goes on encoding from there. Measured with six voices and ten balance settings each (mbelib-neo 2.4.0): the spectrum is 1.3 dB from what the encoder aims at without balancing, 2.7 to 3.2 dB with it, and the advice takes 3 to 5 % off that. Reception is the same with and without it.
 - The correction is one multiplication by a fixed matrix of 720 x 354 for a burst, 4 million products a second and 1 MB: bearable for the radio's CPU (I).
 - Filter known to 10 % only (not balanced, slower search): 20 frames lost when level and phase are off, 182 when all frequencies are. So it must be measured per radio, perhaps also per temperature and power.
 

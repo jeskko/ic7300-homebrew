@@ -33,7 +33,8 @@ void tx_idle(struct tx *t, uint8_t *burst);                       /* what a repe
 
 /* The IC-9700's FM path takes away a burst's mean frequency. This changes the least important bits of the next voice burst's three
  * frames of 49 bits until the sum of its 132 symbols is within centre +- width, or no change helps. In quiet frames (1 = a pause)
- * it may change more. Returns the number of bits changed */
+ * it may change more, in tones (2) nothing. Each frame is predicted from the one before, so afterwards the encoder must be given the
+ * state a decoder gets from the changed bits (test/chain.c). Returns the number of bits changed */
 int tx_balance(const struct tx *t, uint8_t speech[3][49], const uint8_t *quiet, int centre, int width);
 
 /* one 20 ms speech frame: 49 bits from the speech encoder -> 72 bits as sent */

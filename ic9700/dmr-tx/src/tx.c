@@ -204,6 +204,8 @@ int tx_balance(const struct tx *t, uint8_t speech[3][49], const uint8_t *quiet, 
     int off = -centre, changed = 0;
     for (int k = 0; k < 3; k++) {
         tx_speech(speech[k], sound + 72 * k);
+        if (quiet[k] == 2)
+            continue;                                                   /* a tone: every bit counts */
         if (quiet[k])
             memset(may[k] + 24, 1, 11), memset(may[k] + 40, 1, 9);      /* the spectrum, as far as it isn't protected: one bit, one symbol */
         else

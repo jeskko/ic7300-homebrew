@@ -33,7 +33,7 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 | Length of a burst | 28.4 ms at half amplitude, edges 0.7 ms. A real handheld: 29.0 ms, rise 0.3 ms, fall 0.4 ms |
 | Speech, encoded and decoded | loudness over time correlates 0.99 (recorded voice) and 0.96 (espeak) with the original |
 | HackRF file, taken back down | the same bursts |
-| Through the IC-9700's FM path as measured | calculation: 4 of 666 speech frames lost, 2 to 8 when the filter is 3 % off. Needs the balanced bursts (`tx_balance`, `chain ... CENTRE WIDTH`) |
+| Through the IC-9700's FM path as measured | calculation: 3 of 666 speech frames lost, 3 to 12 when the filter is 3 % off. Needs the balanced bursts (`tx_balance`, `chain ... CENTRE WIDTH`) |
 | **On the air** | 434.400 MHz, private call of 17 s from a HackRF at its lowest gain: the handheld played it to the end, speech clear (computer voice, one call, one handheld) |
 
 Not checked: group calls and other handhelds on the air, a repeater, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
