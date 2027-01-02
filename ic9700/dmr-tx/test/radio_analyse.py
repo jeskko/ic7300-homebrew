@@ -482,6 +482,89 @@ def slots(path, known=None):
     return out
 
 
+HANDHELD = 0x7F7D5DD57DFD                                                                # voice sync of a handheld, as in ../dmr-rx
+
+
+def syncs(f, fs=48000):
+    """middles of a handheld's voice syncs in this frequency, in samples with fractions"""
+    sp = fs // 4800
+    u = (np.arange(-6 * sp, 6 * sp + 1) + 1e-7) / sp
+    rrc = (np.sin(np.pi * u * .8) + .8 * u * np.cos(np.pi * u * 1.2)) / (np.pi * u * (1 - (.8 * u) ** 2))
+    y = np.convolve(f, rrc / rrc.sum(), "same")
+    s = np.array([3 - 6 * (HANDHELD >> 47 - 2 * i & 1) for i in range(24)], float)       # only +-3 in a sync
+    at = sp * np.arange(24)
+    n = len(y) - at[-1]
+    sums = [sum(y[k:k + n] * w for k, w in zip(at, v)) for v in (s - s.mean(), np.ones(24))]
+    power = sum(y[k:k + n] ** 2 for k in at) - sums[1] ** 2 / 24
+    r = sums[0] / np.sqrt(np.maximum(power, 1e3) * ((s - s.mean()) ** 2).sum())
+    out = []
+    for k in np.flatnonzero(r > .9):
+        if r[k] == r[max(k - 200, 0):k + 200].max() and 0 < k < n - 1:
+            out.append(k + .5 * (r[k + 1] - r[k - 1]) / (2 * r[k] - r[k - 1] - r[k + 1]) + at[-1] / 2)
+    return np.array(out)
+
+
+def timing(path, delay=22.5, table=Path(__file__).resolve().parents[3] / "tools/dmr/ic9700_fm_path.txt"):
+    """TIMING: our bursts against a handheld's. delay: of the sound against half level of the falls, as slots() finds it, ms. The middle of a
+    burst is meant to be 14.05 ms before its fall goes through half level, and 65.95 ms after the noise's first sample. -> {what: value}"""
+    fs, L, out = 48000, tones.LONG, {}
+    z = load(path, RATE // fs)
+    f = np.convolve(np.r_[0, np.angle(z[1:] * np.conj(z[:-1]))] * fs / 2 / np.pi, sg.firwin(33, 5000, fs=fs), "same")
+    wide = np.abs(np.convolve(z, sg.firwin(33, 15000, fs=fs), "same"))
+    found = syncs(f)
+    if len(found) < 5:
+        raise SystemExit(f"only {len(found)} syncs of a handheld")
+    n, good = np.round((found - found[0]) / 2880), np.ones(len(found), bool)
+    for _ in range(3):
+        line = np.polyfit(n[good], found[good], 1)
+        good = np.abs(np.polyval(line, n) - found) < 5
+    out["syncs"], out["ppm"] = good.sum(), (line[0] / 2880 - 1) * 1e6
+    print(f"the handheld: {len(found)} syncs, {good.sum()} on one line within {np.abs(found - np.polyval(line, n))[good].max() / 48 * 1e3:.0f} us; 60 ms of its clock are {out['ppm']:+.2f} ppm off the HackRF's")
+    middle = lambda i: line[1] + line[0] * i                                             # of its burst i
+    i0 = int(-line[1] // line[0]) + 2
+    its, gap = np.array([[np.median(wide[int(m) + d - 240:int(m) + d + 240]) for d in (0, 1440)] for m in map(middle, range(i0, int((len(z) - 4000 - line[1]) // line[0])))]).T
+    ours = np.flatnonzero(gap > 6 * np.percentile(gap, 5))                               # a second and more without ours at the start
+    if len(ours) < 50:
+        raise SystemExit(f"only {len(ours)} bursts of ours between the handheld's")
+    begin, end = i0 + ours[0], i0 + ours[-1]
+    print(f"ours: in {len(ours)} of {end - begin + 1} places between its own; level {dB(np.median(gap[ours]) / np.median(its)):+.1f} dB against it")
+    hz, re, im = np.loadtxt(table).T
+    q = np.arange(L // 2 + 1) * fs / L
+    meant = np.fft.rfft(tones.noise() / 2. ** 31) * 600 * (np.interp(q, hz, re) + 1j * np.interp(q, hz, im)) * ((q > 70) & (q < 3290))
+    by = np.zeros((3, L))                                                                # [third of the run, time of the noise's first sample modulo its length]
+    for i in range(begin + 1, end):
+        a = int(middle(i)) + 1440 - 360                                                  # 7.5 ms before to 7.5 ms after
+        w = np.zeros(L)
+        w[:720] = np.clip(f[a:a + 720] - np.median(f[a:a + 720]), -4000, 4000)
+        by[(i - begin) * 3 // (end - begin)] += np.fft.irfft(np.conj(np.fft.rfft(w)) * meant, L)[(a - np.arange(L)) % L]
+
+    def peak(c):
+        k = int(c.argmax())
+        l, m, h = c[k - 1], c[k], c[(k + 1) % L]
+        return k + .5 * (h - l) / (2 * m - l - h), m / np.sqrt(np.mean(c ** 2))
+    at, sure = peak(by.sum(0))
+    lies = []
+    for i in (begin - 1, begin, begin + 1):                                              # which of its bursts came before our first? The one that leaves the least
+        want = middle(i) + 1440 - (65.95 - delay) * 48                                   # the noise's first sample, if all is as meant
+        lies.append((at - want + L / 2) % L - L / 2)
+    k = int(np.argmin(np.abs(lies)))
+    out["sound"], out["match"] = lies[k] / 48, sure
+    out["thirds"] = [((peak(c)[0] - at + L / 2) % L - L / 2) / 48 for c in by]
+    print(f"our sound (match {sure:.0f}): the middle of our bursts is {out['sound']:+.3f} ms from the middle between two of its; thirds of the run against the whole {' '.join(f'{d:+.3f}' for d in out['thirds'])}")
+    level, rise = np.median(gap[ours]), []
+    for i in range(begin + 1, end):                                                      # our carrier's start, in the 15 ms before our middle
+        a = int(middle(i)) + 1440 + int((out["sound"] - 19) * 48)
+        w = wide[a:a + 9 * 48] / level
+        if (w[:48] < .3).all():
+            rise.append((a + np.argmax(w > .5) - middle(i) - 1440) / 48)
+    if rise:
+        out["rise"] = np.median(rise)
+        print(f"our carrier at half level {out['rise']:+.2f} ms from the middle between two of its (in {len(rise)} bursts clear of it, within {np.ptp(rise):.2f} ms): {out['rise'] - out['sound']:+.2f} from the middle of ours, -15.7 at 10 W, -15.9 at 50 W")
+    else:
+        print("our carrier's start is hidden by the handheld")
+    return out
+
+
 def level(path):
     """every half second: the deviation exceeded 10 % of the time, and the centre. Bits, not speech: both are steady in stock"""
     fs = 48000
@@ -500,4 +583,4 @@ def level(path):
 
 
 if __name__ == "__main__":
-    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound, "bursts": bursts, "slots": slots}[sys.argv[1]](*sys.argv[2:])
+    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound, "bursts": bursts, "slots": slots, "timing": timing}[sys.argv[1]](*sys.argv[2:])

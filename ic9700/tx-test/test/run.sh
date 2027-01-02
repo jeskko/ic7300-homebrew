@@ -4,7 +4,7 @@
 # SCENARIOS="gate level" before the command runs only these.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd); repo=$(cd "$here/../../.." && pwd)
-work=$(realpath "${1:-$repo/scratch/dmr-rx}"); t=$work/test; u=$work/test-tx; mkdir -p "$u"; cp "$here/run.py" "$here/../grid_usb.py" "$u/"
+work=$(realpath "${1:-$repo/scratch/dmr-rx}"); t=$work/test; u=$work/test-tx; mkdir -p "$u"; cp "$here/run.py" "$here/../grid_usb.py" "$here/../../dmr-rx/test/dmr_signal.py" "$u/"
 [ -f "$t/eeprom.bin" ] && [ -f "$t/lib/libunicorn.so.2" ] || { echo "run ic9700/dmr-rx/test/emulator/run.sh first"; exit 1; }
 export PYTHONPATH=$t/shim:$work/ic705-emulator LIBUNICORN_PATH=$t/lib PYTHONDONTWRITEBYTECODE=1
 box=(); command -v bwrap >/dev/null && box=(bwrap --ro-bind / / --tmpfs /home --dev /dev --proc /proc --bind "$work" "$work" --unshare-net --unshare-pid --die-with-parent)
@@ -13,7 +13,7 @@ cd "$work/ic705-emulator"
 have=$(cat "$work"/ic_cfw_apps/work/out/dmr/{flash_a.bin,MODS/DMRRX.ICM} "$work"/card-txtest/IC-9700/MODS/* "$t/eeprom.bin" "$u/run.py" | sha256sum)
 if [ -f "$u/main.snap" ] && [ "$have" = "$(cat "$u/prepared" 2>/dev/null)" ]; then echo "same program, apps and test as last time: no new boot"
 else rm -f "$u/prepared"; py prepare; echo "$have" >"$u/prepared"; fi
-fail=0; read -ra all <<<"${SCENARIOS:-grid-20-m13.3 grid-150-9-28 grid-290-0-20 grid-460-m30-28 usb slots slots-180-25 cut bursts early gate key sound late level stop refuse power idle}"
+fail=0; read -ra all <<<"${SCENARIOS:-grid-20-m13.3-28 grid-270-m13.3-28 grid-150-9-28 grid-290-0-20 grid-460-m30-28 timing timing-400-m13.3-2083 deaf usb slots slots-180-25 cut bursts early gate key sound late level stop refuse power idle}"
 for s in "${all[@]}"; do
     while [ "$(jobs -rp | wc -l)" -ge 4 ]; do wait -n || fail=1; done
     py "$s" >"$u/$s.log" 2>&1 &

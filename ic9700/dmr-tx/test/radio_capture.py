@@ -113,18 +113,36 @@ def restore(r, old):
 
 
 APP = ("plan", "state", "limit", "power", "runs", "ticks", "switched", "lost", "late", "probes", "first", "found", "step", "pace")
-APP_PLANS, APP_STATES = ("GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID"), ("not armed", "armed", "running", "done", "stopped")
+APP_PLANS, APP_STATES = ("GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID", "TIMING"), ("not armed", "armed", "running", "done", "stopped")
 
 
 def app(r):
-    """What TX TEST (0.8.0 and later) says while it is open: it answers CI-V 1A D6 with text. -> None without it"""
+    """What TX TEST (0.9.0 and later) says while it is open: it answers CI-V 1A D6 with text. -> None without it"""
     try:
         words = r.ask(b"\x1a\xd6").split(b" ")
     except Refused:
         return None
-    if words[:2] != [b"TXTEST", b"2"] or len(words) != len(APP) + 3:
+    if words[:2] != [b"TXTEST", b"3"] or len(words) != len(APP) + 3:
         return None
-    return dict(zip(APP, map(int, words[2:]))) | {"seen": words[-1].decode()}
+    says, last = dict(zip(APP, map(int, words[2:]))) | {"seen": words[-1].decode()}, words[-1].split(b",")
+    if says["plan"] == 7:                                   # TIMING: place and number of the handheld's syncs, ms since the last, ...
+        says |= {"seen": ""} | dict(zip(("slot", "syncs", "age", "fine", "moved", "missed"), map(int, last)))
+    return says
+
+
+def handheld(r, seconds):
+    """TIMING: wait until the app knows when the handheld's bursts come"""
+    print(f"waiting for the handheld: press its PTT now, and hold it until the radio has stopped ({seconds} s at most)", flush=True)
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        says = app(r)
+        if not says or says["state"] != 1:
+            break
+        if says["syncs"] >= 5 and says["age"] < 800:
+            print(f"heard: {says['syncs']} syncs in step, at {says['slot'] / 256 / 48:+.3f} ms of the steps' 60 ms; {says['missed']} blocks of the IF missed", flush=True)
+            return
+        time.sleep(.2)
+    raise RuntimeError("TX TEST has not heard a handheld: nothing was sent")
 
 
 def one(r, a, kind):
@@ -142,7 +160,7 @@ def one(r, a, kind):
         raise RuntimeError(f"the radio is not set as asked: {now}")
     says = app(r)
     until = time.monotonic() + 25
-    while says and says["state"] == 1 and says["plan"] in (4, 5) and not says["found"] and time.monotonic() < until:
+    while says and says["state"] == 1 and says["plan"] in (4, 5, 7) and not says["found"] and time.monotonic() < until:
         time.sleep(.5)                                      # it looks for the FPGA's steps, 6 s or more after ARM
         says = app(r)
     if says:
@@ -151,18 +169,21 @@ def one(r, a, kind):
             raise RuntimeError("TX TEST is open but not armed: nothing was sent")
         if (APP_PLANS[says["plan"]] in ("GATE", "LEVEL")) != (kind == "dstar") or says["plan"] == 6:
             raise RuntimeError("TX TEST's plan is for another mode: nothing was sent")
-        if says["plan"] in (4, 5) and not says["found"]:
+        if says["plan"] in (4, 5, 7) and not says["found"]:
             raise RuntimeError("TX TEST has not found the FPGA's steps: nothing was sent")
         if setting > says["limit"]:
             raise RuntimeError("TX TEST's LIMIT is below the power asked for: nothing was sent")
     elif a.power:
-        raise RuntimeError("more than the lowest power only with TX TEST 0.8.0 open and armed: nothing was sent")
+        raise RuntimeError("more than the lowest power only with TX TEST 0.9.0 open and armed: nothing was sent")
     for command, name in TONES.items() if kind == "fm" else ():
         try:
             if r.ask(command).strip(b"\0"):
                 raise RuntimeError(f"{name} is on: it would be in the recording, switch it off first")
         except Refused:                                     # not every model and version knows all four
             pass
+    timing = bool(says) and says["plan"] == 7
+    if timing:
+        handheld(r, a.wait)
     out, seen = a.out / f"{kind}{a.name and '-' + a.name}.cs8", {}
     total = a.seconds + 3.5
     hack = subprocess.Popen([a.hackrf, "-r", str(out), "-f", str(a.freq - UP), "-s", str(RATE), "-l", str(a.lna), "-g", str(a.vga), "-a", "0",
@@ -171,6 +192,8 @@ def one(r, a, kind):
         time.sleep(1.5)
         if hack.poll() is not None:
             raise RuntimeError("the HackRF does not record")
+        if timing and ((says := app(r)) is None or says["state"] != 1 or says["syncs"] < 5 or says["age"] > 800):
+            raise RuntimeError("the handheld has stopped: nothing was sent")
         start = time.monotonic()
         r.ask(b"\x1c\x00\x01", 1)
         sent = r.frequency(b"\x1c\x03")
@@ -191,9 +214,12 @@ def one(r, a, kind):
                 seen.update({now["probes"] - len(now["seen"]) + k: int(c) for k, c in enumerate(now["seen"])})
             else:
                 time.sleep(.1)
-        if says and now:
+        if timing and now:
+            print(f"TIMING: the handheld was at {says['slot'] / 256:.2f} samples, {says['syncs']} syncs; our sound shifted by {now['fine'] / 256:+.2f}, IF against the steps moved by {now['moved'] / 256:+.2f} samples of 48 kHz")
+        elif says and now:
             first = now["first"]
             out.with_suffix(".txt").write_text("".join(f"{k - first} {seen[k]}\n" for k in sorted(seen) if k >= first))
+        if says and now:
             print(f"TX TEST: {APP_STATES[now['state']]}, {now['switched']} edges, {now['late']} at another step than planned, {now['lost']} blocks of sound lost, found {now['found']}")
         print(f"{kind}: sent {time.monotonic() - start:.1f} s; highest readings: power {power}, SWR {swr} (0 = 1.0, 48 = 1.5)")
     finally:
@@ -216,6 +242,7 @@ def main():
     p.add_argument("--port"), p.add_argument("--baud", type=int, default=115200), p.add_argument("--address", type=lambda v: int(v, 16), help="CI-V address in hex; found by itself when left out")
     p.add_argument("--seconds", type=float, default=10), p.add_argument("--out", type=Path, default=Path("scratch/dmr-tx/radio")), p.add_argument("--name", default="", help="added to the file name: gate -> dstar-gate.cs8")
     p.add_argument("--lna", type=int, default=16), p.add_argument("--vga", type=int, default=16), p.add_argument("--hackrf", default="hackrf_transfer")
+    p.add_argument("--wait", type=float, default=90, help="TIMING: seconds to wait for the handheld")
     p.add_argument("--power", type=int, default=0, help="percent; the dummy load must take it")
     a = p.parse_args()
     if not 430000000 <= a.freq <= 440000000:

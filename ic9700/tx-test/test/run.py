@@ -518,7 +518,7 @@ def usb():
     r = start(5, arm=False, mode=5)
     ours = r.read(ENTRY)
     f = r.says().split(b" ")
-    check(f"open: {b' '.join(f).decode()}", f[:2] == [b"TXTEST", b"2"] and len(f) == 17 and f[2:6] == [b"5", b"0", b"0", b"0"] and ours != 0x2001B874)
+    check(f"open: {b' '.join(f).decode()}", f[:2] == [b"TXTEST", b"3"] and len(f) == 17 and f[2:6] == [b"5", b"0", b"0", b"0"] and ours != 0x2001B874)
     r.civ(0x14, 0x0A, 0, 0x51)
     r.tap((60, 250))
     r.tap(ARM)
@@ -545,7 +545,100 @@ def usb():
     f = r.says()
     check(f"closed: stock's answer, {f.hex()}", r.read(ENTRY) == 0x2001B874 and len(f) == 2)
     r.launch()
-    check("opened again: ours", r.says()[:8] == b"TXTEST 2" and r.read(ENTRY) == ours)
+    check("opened again: ours", r.says()[:8] == b"TXTEST 3" and r.read(ENTRY) == ours)
+    let_go(r)
+
+
+def counting(r, channel):
+    """the emulator's DMA doesn't count down within a half: done here. -> bytes left"""
+    half = r.b.ssif.frame_ticks(36)
+
+    def left():
+        r.b.dmac.compare_state()
+        return 16 * min(36, max(1, int(np.ceil(36 * (r.b.dmac.streams[channel]["due"] - r.b.ticks) / half))))
+    r.b.on_read(0xE8200020 + 0x40 * channel if channel < 8 else 0xE8200420 + 0x40 * (channel - 8), 4, left)
+    return left
+
+
+def hear(r, x):
+    """x into word 0 of DX_IF, over and over. -> a list that gets (time, number of the sample arriving then) for each half"""
+    raw, at, told = np.column_stack((x, 0 * x)).round().astype("<i4") << 16, [0], []
+
+    def source(frames):
+        raise NotImplementedError
+
+    def words(frames):
+        told.append((r.now(), at[0] + frames))                                       # the half is full now
+        k = np.arange(at[0], at[0] + frames) % len(raw)
+        at[0] += frames
+        return raw[k].tobytes()
+    source.raw = words
+    r.b.ssif.sources[3] = source
+    return told
+
+
+def timing(place=123, drift=-13.3, at=1000):
+    """TIMING: nothing is sent before a handheld is heard; then our bursts are in the middle between its own"""
+    sys.path[:0] = [str(WORK / "ic_cfw_apps/mods/tx-test")]
+    import dmr_signal
+    import tones
+    noise, at = tones.noise(), int(at)
+    r = start(7, mode=5, place=int(place) * 1e-6, drift=float(str(drift).replace("m", "-")))
+    left = counting(r, 4)
+    counting(r, 8)
+    told = hear(r, dmr_signal.handheld(10, at))
+    r.run(2.5)
+    f = r.says().split(b" ")
+    check(f"heard: {b' '.join(f).decode()}", f[1] == b"3" and len(f) == 17 and int(f[16].split(b",")[1]) >= 5 and r.app("if_missed") == 0)
+    r.shot("heard")
+    ssif, leaves = r.b.ssif, []
+    ssif.sink_limit = 96000 * 21
+    ssif.sinks[0].clear()
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: leaves.append((r.now(), len(ssif.sinks[0]) + 36 - left() // 16)), None, 0x04000620, 0x04000620)
+    r.ptt(1)
+    r.run(12.6)
+    x = np.array(ssif.sinks[0])[:, 0]
+    r.ptt(0)
+    r.run(.8)
+    lit, modes = light(r)
+    fm = np.array([k for k, m in modes if m == 0xC and lit[0][0] < k < lit[-1][1]])
+    check(f"{len(lit)} bursts, each from 1.5 ms before FM to 28.5 ms after it", len(lit) == 183 and len(fm) == 183 and all(a == k - 3 and b == k + 57 for (a, b), k in zip(lit, fm)) and (np.diff(fm) == 120).all())
+    after(r)
+    fine, tick = r.signed("slot_fine") / 256, 48000
+    t, n = told[next(i for i, (t, _) in enumerate(told) if t > r.fpga.time(lit[0][0]) - 1)]
+    theirs = (t + ((at - n) % 2880) / tick - r.fpga.place) / r.fpga.period      # the middle of one of its bursts, in steps, when we began
+    ours = fm[0] + 1.4 + 27.5                                                        # of ours: first symbol 0.7 ms after FM
+    off = (ours - theirs - 60 + 60) % 120 - 60
+    check(f"our bursts lie {off * .5:+.3f} ms from the middle between two of the handheld's; the sound makes up for {fine / 48:+.3f}", abs(off * 24 + fine) < 3 and abs(fine) <= 12.1)
+    on = np.flatnonzero(x)[0] - next(k for k in range(100) if noise[k] * 600 >> 8)
+    k = np.arange(48 * 11000)
+    check("noise: every sample right, silence before and after", (x[on:on + len(k)] == noise[k % tones.LONG] * 600 >> 8).all() and not x[:on].any() and not x[on + len(k):].any())
+    edge = [n + (r.fpga.time(r.fpga.step(t)) - t) * tick - 24 * (r.fpga.step(t) - fm[0]) for t, n in leaves if r.fpga.step(t) in set(fm[:20].tolist())]
+    shift = np.median(edge) - on - 48 * 51.5                                         # the noise begins at 1 s of the plan, the first FM is at 1.0515
+    check(f"the sound against the steps: {shift:+.1f} samples, {-fine:+.1f} meant", abs(shift + fine) < 3)
+    check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 15000 and r.app("tx_lost") == 0)
+    let_go(r)
+
+
+def deaf():
+    """TIMING without a handheld, with a repeater, and too long after a handheld: nothing is sent"""
+    import dmr_signal
+    r = start(7, mode=5)
+    counting(r, 8)
+    quiet = dmr_signal.rng.normal(0, 150, 48000)
+    for name, signals in (("nobody", ((quiet, 1.5),)), ("a repeater", ((dmr_signal.repeater(3, []), 2.5),)), ("2.5 s after a handheld", ((dmr_signal.handheld(10, 800), 2.5), (quiet, 2.7)))):
+        if r.state() != "armed":
+            r.arm()
+        for x, seconds in signals:
+            hear(r, x)
+            r.run(seconds)
+        syncs = r.app("slot_syncs")
+        r.log.clear()
+        r.ptt(1)
+        r.run(.5)
+        check(f"{name}: {syncs} syncs; {r.state()}, nothing switched", r.state() == "refused" and r.app("unfound") == 2 and (syncs > 3) == (name != "nobody") and not any(v >> 16 & 0xFF == 2 for _, v in r.words(0x620)))
+        r.ptt(0, wait=.5)
+    r.shot("deaf")
     let_go(r)
 
 

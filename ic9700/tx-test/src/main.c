@@ -24,6 +24,9 @@
  *              1 (- 9.8), 1.5 (- 13.7) and 2 ms (- 17.6) after the mark; then no carrier until stock has ended, and 20 ms more.
  *              In the first 65 bursts 0 to 12 words without any change go out before the mark, so that some marks miss their step:
  *              a recording then shows whether the carrier follows the step that we think it does
+ *   TIMING FM  12 s, in time with somebody else. While armed the app listens to a DMR handheld in direct mode and notes when its bursts
+ *              come. Once stock transmits: no carrier until 1 s, then bursts as in SLOTS (FM 1.5 ms after the mark) in the middle between
+ *              two of the handheld's, until 12 s; then no carrier until stock has ended. Without a handheld heard in the last 2 s it does nothing
  *   GRID   receive, nobody may transmit: when does the FPGA take over what was sent? Until STOP, 10 min at most: a commit every 16 ms
  *              without any change in the words, after 0 to 15 of stock's pauses between words and on odd and even ticks; then reads
  *              which commit the FPGA has. Shows where its steps of 0.5 ms are now and how fast they move
@@ -47,6 +50,7 @@
 #include "ic705.h"
 #include "ic705_ui.h"
 #include "tones.h"
+#include "dmr.h"
 
 #define NOFPU __attribute__((target("general-regs-only")))       /* interrupts and ui.tick must leave the FPU alone */
 
@@ -67,6 +71,9 @@
 #define QUEUE_OUT   (*(const volatile uint8_t *)0x204B7639u)
 #define QUEUE_BUSY  (*(const volatile uint8_t *)0x204109B8u)
 #define CW          0x020000u
+#define DMA8_STATUS (*(const volatile uint32_t *)0xE8200424u)    /* DX_IF, the receiver's IF; bits as below, but bit 7 = which half is being filled */
+#define DMA8_LEFT   (*(const volatile uint32_t *)0xE8200420u)
+#define IF_BUFFER   0x204AC640u                                  /* two halves of 36 samples, 4 words each: MAIN, SUB, 0, 0 */
 #define DMA4_STATUS (*(const volatile uint32_t *)0xE8200124u)    /* DR_MOD; bit 7 = which half is being sent, bit 6 = one is done and stock hasn't seen it */
 #define DMA4_LEFT   (*(const volatile uint32_t *)0xE8200120u)    /* bytes of that half still to go */
 #define MOD_BUFFER  0x204ABD40u                                  /* two halves of 36 samples, 4 words each: w, 0, w, 0 */
@@ -79,11 +86,12 @@
 
 #define MS(n)       ((n) * 4u)                                   /* the hook runs every 0.25 ms */
 #define HALF        MS(30u)
-#define DARK_END    MS(17600u)                                   /* SLOTS */
+#define DARK_END    (plan == PLAN_TIMING ? MS(12000u) : MS(17600u))      /* SLOTS, TIMING */
 #define LINGER      MS(20u)                                      /* SLOTS: FM again only when stock's own ramp is surely over */
 #define PATIENCE    MS(180000u)                                  /* armed, and nobody transmits */
 
-enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLAN_GRID, PLANS };
+enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLAN_GRID, PLAN_TIMING, PLANS };
+#define DARK_PLAN   (plan == PLAN_SLOTS || plan == PLAN_TIMING)          /* keyed without a carrier */
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t limit;                                  /* the RF power the next run may have; 0 again after it */
@@ -94,7 +102,7 @@ static uint32_t dsp_ours;                                        /* the values a
 static uint16_t stock_first, stock_second;
 static uint32_t at, last_half;                                   /* DR_MOD: the next sample of our sound */
 static int32_t ours_first, ours_last;                            /* in the half we filled last */
-static uint32_t shown, started, epoch, touching, unfound;       /* unfound: refused because the steps weren't known */
+static uint32_t shown, started, epoch, touching, unfound;       /* refused because 1 the steps weren't known, 2 no handheld was heard */
 
 /* for the test and the screen */
 volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost, tx_zero, tx_late;    /* tx_late: edges that weren't taken over at their step; tx_zero: the sample that left at 0.9 s, BURSTS */
@@ -112,7 +120,7 @@ NOFPU static void commit(void)                                   /* as stock's 0
 NOFPU static int stock_sends(void)
 {
     const uint32_t mode = SENT(0x620u) >> 16 & 0xFFu;
-    if (plan == PLAN_SLOTS)                                      /* from before the gate opens to after it has closed */
+    if (DARK_PLAN)                                               /* from before the gate opens to after it has closed */
         return (SENT(0x600u) & SENDING) && mode == 0x0Cu;
     return (SENT(0x600u) & (SENDING | GATE)) == (SENDING | GATE) && mode == (plan == PLAN_GATE || plan == PLAN_LEVEL ? 0x10u : 0x0Cu);
 }
@@ -241,10 +249,10 @@ NOFPU static void watch_tick(void)
     step_since++;
     e = e > US(60) ? US(60) : e < -US(60) ? -US(60) : e;
     step_in += e >> 4;
-    if (step_since > HOLD || step_tries >= 3u)                   /* first the place alone: the pace is known well from a radio */
+    if (step_since > HOLD || step_tries >= 6u)                   /* first the place alone: the pace is known well from a radio. Twice round without success: another pace? */
         step_pace += e / 131072;
     step_pace = step_pace > PACE_MOST ? PACE_MOST : step_pace < -PACE_MOST ? -PACE_MOST : step_pace;
-    if (step_since >= 160u && step_miss > 16384u && state != RUNNING) {       /* settled in a wrong place: begin somewhere else */
+    if (step_since >= 160u && step_miss > 16384u && (state != RUNNING || plan == PLAN_GRID)) {     /* settled in a wrong place, from where the corrections don't lead out: begin somewhere else */
         step_in += US(170);
         step_pace = PACE, step_miss = 32768u, step_since = 0, step_tries++;
     }
@@ -335,10 +343,18 @@ NOFPU static uint32_t slot_state(void)
     return TONE | (t < fm ? AS_CW : 0u) | (t < fm - lead[part] ? NO_MARK : 0u);
 }
 
+NOFPU static uint32_t timing_state(void)                         /* `now` began at a multiple of 60 ms of our slot's own time */
+{
+    const uint32_t t = now % MS(60u), fm = MS(31u) + 2u;
+    if (now < MS(1020u) || now >= DARK_END)
+        return TONE | AS_CW | NO_MARK;
+    return TONE | (t < fm ? AS_CW : 0u) | (t < fm - 6u ? NO_MARK : 0u);
+}
+
 /* turn: this is a step's tick, and the step comes in `when`. Without it only what stock has overwritten is sent again */
 NOFPU static void key_plan(uint32_t turn, int32_t when)
 {
-    const uint32_t what = plan == PLAN_SLOTS ? slot_state() : plan == PLAN_BURSTS ? burst_state() : key_state();
+    const uint32_t what = plan == PLAN_SLOTS ? slot_state() : plan == PLAN_TIMING ? timing_state() : plan == PLAN_BURSTS ? burst_state() : key_state();
     uint32_t diff = what ^ last_gate;
     if (plan >= PLAN_BURSTS && (!changed || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
         seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* all of it, at the start and should stock send its own in between */
@@ -380,7 +396,7 @@ NOFPU static int32_t sound(uint32_t n)                           /* sample n of 
     const int32_t t = (int32_t)(now / 4u), low = sine[n * 3u % 4800u], tone = sine[n * 100u % 4800u];
     if (plan >= PLAN_BURSTS) {
         const int32_t k = (int32_t)(n - tx_zero) - 4800;         /* from 1 s on, counted in samples: now only says when to begin */
-        return !tx_zero || k < 0 || k >= 48 * (plan == PLAN_SLOTS ? 16600 : 17800) ? 0 : noise[(uint32_t)k % 4769u] * (k < 48 * 14200 || plan == PLAN_SLOTS ? 600 : 300);
+        return !tx_zero || k < 0 || k >= 48 * (plan == PLAN_TIMING ? 11000 : plan == PLAN_SLOTS ? 16600 : 17800) ? 0 : noise[(uint32_t)k % 4769u] * (k < 48 * 14200 || plan == PLAN_SLOTS ? 600 : 300);
     }
     if (plan == PLAN_KEY)
         return t >= 7200 && t < 8800 ? tone * 2731 : 0;
@@ -424,15 +440,142 @@ NOFPU static void fill(void)
         __asm__ volatile("mcr p15, 0, %0, c7, c10, 1\n\tdmb" :: "r"(a) : "memory");
 }
 
-/* BURSTS and SLOTS: `now` counts two for each step */
+/* ---- TIMING: when do the handheld's bursts come? ----
+ * Times here: 1/256 of a sample of 48 kHz, in a circle of 60 ms. The IF has the same clock as the steps (so do all samples from and
+ * to the FPGA), so the number of the sample that arrives with step 0 stays the same: `zero`. Then a sync found in the IF is so and
+ * so many samples after a step whose number divides by 120, and our bursts can be planned in steps from there on. */
+enum { CIRCLE = 2880 * 256, STEP_LONG = 24 * 256, IF_RING = 16384, SYNCS = 3 };
+#define CENTRE      564634                                       /* the middle of our burst in the plan's 60 ms: FM at 31.5 ms, 0.7 ms, half of 27.5 ms */
+#define DELAY       0                                            /* from aerial to IF buffer and from a step to the aerial, together: to be measured */
+static int16_t *volatile if_ring;
+static volatile uint32_t if_wr, zero_n;
+static uint32_t if_half = 2;
+volatile int32_t zero, slot_at, slot_fine, zero_start;           /* zero * 64; the middle of the handheld's bursts after step 0; what the steps are too coarse for */
+volatile uint32_t slot_good, slot_clock, slot_syncs, if_missed;  /* syncs at the same place; tick of the last one */
+
+NOFPU static int32_t around(int32_t x)                           /* the short way round the circle */
+{
+    x %= CIRCLE;
+    return x >= CIRCLE / 2 ? x - CIRCLE : x < -CIRCLE / 2 ? x + CIRCLE : x;
+}
+
+NOFPU static uint32_t heard(void) { return slot_good >= SYNCS && clock - slot_clock < MS(2000u); }
+
+/* Stock's handler runs after us in the same interrupt and clears bit 6 */
+NOFPU static void listen(void)
+{
+    int16_t *const r = if_ring;
+    const uint32_t s = DMA8_STATUS, half = s & 0x80u ? 0u : 1u;
+    if (!r)
+        return;
+    if ((s & 0x41u) == 0x41u) {
+        const uint32_t from = IF_BUFFER + half * 576u;
+        if (half == if_half)
+            if_missed++, if_wr += 36u;
+        if_half = half;
+        for (uint32_t a = from; a < from + 576u; a += 32u)
+            __asm__ volatile("mcr p15, 0, %0, c7, c6, 1\n\tdmb" :: "r"(a) : "memory");
+        const volatile uint32_t *p = (const volatile uint32_t *)from;
+        uint32_t w = if_wr;
+        for (uint32_t i = 0; i < 36u; i++, w++)
+            r[w % IF_RING] = (int16_t)(p[4u * i] >> 16);
+        if_wr = w;
+    }
+    uint32_t left, status;
+    do {
+        status = DMA8_STATUS;
+        left = DMA8_LEFT;
+    } while ((DMA8_STATUS ^ status) & 0x80u);
+    const uint32_t n = if_wr + ((status & 0x80u ? 0u : 1u) != if_half ? 36u : 0u) + (576u - left) / 16u;      /* the one arriving now */
+    const int32_t x = (int32_t)(n % 2880u) * 256 + (step_in >> 8) * 3 / 1000 - (int32_t)(step_no % 120u) * STEP_LONG;
+    if (!found() || if_half > 1u)
+        zero_n = 0;
+    else if (!zero_n)
+        zero = around(x) * 64, zero_n = 1;
+    else {
+        zero += around(x - zero / 64);
+        zero_n++;
+    }
+}
+
+static void sync_heard(const struct dmr *d, uint32_t from)       /* `from`: the IF sample that was the receiver's first */
+{
+    slot_syncs++;
+    if (d->source_type != 1 || zero_n < MS(100u))
+        return;
+    /* The middle of the sync is that of the burst: 11.5 symbols of 5 samples after the first. The filters of dmr.c take 82.5 samples of 48 kHz */
+    const int32_t n = (int32_t)((from + 2u * d->sync_at) % 2880u) * 256 + (int32_t)((2.0f * d->sync_frac + 2.0f * 57.5f + 1.0f - 82.5f) * 256.0f);
+    const int32_t x = around(n - zero / 64), e = around(x - slot_at);
+    if (slot_good && e > -5 * 256 && e < 5 * 256) {
+        slot_at = around(slot_at + e / 4);
+        slot_good++;
+    } else {
+        slot_at = x;
+        slot_good = 1;
+    }
+    slot_clock = clock;
+}
+
+static void worker(void *arg)
+{
+    (void)arg;
+    struct memory { struct dmr d; int16_t ring[IF_RING]; } *all = ic_alloc(sizeof *all);     /* more than 32 KiB: cached */
+    uint32_t running = 0, rd = 0, from = 0, seen = 0, hz = 0;
+    if (!all) {
+        ic_log("txtest.no_memory");
+        return;
+    }
+    if_ring = all->ring;
+    while (!ic_module_stopping()) {
+        if (!on || plan != PLAN_TIMING || state != ARMED) {
+            running = 0;
+            ic_sleep_ms(20);
+            continue;
+        }
+        if (!running || hz != ic_frequency_hz() || if_wr - rd > IF_RING - 960u) {
+            running = 1;
+            hz = ic_frequency_hz();
+            dmr_init(&all->d);
+            seen = slot_good = 0;
+            from = rd = (if_wr + 1u) & ~1u;
+        }
+        if ((int32_t)(if_wr - rd) < 480) {
+            ic_sleep_ms(3);
+            continue;
+        }
+        const uint32_t at_ = rd % IF_RING, n = IF_RING - at_ < 480u ? IF_RING - at_ : 480u;       /* even, as rd and the ring are */
+        dmr_feed(&all->d, all->ring + at_, 1, n);
+        rd += n;
+        if (all->d.syncs != seen) {
+            seen = all->d.syncs;
+            sync_heard(&all->d, from);
+        }
+    }
+    if_ring = 0;
+}
+
+/* The step at which the plan's 60 ms begin, so that the middle of our bursts is 30 ms after that of the handheld's */
+NOFPU static void slot_begin(void)
+{
+    int32_t x = around(slot_at + CIRCLE / 2 - DELAY - CENTRE);
+    if (x < 0)
+        x += CIRCLE;
+    const int32_t b = (x + STEP_LONG / 2) / STEP_LONG;
+    slot_fine = x - b * STEP_LONG;
+    zero_start = zero / 64;
+    step_base = step_no - (step_no + 120u - (uint32_t)b % 120u) % 120u;
+}
+
+/* BURSTS, SLOTS and TIMING: `now` counts two for each step */
 NOFPU static void step_plan(uint32_t turn, int32_t when)
 {
     if (turn)
         now = 2u * (step_sent - step_base);
     key_plan(turn, when);
-    if (!turn || !(last_gate & NO_MARK) || now < MS(2000u) || now >= DARK_END)
+    const uint32_t first = plan == PLAN_TIMING ? MS(1020u) : MS(2000u);
+    if (!turn || !(last_gate & NO_MARK) || now < first || now >= DARK_END)
         return;
-    const uint32_t k = (now - MS(2000u)) / MS(60u), t = (now - MS(2000u)) % MS(60u);
+    const uint32_t k = (now - first) / MS(60u), t = (now - first) % MS(60u);
     if (t == MS(10u) + 2u * (k & 1u))                            /* in the gap: keep to the steps */
         probe(k >> 1 & 15u);
 }
@@ -441,6 +584,8 @@ NOFPU void on_time(void)
 {
     step_tick();
     watch_tick();
+    if (on && plan == PLAN_TIMING)
+        listen();
     if (settle && --settle == 0u)                                /* once more, should stock's own commit have met ours */
         commit();
     const uint32_t s = state;
@@ -469,7 +614,7 @@ NOFPU void on_time(void)
     }
     if (!stock_sends()) {
         if (s == RUNNING) {                                      /* the end of the transmission */
-            if (plan == PLAN_SLOTS && now >= DARK_END && !(SENT(0x600u) & GATE) && lingers++ < LINGER)
+            if (DARK_PLAN && now >= DARK_END && !(SENT(0x600u) & GATE) && lingers++ < LINGER)
                 return;
             restore();
             state = DONE;
@@ -481,7 +626,8 @@ NOFPU void on_time(void)
         return;
     }
     const uint32_t hz = ic_frequency_hz();
-    unfound = s == ARMED && plan >= PLAN_BURSTS && !found();
+    if (s == ARMED)
+        unfound = plan >= PLAN_BURSTS && !found() ? 1u : plan == PLAN_TIMING && !heard() ? 2u : 0u;
     if (!on || unfound || (SENT(0x610u) & 0xFFu) > limit || RF_POWER > limit || hz < 430000000u || hz > 440000000u) {
         restore();
         state = REFUSED;
@@ -491,6 +637,8 @@ NOFPU void on_time(void)
     if (s == ARMED) {
         now = tx_late = 0;
         step_base = step_sent = step_no;
+        if (plan == PLAN_TIMING)
+            slot_begin();
         probe_run = probe_last;
         last_gate = at = lingers = 0;
         last_half = 2;
@@ -516,7 +664,7 @@ NOFPU void on_time(void)
     if (plan >= PLAN_KEY)
         fill();
     if (turn && !tx_zero && now >= MS(900u))                     /* the sample that leaves with this step */
-        tx_zero = leaving() + ((uint32_t)when >> 20) * 6u / 125u;
+        tx_zero = leaving() + ((uint32_t)when >> 20) * 6u / 125u + (plan == PLAN_TIMING ? (uint32_t)((slot_fine + 128) >> 8) : 0u);
     if (plan < PLAN_BURSTS)
         now++;
 }
@@ -602,8 +750,8 @@ NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, ui
 
 NOFPU static void draw(void)
 {
-    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID"};
-    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : plan >= PLAN_BURSTS && !found() ? "ARMED, FINDING THE STEPS" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : unfound ? "STOPPED: NO STEPS YET" : "STOPPED: POWER OR BAND"};
+    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID", "TIMING"};
+    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : plan >= PLAN_BURSTS && !found() ? "ARMED, FINDING THE STEPS" : plan == PLAN_TIMING && !heard() ? "ARMED, NO HANDHELD HEARD" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : unfound == 2u ? "STOPPED: NO HANDHELD HEARD" : unfound ? "STOPPED: NO STEPS YET" : "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;
     if ((s != OFF && s != ARMED && s != RUNNING) || plan < PLAN_BURSTS || plan == PLAN_GRID)
@@ -627,6 +775,8 @@ NOFPU static void draw(void)
         num(put(p, " / "), swap(DSP_SECOND));
     } else
         num(put(num(put(num(put(b, "SOUND "), tx_halves), " LOST "), tx_lost), " LATE "), tx_late);
+    if (plan == PLAN_TIMING && s != RUNNING && s != DONE)
+        num(put(num(put(b, "SYNCS "), slot_syncs), "  IN STEP "), slot_good);
     line(3, b, dsp_ours ? IC_COL_ORANGE : plan >= PLAN_KEY && plan != PLAN_GRID && (tx_lost || tx_late) ? IC_COL_WARN : IC_COL_TEXT);
     if (plan == PLAN_GRID)
         put(num(put(b, "TIME "), now / MS(1000u)), " S");
@@ -646,6 +796,7 @@ NOFPU void on_tick(void)
         started = 1;
         if (!ic_overlay_open(0, IC_SCREEN_H))
             ic_log("txtest.no_overlay");
+        ic_log_u32("txtest.thread", ic_thread_start(worker, 0, 16384));
     }
     if (ic_launcher_epoch() != epoch) {
         epoch = ic_launcher_epoch();
@@ -687,7 +838,7 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
     holding = 1;
     const uint32_t busy = state == ARMED || state == RUNNING;
     if (x < BUTTON_X) {
-        if (y >= ARM_Y && !busy && (plan == PLAN_BURSTS || plan == PLAN_SLOTS)) {     /* 0, 20, 50, 100 % */
+        if (y >= ARM_Y && !busy && (plan == PLAN_BURSTS || DARK_PLAN)) {     /* 0, 20, 50, 100 % */
             state = OFF;                                         /* a result on the screen goes, or it would set the limit back */
             limit = limit == 0u ? 51u : limit == 51u ? 128u : limit == 128u ? 255u : 0u;
         }
@@ -695,8 +846,12 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
     }
     if (y >= ARM_Y) {
         if (!busy) {                                             /* the steps are looked for anew */
+            if (!found())
+                step_pace = PACE;
             step_since = step_tries = probe_last = probe_bad = probe_run = now = waited = 0;
             step_miss = 32768u;
+            slot_good = slot_syncs = zero_n = if_missed = 0;
+            if_half = 2;
         }
         state = busy ? OFF : ARMED;
     } else if (y >= PLAN_Y && !busy)
@@ -711,16 +866,24 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
 #define CIV_STOCK   0x2001B874u
 enum { SHOWN = 32 };
 
+NOFPU static char *number(char *p, int32_t v) { return num(put(p, v < 0 ? "-" : ""), (uint32_t)(v < 0 ? -v : v)); }
+
 NOFPU static uint8_t *civ_answer(uint8_t *out)
 {
     const uint32_t over = probe_last;
     const int32_t pace = step_pace;
     const uint32_t values[] = {plan, state, limit, RF_POWER, tx_runs, now, tx_switches, tx_lost, tx_late, over, probe_run, found(), (uint32_t)step_in >> 20};
-    char *p = put((char *)out, "TXTEST 2");
+    char *p = put((char *)out, "TXTEST 3");
     for (uint32_t i = 0; i < sizeof values / sizeof *values; i++)
         p = num(put(p, " "), values[i]);
     p = num(put(p, pace < 0 ? " -" : " "), (uint32_t)(pace < 0 ? -pace : pace));
     p = put(p, " ");
+    if (plan == PLAN_TIMING) {                                   /* instead of the observations */
+        const uint32_t age = (clock - slot_clock) / 4u;
+        p = number(put(num(put(num(put(number(p, slot_at), ","), slot_good), ","), slot_good && age < 60000u ? age : 60000u), ","), slot_fine);
+        p = num(put(number(put(p, ","), around(zero / 64 - zero_start)), ","), if_missed);
+        return (uint8_t *)p;
+    }
     for (uint32_t i = over > SHOWN ? over - SHOWN : 0u; i < over; i++)      /* the last of them is number `over` - 1 */
         *p++ = (char)('0' + probe_seen[i % RING]);
     return (uint8_t *)p;

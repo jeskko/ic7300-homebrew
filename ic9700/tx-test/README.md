@@ -1,12 +1,12 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB. Of 0.8.0 SLOTS, three times at 10 W and twice at 50 W: all edges at their step.
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB. Of 0.8.0 SLOTS, three times at 10 W and twice at 50 W: all edges at their step. 0.9.0 with TIMING has run in the emulator only.
 
 **The app can't key the radio.** GRID measures in receive and stops if anybody transmits. In all other plans the app waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
 - after ARM was pressed, for one transmission, and for 3 minutes at most;
-- while the radio sends DV (GATE, LEVEL) or FM (KEY, SOUND, BURSTS, SLOTS), with MAIN between 430 and 440 MHz;
-- with RF POWER at 0. At any other power it lets go at once. For BURSTS and SLOTS a touch on the RF POWER line raises the limit to 20, 50 or 100 % **for one run**; the dummy load must take it.
+- while the radio sends DV (GATE, LEVEL) or FM (KEY, SOUND, BURSTS, SLOTS, TIMING), with MAIN between 430 and 440 MHz;
+- with RF POWER at 0. At any other power it lets go at once. For BURSTS, SLOTS and TIMING a touch on the RF POWER line raises the limit to 20, 50 or 100 % **for one run**; the dummy load must take it.
 
 | Plan | Seconds after the carrier came on | What |
 |---|---|---|
@@ -28,11 +28,15 @@ Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how
 | | 1 to 2 | steady carrier with BURSTS' noise |
 | | 2 to 17.6 | 260 bursts as in BURSTS, FM at the same place, but the mark only 2 (65 bursts), 1, 1.5 and 2 ms before it (until 0.7.0 the first was 0.5). In the first 65 bursts 0 to 12 words that change nothing go out before the mark, so that some marks miss their step: the recording shows whether the carrier follows the step the app believes in |
 | | 17.6 to the end | no carrier until 20 ms after stock has closed the gate |
+| TIMING, needs 14 s and a DMR handheld sending a simplex call on the same frequency | armed, in receive | listens to the receiver's IF with [DMR RX's receiver](../dmr-rx/src/dmr.c) and notes when the handheld's bursts come. Nothing heard in the last 2 s: the transmission is left alone |
+| | 0 to 1.05 | no carrier, as in SLOTS |
+| | 1.05 to 12 | 183 bursts with BURSTS' noise, FM 1.5 ms after the mark, planned into the middle between two of the handheld's |
+| | 12 to the end | no carrier until 20 ms after stock has closed the gate |
 | GRID, **in receive**, from ARM to STOP, 10 min at most | | when does the FPGA take over what was sent to it? 62 commits a second without any change in the words, sent at different moments within its steps of 0.5 ms; the app reads back from `+0x7e8` which commit the FPGA has |
 
 GRID shows `STEP`: us from now to the next step; `PACE`: how many us the steps move against the timer in a second; `FOUND` once it knows them (6 s or more); `PROBES`, `BAD` (spoilt by stock's own words) and `MISS`, the per cent of wrong forecasts (up to 15 is normal: chance decides when a step lies right on a tick).
 
-**Read over USB (since 0.7.0; the answer's form is new in 0.8.0).** While the app is open, the hidden CI-V command `1A D6` (stock: temperature of the power stage, read only) answers with text: plan, state, limit, power, runs, ticks, switches, lost blocks, late edges, and for the steps the number of observations, the first of this run, found or not, the next step, the pace and the last 32 observations. Closing the app gives the command back to stock. It only reads; choosing a plan, the limit and ARM stay on the radio's screen.
+**Read over USB (since 0.7.0; the answer's form is new in 0.9.0).** While the app is open, the hidden CI-V command `1A D6` (stock: temperature of the power stage, read only) answers with text: plan, state, limit, power, runs, ticks, switches, lost blocks, late edges, and for the steps the number of observations, the first of this run, found or not, the next step, the pace and the last 32 observations; in TIMING instead of these the place of the handheld's bursts, how many syncs agree, ms since the last one, the shift of our sound, how far the IF has moved against the steps, and lost blocks. Closing the app gives the command back to stock. It only reads; choosing a plan, the limit and ARM stay on the radio's screen.
 
 - `ic9700/tx-test/grid_usb.py --seconds 120 --out FILE`, after GRID and ARM on the radio: collects all probes and says where the steps lie and how fast they move.
 - `radio_capture.py` asks before it keys the radio. It doesn't transmit if the app is open but not armed, armed for another mode, hasn't found the steps (it waits 25 s), or its LIMIT is below `--power`; more than the lowest power only with the app. During BURSTS and SLOTS it keeps what the app saw of its own edges in a `.txt` beside the recording.
@@ -42,6 +46,8 @@ KEY, SOUND, BURSTS and SLOTS switch the microphone and the analogue inputs off f
 The FPGA takes changes over in steps of 0.5 ms of its own clock, which part from the processor's timer by 13 us a second. **Since 0.8.0 BURSTS and SLOTS are planned in steps.** The app finds the steps while it is armed, and sends each edge on the tick that gets it there at least 60 us after one step and 125 us before the next. It goes on watching: its own edges, and one commit that changes nothing in every gap. `LATE` counts edges that weren't taken over at their step. A transmission that begins before the steps are found is left alone.
 
 In BURSTS and SLOTS the samples are tied to the gaps: the app reads from the DMA's counter which sample is leaving at 0.9 s, adds the time to the step, and counts from there. The sound has the same clock as the steps (measured to 0.4 ppm), so they stay together.
+
+**TIMING:** the IF's samples are counted against the steps the same way. A sync found in the IF is then so and so many samples after a step, and our bursts are planned from there. A step is 0.5 ms, so the edges can be up to 0.25 ms off; the sound makes up for the rest, to one sample. What the signal needs from the aerial to the IF buffer and from a step to the aerial isn't known yet (`DELAY` in the source is 0): a recording of both signals shows it.
 
 At the end, on STOP and when the app is closed, everything is as stock had it. None of it is stored; switching the radio off clears it too.
 
@@ -62,7 +68,8 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 1. Close DMR RX. QUICK held, TX TEST. Choose the plan, press ARM.
    With `--power`, touch the RF POWER line until LIMIT shows that power, **then** press ARM; otherwise `radio_capture.py` refuses.
 2. `ic9700/dmr-tx/test/radio_capture.py --freq 434400000 --transmit dstar --name gate` (or `level`; for KEY and SOUND `--transmit fm --name key`, `sound`; for BURSTS and SLOTS `--transmit fm --name bursts --seconds 20`, `slots`; `--power 20` for more than the lowest power, in per cent) keys the radio for 10 s and records. It sets the mode and the lowest power before, and the old settings after. In FM it refuses while a repeater tone, tone squelch or DTCS is on.
-3. `ic9700/dmr-tx/test/radio_analyse.py gate scratch/dmr-tx/radio/dstar-gate.cs8`, and the same with `level`, `key` (`fm-key.cs8`) `sound` (`fm-sound.cs8`) `bursts` (`fm-bursts.cs8`, and a file for the filters it finds) and `slots` (`fm-slots.cs8`, and that same file).
+   TIMING: `--transmit fm --name timing --seconds 14`. The script waits until the app has heard the handheld (`--wait`, 90 s), and sends nothing if it stops before. Hold the handheld's PTT until the radio has stopped.
+3. `ic9700/dmr-tx/test/radio_analyse.py gate scratch/dmr-tx/radio/dstar-gate.cs8`, and the same with `level`, `key` (`fm-key.cs8`) `sound` (`fm-sound.cs8`) `bursts` (`fm-bursts.cs8`, and a file for the filters it finds) and `slots` (`fm-slots.cs8`, and that same file), `timing` (`fm-timing.cs8`).
 
 ## Checked in the emulator, 2027-01-01 and 02
 
@@ -73,10 +80,12 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | KEY | 100 periods in five parts, each word at its time, followed by its commit word |
 | SOUND | every sample at the `DR_MOD` output is the one meant, silence before, between and after; the same when the buffer's half always changes at the worst moment (`late`; 0.2.0 was silent then) |
 | BURSTS | 280 bursts, each word at its time; each of 854,400 samples right; at each gap's start the sample meant for it is leaving, within 3 |
-| GRID against an FPGA that takes commits over in steps, at four places, moving by -30, -13.3, 0 and 9 us a second | found after 6 to 17 s, and from then on the forecast within 60 us. Not found at 0: the app begins with the pace of the radio it was made for (-13.3), and one far from that may never be found; then it sends nothing; the same pace from the probes read over CI-V, none missing; no word changed; stops when somebody transmits |
+| GRID against an FPGA that takes commits over in steps, at five places, moving by -30, -13.3, 0 and 9 us a second | found after 6 to 22 s, and from then on the forecast within 60 us. (Until 0.8.0 GRID never began anew from a wrong place, and could go on with a wrong pace; SLOTS and BURSTS did begin anew. Since 0.9.0 GRID does too, and the pace is let go only after six wrong places, not three: in a simulation of 900 beginnings the worst error at this radio's pace is 22 us instead of 56.) The app begins with the pace of the radio it was made for (-13.3); another radio's may take longer, or in rare cases (2 of 900 in the simulation, at 0) not be found, and then nothing is sent; the same pace from the probes read over CI-V, none missing; no word changed; stops when somebody transmits |
 | CI-V `1A D6` | our text while the app is open, stock's answer after closing; can't be set; the command beside it unchanged |
 | SLOTS against the same FPGA, at two places and paces | carrier 261 times; apart from the 65 marks that are meant to be late every edge exactly at its step; none before 1 s and after 17.6 s; each of 796,800 samples right |
 | SLOTS, and the transmission ends at 8 points, also before the first carrier | no carrier after stock has closed the gate |
+| TIMING with a made handheld call in the IF, at two places | locked after 3 syncs; 183 bursts, each edge at its step, the middle of ours within 0.01 ms of the middle between two of the handheld's once the sound's shift is counted in; every sample right |
+| TIMING without a handheld, with a repeater, 2.5 s after a handheld | nothing is sent |
 | The transmission ends while we switch, at 8 points | no carrier after stock has closed it |
 | STOP, or closed from the menu, while we switch | stock's carrier is back at once |
 | Armed without a transmission | nothing is sent; off after 3 minutes |

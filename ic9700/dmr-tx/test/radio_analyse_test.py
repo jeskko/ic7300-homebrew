@@ -12,6 +12,8 @@ import scipy.signal as sg
 
 import radio_analyse as ra
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "dmr-rx" / "test"))
+
 FS, WHOLE = 96000, ra.RATE // 96000                      # made at 96 kHz, then brought to the recording's rate
 
 
@@ -168,6 +170,45 @@ def bursts_case(name, save=None):
     return abs(o["delay"] - 22) < .1 and o["steady"][:200].mean() > .3 and o["own"][12:-12].max() < .1 and o["half"][12:-12].max() < .2, name, said.getvalue()
 
 
+def timing_case(name, late, apart, louder):
+    """TIMING: a handheld whose clock is 3 ppm fast and carrier 900 Hz off, and our noise between its bursts, `late` ms off the middle"""
+    import dmr_signal
+    fs = ra.tones.RATE
+    n = np.arange(15 * fs)
+    rng = np.random.default_rng(5)
+    i = np.arange(250 * 288)
+    s, place = np.zeros(len(i)), i % 288
+    b = np.array(dmr_signal.voice_burst(1, 0, None, [0] * 216, dmr_signal.HANDHELD)).reshape(-1, 2)
+    data = (1 - 2 * b[:, 0]) * (1 + 2 * b[:, 1])
+    random = rng.choice((-3., -1., 1., 3.), len(i))
+    on = (place >= 66) & (place < 198)
+    sync = on & (place >= 66 + 54) & (place < 66 + 78) & (i // 288 % 6 == 0)
+    s[on] = random[on]
+    s[sync] = np.tile(data[54:78], sync.sum() // 24)
+    t = np.arange(len(i) * 10) / 10
+    u = (np.arange(-60, 61) + 1e-7) / 10
+    rrc = (np.sin(np.pi * u * .8) + .8 * u * np.cos(np.pi * u * 1.2)) / (np.pi * u * (1 - (.8 * u) ** 2))
+    f1 = 648 * np.convolve(np.kron(s, np.r_[1, np.zeros(9)]), rrc, "same")
+    a1 = np.convolve(np.roll(np.repeat(on, 10), -5), np.ones(49) / 49, "same")
+    k1 = n * (1 + 3e-6)
+    f1, a1 = np.interp(k1, np.arange(len(f1)), f1), np.interp(k1, np.arange(len(a1)), a1) * apart
+    start = int(3 * fs) + int(round((1315 / 48 + 30 + late - 65.95) * 48))               # the noise's first sample, before the path's delay. 3 s: 50 of its bursts
+    x = np.where((n >= start) & (n < start + 11 * fs), ra.tones.noise()[(n - start) % ra.tones.LONG] * 600., 0) / 2 ** 31
+    table = np.loadtxt(ra.Path(ra.__file__).resolve().parents[3] / "tools/dmr/ic9700_fm_path.txt").T
+    q = np.arange(len(n) // 2 + 1) * fs / len(n)
+    f2 = np.fft.irfft(np.fft.rfft(x) * (np.interp(q, table[0], table[1]) + 1j * np.interp(q, table[0], table[2])) * ((q > 70) & (q < 3290)) * np.exp(-2j * np.pi * q * .0225), len(n))
+    t = (n - start) / 48 - 20                                                            # the plan's 60 ms begin at 1.02 s
+    a2 = np.convolve((t >= 0) & (t < 180 * 60) & (t % 60 >= 30.3), np.ones(48) / 48, "same") * louder
+    z = a1 * np.exp(2j * np.pi * np.cumsum(f1 + 900) / fs) + a2 * np.exp(2j * np.pi * np.cumsum(f2 - 300) / fs)
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
+        p = Path(d, "x.cs8")
+        z = sg.resample_poly(z, 2, 1)
+        signal(p, np.abs(z), np.r_[0, np.angle(z[1:] * np.conj(z[:-1]))] * FS / 2 / np.pi)
+        o = ra.timing(p)
+    drift = 11 / 2 * 3e-6 * 1e3                                                          # ms, at the middle of the run
+    return abs(o["sound"] - late) < .03 + drift and abs(o["ppm"] + 3) < .5 and ("rise" not in o or abs(o["rise"] - o["sound"] + 15.7) < .2), name, said.getvalue() + f"made with {late:+} ms\n"
+
+
 def slots_case(name):
     """SLOTS: as above, no carrier before and after, edges that overshoot with the shortest lead, every second of the first 65 marks a step late; a weak one is left before (-30 dB)"""
     fs = ra.tones.RATE
@@ -207,7 +248,8 @@ def main():
              (level_case, "deviation and centre in steps"), (key_case, "KEY: dropouts where FM comes back, one part without, one that does nothing, a tone"),
              (sound_case, "SOUND: a known filter comes back"), (sound_case, "SOUND: numbers that wrap around, filter and limit come back", .2),
              (bursts_case, "BURSTS: a path that changes within the burst comes back"),
-             (slots_case, "SLOTS: edges, overshoot, what is left before and after, and the path come back")]
+             (slots_case, "SLOTS: edges, overshoot, what is left before and after, and the path come back"),
+             (timing_case, "TIMING: 4.3 ms late, ours 6 dB weaker", 4.3, 1., .5), (timing_case, "TIMING: 0.4 ms early, ours 6 dB louder", -.4, .5, 1.)]
     with ProcessPoolExecutor(4) as pool:
         done = [f.result() for f in [pool.submit(*c) for c in cases]]
     for good, name, said in done:

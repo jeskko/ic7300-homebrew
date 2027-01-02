@@ -32,6 +32,8 @@ struct dmr {
     int16_t  colour;                     /* -1 = not known */
     int8_t   source_type;                /* 0 = repeater, 1 = handheld, 2 / 3 = direct mode slot 1 / 2; -1 = none yet */
     float    offset_hz, deviation_hz;    /* of the last sync; the outer deviation should be 1944 */
+    uint32_t sync_at;                    /* where the last sync lies: its first symbol at sync_at + sync_frac, in samples as .time */
+    float    sync_frac;
     float    symbol_error;               /* rms at the syncs, smoothed, in units where 1 = a wrong decision */
     /* working state */
     float    zi[DMR_CHAN_TAPS], zq[DMR_CHAN_TAPS];               /* half as many samples of each, twice in a row */

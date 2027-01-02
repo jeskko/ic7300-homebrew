@@ -452,6 +452,8 @@ static void sample(struct dmr *d, float hz)
                 break;
             }
         d->syncs++;
+        d->sync_at = t - 1 - 23 * SPS;
+        d->sync_frac = frac;
         d->source_type = (int8_t)kind;
         d->offset_hz = mean;
         d->deviation_hz = gain;

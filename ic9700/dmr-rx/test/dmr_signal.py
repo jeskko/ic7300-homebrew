@@ -10,6 +10,7 @@ import wave
 import numpy as np
 
 VOICE, DATA = 0x755FD7DF75F7, 0xDFF57D75DF5D
+HANDHELD = 0x7F7D5DD57DFD                               # voice sync of a handheld
 COL15 = (9, 13, 15, 14, 7, 10, 5, 11, 12, 6, 3, 8, 4, 2, 1)
 COL13 = COL15[2:]
 rng = np.random.default_rng(1)
@@ -84,10 +85,10 @@ def data_burst(cc, kind, info):
     return info[:98] + t[:10] + bits(DATA, 48) + t[10:] + info[98:]
 
 
-def voice_burst(cc, n, pieces, sound):
+def voice_burst(cc, n, pieces, sound, sync=VOICE):
     """n: 0 = A to 5 = F"""
     if n == 0:
-        middle = bits(VOICE, 48)
+        middle = bits(sync, 48)
     else:
         e = bits(cyclic(cc << 3 | (0, 1, 3, 3, 2, 0)[n], 7, 8, 0x139), 16)
         middle = e[:8] + (pieces[n - 1] if n < 5 else [0] * 32) + e[8:]
@@ -132,14 +133,30 @@ def repeater(seconds, calls, cc=1):
             cach[4] = s
             out += cach + [int(x) for x in slots[s][i]]
     b = np.array(out).reshape(-1, 2)
-    symbols = (1 - 2 * b[:, 0]) * (1 + 2 * b[:, 1])
+    return modulated((1 - 2 * b[:, 0]) * (1 + 2 * b[:, 1]))
+
+
+def modulated(symbols, on=1.):
+    """symbol i has its middle at sample 10 i; 0 = none"""
     up = np.zeros(10 * len(symbols))
     up[::10] = symbols
     t = (np.arange(-60, 61) + 1e-7) / 10
     a = .2
     h = (np.sin(np.pi * t * (1 - a)) + 4 * a * t * np.cos(np.pi * t * (1 + a))) / (np.pi * t * (1 - (4 * a * t) ** 2))
     f = 648 * np.convolve(up, h, "same")
-    return 8000 * np.cos(2 * np.pi * (12000 * np.arange(len(f)) + np.cumsum(f)) / 48000) + rng.normal(0, 150, len(f))
+    return 8000 * on * np.cos(2 * np.pi * (12000 * np.arange(len(f)) + np.cumsum(f)) / 48000) + rng.normal(0, 150, len(f))
+
+
+def handheld(superframes, at, group=99, source=1234567, pitch=50, cc=1):
+    """Direct mode, in the middle of a call: a burst of 27.5 ms every 60 ms, a sync in each sixth. The middle of burst i is at sample
+    2880 i + `at` (48 kHz; 700 to 2100). Can be played over and over"""
+    lc = [0, 0, 0, *group.to_bytes(3), *source.to_bytes(3)]
+    pieces, sound, s = embedded_lc(lc), 3 * frame(pitch), np.zeros(288 * 6 * superframes)
+    for i in range(6 * superframes):
+        b = np.array(voice_burst(cc, i % 6, pieces, sound, HANDHELD)).reshape(-1, 2)
+        s[288 * i + 66:288 * i + 198] = (1 - 2 * b[:, 0]) * (1 + 2 * b[:, 1])            # symbols 65 and 66 of the burst: samples 1310 and 1320
+    lit = np.repeat(s != 0, 10).astype(float)
+    return np.roll(modulated(s, np.convolve(np.roll(lit, -5), np.ones(49) / 49, "same")), at - 1315)
 
 
 def main():
