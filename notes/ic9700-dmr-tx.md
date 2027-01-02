@@ -207,7 +207,9 @@ Time from the gap's start; the keying bit comes at 29.5 ms, FM at 31.5 ms (the j
 - **The call of 13 s again (S), with these filters, one fixed matrix, and the recorded errors of the change added:** 226 bursts, none bad, call data 37 right and 0 wrong, **0 of 666 speech frames lost**, 319 bits corrected (139 without the change's errors). Not balanced: 2 lost. The largest input is 0.4 of what the path takes. Our own receiver, one computer voice. The script is not in the repository yet; it comes with the plan that sends the call.
 - **Timing:** this call had FM back 2.3 ms before the first symbol and the keying bit 2 ms before that, so a carrier 4 ms before the burst, over the end of the other slot's burst (2.5 ms before ours). It can be much shorter, next section.
 
-### How close to the burst can the carrier come up? (2027-01-02, from the recordings of KEY and BURSTS; the combination not tried yet)
+### How close to the burst can the carrier come up? (2027-01-02)
+
+First from the recordings of KEY and BURSTS:
 
 Times from the gap's start at half level, as above; FM is seen back at 30.8.
 
@@ -226,9 +228,30 @@ Times from the gap's start at half level, as above; FM is seen back at 30.8.
 | Highest level (1 = steady carrier) | 1.78 | 1.59 | 1.20 | 0.97 |
 | Against the burst's mean; the mask allows +4 dB before the first symbol | +6.4 dB for 0.1 ms | +5.4 dB | +3.0 dB | |
 
-- **Together (I):** 0.5 ms from the keying bit to FM and 0.7 to 1.4 ms from there to the first symbol put the carrier 1.3 to 2 ms before the burst, against the mask's 1.5 ms and the other slot's 2.5. Sending 0.5 ms late is another reserve: to the repeater we only look farther away.
 - Level in the burst with the first symbol at 31.5: -2.5 dB at its start, +0.9 dB at most. The mask allows -3 to +1.
-- **To be measured:** TX TEST 0.4.0, plan SLOTS: the sound with 0.5 to 1.5 ms, and whether the radio can be keyed and released without any carrier outside the bursts.
+
+**Tried on the radio (M, TX TEST 0.4.0, plan SLOTS, 260 bursts with noise, 434.400 MHz, lowest power, 2027-01-02):**
+
+- **The radio can be keyed and released without any carrier.** In the second before the first wanted carrier and in the 2.5 s after the last, nothing above the receiver's noise (-35 dB over 0.5 ms; the recording can't see lower).
+- **The edges fall on a grid of 0.5 ms.** The FPGA takes over what was sent with the next step, not at once:
+
+| Asked: keying bit before FM | On the air | Highest level against the burst's mean |
+|---|---|---|
+| 0.5 ms | none in the first 50 bursts: the carrier jumps up with FM; 0.5 ms in the other 15, FM 0.5 ms later | +5.4 dB, above +4 for 0.04 ms |
+| 0.75 and 1 ms | both 1.04 ms | +4.9 dB, above +4 for 0.02 ms |
+| 1.5 ms | 1.54 ms | +2.4 dB: within the mask |
+
+- The reason for the change after 50 bursts (I): stock sends queued words one at a time, 34 us apart, so the commit of a longer change leaves later. Ours was due right at a step, and a small shift in the interrupt moved it to the next. **In a call that would put the burst 0.5 ms off its sound.** The same grid explains why stock's CW dots vary by 0.5 ms.
+- **The FPGA says which commit it has:** `0x040007E8`, low 4 bits, repeats the number written to `+0x73c`. Stock checks it before it trusts a reading (`0x200FC70C`, `0x200FCB34`). So an app can find the steps itself, in receive too, and keep away from them. Whether the number appears when the commit arrives or when it is taken over: to be measured.
+- **The sound behaves as in BURSTS, whatever the lead:** the errors after FM are the same. The 13 s call simulated with the filters and errors of this recording alone (S; two calls, three draws each, 666 speech frames):
+
+| First symbol after FM | 0.7 ms | 1.1 | 1.4 | 1.7 | 2.3 |
+|---|---|---|---|---|---|
+| Speech frames repeated, 1.5 or 1 ms lead | 1 to 8 | 6 to 12 | 6 to 11 | 4 to 14 | 1 to 4 |
+| carrier together with FM | 2 to 9 | 6 to 14 | 2 to 11 | 6 to 14 | 0 to 1 |
+
+- The sound lay 0.1 ms earlier against the gaps than in BURSTS. The app ties it to its own clock, not to the steps, so this can differ from one transmission to the next.
+- **So (I):** keying bit 1.5 ms before FM, first symbol 0.7 ms after it: the carrier begins 2.2 ms before the burst, within the 2.5 ms between the slots, with the peak inside the mask and about 1 % of the speech lost. The mask's 1.5 ms is missed by 0.7 ms, at less than half the level. With the carrier together with FM it would be 0.7 ms, but with a peak 1.4 dB too high and a sudden edge, whose width in frequency hasn't been looked at.
 
 ## What the DMR standard asks for
 
@@ -249,8 +272,8 @@ Read in ETSI TS 102 361-1 V2.7.1 (May 2026; "1:" below) and 102 361-2 V2.5.1 (Ma
 
 **The power mask is the harder condition, not the listening:**
 
-- Bursts of the two slots are 2.5 ms apart. By calculation our carrier can come up 1.3 to 2 ms before the first symbol (the mask says 1.5), so it would leave the other slot alone ("How close to the burst"). The price is a peak of 5 to 6 dB for 0.1 ms where 4 dB are allowed, or up to 1 ms more (1.5 ms from the keying bit to FM). Not tried with sound.
-- **Keying up must not show either.** Stock's own start and end of a transmission would put a carrier over both slots for tens of ms. Plan SLOTS keeps the FPGA in CW mode without the mark for that time; works in the emulator, not tried on the radio.
+- Bursts of the two slots are 2.5 ms apart. Our carrier can come up 2.2 ms before the first symbol with a clean edge (the mask says 1.5), so it leaves the other slot alone ("How close to the burst").
+- **Keying up must not show either.** Stock's own start and end of a transmission would put a carrier over both slots for tens of ms. **Solved (M):** with the FPGA in CW mode without the mark for that time there is no carrier.
 - In the gaps we have only seen the receiver's noise: -42.5 dB in all, -68 dB within 60 Hz of the carrier (BURSTS), and for stock CW -80 dB. At 0.5 W (+27 dBm), -57 dBm means 84 dB down; at 10 W, 97 dB. Nothing speaks against it, but it isn't proven; a cable with attenuators would show it.
 - Within the burst the level climbs by 3.3 dB. The mask allows 4 dB in all, but only 1 dB above the average: about at the limit.
 
@@ -271,7 +294,7 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. BURSTS done: the path's filters within a burst, good for DMR by calculation. SLOTS ready (0.4.0): carrier close to the burst, keying without a carrier. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. BURSTS done: the path's filters within a burst, good for DMR by calculation. SLOTS done (0.4.0): carrier 2.2 ms before the burst, keying without a carrier, a grid of 0.5 ms. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 5. **Next:** a finished call from a file, corrected on the PC, through `DR_MOD` with the gaps: bursts into the dummy load, recorded and decoded by our receiver, then by a handheld. This is the proof of A.
    For a repeater also the time of the slot: receive and transmit delays of the radio together, to within a few tenths of a ms (the standard leaves 1 ms for distance and clocks together). Idea: a handheld sends a simplex call, the radio takes the timing from it and puts its bursts into the handheld's gaps, into the dummy load; one HackRF recording shows both.
 6. Direct mode or a hotspot at lowest power. A repeater only when the standard's power mask is met and the header-first procedure works ("What the DMR standard asks for").
