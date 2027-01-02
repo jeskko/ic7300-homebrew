@@ -113,7 +113,7 @@ def restore(r, old):
 
 
 APP = ("plan", "state", "limit", "power", "runs", "ticks", "switched", "lost", "late", "probes", "first", "found", "step", "pace")
-APP_PLANS, APP_STATES = ("GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID", "TIMING"), ("not armed", "armed", "running", "done", "stopped")
+APP_PLANS, APP_STATES = ("GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID", "TIMING", "CALL"), ("not armed", "armed", "running", "done", "stopped")
 
 
 def app(r):
@@ -160,7 +160,7 @@ def one(r, a, kind):
         raise RuntimeError(f"the radio is not set as asked: {now}")
     says = app(r)
     until = time.monotonic() + 25
-    while says and says["state"] == 1 and says["plan"] in (4, 5, 7) and not says["found"] and time.monotonic() < until:
+    while says and says["state"] == 1 and says["plan"] in (4, 5, 7, 8) and not says["found"] and time.monotonic() < until:
         time.sleep(.5)                                      # it looks for the FPGA's steps, 6 s or more after ARM
         says = app(r)
     if says:
@@ -169,7 +169,7 @@ def one(r, a, kind):
             raise RuntimeError("TX TEST is open but not armed: nothing was sent")
         if (APP_PLANS[says["plan"]] in ("GATE", "LEVEL")) != (kind == "dstar") or says["plan"] == 6:
             raise RuntimeError("TX TEST's plan is for another mode: nothing was sent")
-        if says["plan"] in (4, 5, 7) and not says["found"]:
+        if says["plan"] in (4, 5, 7, 8) and not says["found"]:
             raise RuntimeError("TX TEST has not found the FPGA's steps: nothing was sent")
         if setting > says["limit"]:
             raise RuntimeError("TX TEST's LIMIT is below the power asked for: nothing was sent")

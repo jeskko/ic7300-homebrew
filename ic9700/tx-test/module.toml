@@ -3,7 +3,7 @@ models = ["ic9700"]
 id = "io.github.jeskko.tx-test"
 name = "TX TEST"
 short = "TXTEST"
-version = "0.9.1"
+version = "0.10.0"
 authors = ["ic7300-homebrew contributors"]
 license = "MIT"
 description = "Measuring aid for a dummy load: changes the carrier, the deviation or the sound of a transmission that somebody else started, and measures in receive when the FPGA takes commands over. Never transmits by itself."
@@ -30,4 +30,4 @@ ram_bytes = 1280
 
 # no "tx": the app can't key the radio. "audio.read" is for the timer hook.
 [permissions]
-list = ["audio.read", "thread", "heap", "fpu", "libc", "log", "ui.draw", "ui.input", "time.read", "radio.read"]
+list = ["audio.read", "sd", "thread", "heap", "fpu", "libc", "log", "ui.draw", "ui.input", "time.read", "radio.read"]

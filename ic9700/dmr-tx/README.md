@@ -9,6 +9,7 @@ Speech → speech encoder → DMR call → signal, checked with our own receiver
 | `test/chain.c` | speech file in, call out: as the radio's IF, as frequency, as IQ |
 | `test/bursts.c` | takes a real recording, builds each of its bursts again and counts the bits that differ |
 | `test/fm_path.py` | sends the call through the IC-9700's normal FM path as measured (`tools/dmr/ic9700_fm_path.txt`), with correction |
+| `test/call_file.py` | the same with the path at each moment of a burst, learned from recordings of tx-test's plan SLOTS: makes the file for its plan CALL, checks it against the recorded errors, and turns a recording of the radio into something our receiver reads |
 | `test/to_hackrf.py` | makes a file for `hackrf_transfer` from the IQ. Only the file |
 | `test/radio_capture.py` | the two recordings of a stock IC-9700 that the notes ask for: D-STAR and fast CW, the radio run over USB, a HackRF recording. **The only file here that can make a radio transmit**, and only with `--transmit`. Dummy load! Used once each on a real radio, 2027-01-01 |
 | `test/radio_capture_test.py` | the same against a pretended radio, with faults |

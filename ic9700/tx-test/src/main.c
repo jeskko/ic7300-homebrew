@@ -27,6 +27,8 @@
  *   TIMING FM  12 s, in time with somebody else. While armed the app listens to a DMR handheld in direct mode and notes when its bursts
  *              come. Once stock transmits: no carrier until 1 s, then bursts as in SLOTS (FM 1.5 ms after the mark) in the middle between
  *              two of the handheld's, until 12 s; then no carrier until stock has ended. Without a handheld heard in the last 2 s it does nothing
+ *   CALL   FM  a finished call from the card, IC-9700/DMR/CALL.SND (../dmr-tx/test/call_file.py makes it: sound already corrected for the FM
+ *              path). No carrier until 1 s, then its bursts, FM 1.5 ms after the mark and for 29 ms, then no carrier until stock has ended
  *   GRID   receive, nobody may transmit: when does the FPGA take over what was sent? Until STOP, 10 min at most: a commit every 16 ms
  *              without any change in the words, after 0 to 15 of stock's pauses between words and on odd and even ticks; then reads
  *              which commit the FPGA has. Shows where its steps of 0.5 ms are now and how fast they move
@@ -86,12 +88,12 @@
 
 #define MS(n)       ((n) * 4u)                                   /* the hook runs every 0.25 ms */
 #define HALF        MS(30u)
-#define DARK_END    (plan == PLAN_TIMING ? MS(12000u) : MS(17600u))      /* SLOTS, TIMING */
+#define DARK_END    (plan == PLAN_TIMING ? MS(12000u) : plan == PLAN_CALL ? MS(1020u) + call_bursts * MS(60u) : MS(17600u))      /* SLOTS, TIMING, CALL */
 #define LINGER      MS(20u)                                      /* SLOTS: FM again only when stock's own ramp is surely over */
 #define PATIENCE    MS(180000u)                                  /* armed, and nobody transmits */
 
-enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLAN_GRID, PLAN_TIMING, PLANS };
-#define DARK_PLAN   (plan == PLAN_SLOTS || plan == PLAN_TIMING)          /* keyed without a carrier */
+enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLAN_GRID, PLAN_TIMING, PLAN_CALL, PLANS };
+#define DARK_PLAN   (plan == PLAN_SLOTS || plan == PLAN_TIMING || plan == PLAN_CALL)          /* keyed without a carrier */
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t limit;                                  /* the RF power the next run may have; 0 again after it */
@@ -102,7 +104,11 @@ static uint32_t dsp_ours;                                        /* the values a
 static uint16_t stock_first, stock_second;
 static uint32_t at, last_half;                                   /* DR_MOD: the next sample of our sound */
 static int32_t ours_first, ours_last;                            /* in the half we filled last */
-static uint32_t shown, started, epoch, touching, unfound;       /* refused because 1 the steps weren't known, 2 no handheld was heard */
+static uint32_t shown, started, epoch, touching, unfound;       /* refused because 1 the steps weren't known, 2 no handheld was heard, 3 there is no call */
+enum { CALL_MOST = 250, CALL_ROOM = (CALL_MOST + 2) * 720 };      /* bursts, 15 s; samples of 12 kHz */
+static int16_t *call;
+volatile uint32_t call_bursts, call_samples;                    /* 0 = not read, or not good */
+static volatile uint32_t call_tried;
 
 /* for the test and the screen */
 volatile uint32_t tx_switches, tx_dsp, tx_runs, tx_halves, tx_lost, tx_zero, tx_late;    /* tx_late: edges that weren't taken over at their step; tx_zero: the sample that left at 0.9 s, BURSTS */
@@ -351,10 +357,18 @@ NOFPU static uint32_t timing_state(void)                         /* `now` began 
     return TONE | (t < fm ? AS_CW : 0u) | (t < fm - 6u ? NO_MARK : 0u);
 }
 
+/* The sound stops with the command that ends the carrier, and the burst's last symbol ends 0.4 ms after the gap's old beginning: FM until 0.5 ms */
+NOFPU static uint32_t call_state(void)
+{
+    if (now >= MS(1080u) && now < DARK_END + 2u && now % MS(60u) < 2u)
+        return TONE;
+    return now >= DARK_END ? TONE | AS_CW | NO_MARK : timing_state();
+}
+
 /* turn: this is a step's tick, and the step comes in `when`. Without it only what stock has overwritten is sent again */
 NOFPU static void key_plan(uint32_t turn, int32_t when)
 {
-    const uint32_t what = plan == PLAN_SLOTS ? slot_state() : plan == PLAN_TIMING ? timing_state() : plan == PLAN_BURSTS ? burst_state() : key_state();
+    const uint32_t what = plan == PLAN_SLOTS ? slot_state() : plan == PLAN_TIMING ? timing_state() : plan == PLAN_CALL ? call_state() : plan == PLAN_BURSTS ? burst_state() : key_state();
     uint32_t diff = what ^ last_gate;
     if (plan >= PLAN_BURSTS && (!changed || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
         seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* all of it, at the start and should stock send its own in between */
@@ -391,9 +405,23 @@ NOFPU static void key_plan(uint32_t turn, int32_t when)
         watch(words, words == 2u, when);
 }
 
+NOFPU static int32_t call_sound(uint32_t n)                      /* the file's first sample leaves at 0.96 s */
+{
+    const int32_t k = (int32_t)(n - tx_zero) - 2880, m = k >> 2, last = (int32_t)call_samples;
+    int32_t sum = 0;
+    if (!tx_zero || k < 0 || m >= last)
+        return 0;
+    for (int32_t j = 0; j < 8; j++)
+        if (m + j >= 3 && m + j - 3 < last)
+            sum += call[m + j - 3] * between[k & 3][j];
+    return sum / 3 * 2;                                          /* 16384 * 2 / 3 = 10922: 16 bits are 1/6 of the range */
+}
+
 NOFPU static int32_t sound(uint32_t n)                           /* sample n of our sound, at this moment of the plan */
 {
     const int32_t t = (int32_t)(now / 4u), low = sine[n * 3u % 4800u], tone = sine[n * 100u % 4800u];
+    if (plan == PLAN_CALL)
+        return call_sound(n);
     if (plan >= PLAN_BURSTS) {
         const int32_t k = (int32_t)(n - tx_zero) - 4800;         /* from 1 s on, counted in samples: now only says when to begin */
         return !tx_zero || k < 0 || k >= 48 * (plan == PLAN_TIMING ? 11000 : plan == PLAN_SLOTS ? 16600 : 17800) ? 0 : noise[(uint32_t)k % 4769u] * (k < 48 * 14200 || plan == PLAN_SLOTS ? 600 : 300);
@@ -518,6 +546,37 @@ static void sync_heard(const struct dmr *d, uint32_t from)       /* `from`: the 
     slot_clock = clock;
 }
 
+static uint32_t call_read(int h)                                 /* -> bursts */
+{
+    struct { char name[8]; uint32_t bursts, samples; } head;
+    if (ic_file_read(h, &head, sizeof head) != (int)sizeof head || memcmp(head.name, "DMRCALL1", 8) || !head.bursts || head.bursts > CALL_MOST ||
+        head.samples < head.bursts * 720u || head.samples > CALL_ROOM)
+        return 0;
+    for (uint32_t done = 0, n; done < 2u * head.samples; done += n) {
+        n = 2u * head.samples - done > 8192u ? 8192u : 2u * head.samples - done;
+        if (ic_file_read(h, (char *)call + done, n) != (int)n)
+            return 0;
+    }
+    call_samples = head.samples;
+    return head.bursts;
+}
+
+static void call_load(void)
+{
+    if (!call && !(call = ic_alloc(2u * CALL_ROOM))) {
+        ic_log("txtest.no_memory");
+        return;
+    }
+    const int h = ic_file_open("C:\\IC-705\\DMR\\CALL.SND", 0);    /* IC-9700\DMR on the card: the SDK changes the folder */
+    if (h < 0)
+        return;
+    const uint32_t bursts = call_read(h);
+    ic_file_close(h);
+    __asm__ volatile("dmb" ::: "memory");
+    call_bursts = bursts;
+    ic_log_u32("txtest.call", bursts);
+}
+
 static void worker(void *arg)
 {
     (void)arg;
@@ -529,6 +588,10 @@ static void worker(void *arg)
     }
     if_ring = all->ring;
     while (!ic_module_stopping()) {
+        if (on && plan == PLAN_CALL && !call_tried) {
+            call_load();
+            call_tried = 1;
+        }
         if (!on || plan != PLAN_TIMING || state != ARMED) {
             running = 0;
             ic_sleep_ms(20);
@@ -574,7 +637,7 @@ NOFPU static void step_plan(uint32_t turn, int32_t when)
     if (turn)
         now = 2u * (step_sent - step_base);
     key_plan(turn, when);
-    const uint32_t first = plan == PLAN_TIMING ? MS(1020u) : MS(2000u);
+    const uint32_t first = plan == PLAN_TIMING || plan == PLAN_CALL ? MS(1020u) : MS(2000u);
     if (!turn || !(last_gate & NO_MARK) || now < first || now >= DARK_END)
         return;
     const uint32_t k = (now - first) / MS(60u), t = (now - first) % MS(60u);
@@ -629,7 +692,7 @@ NOFPU void on_time(void)
     }
     const uint32_t hz = ic_frequency_hz();
     if (s == ARMED)
-        unfound = plan >= PLAN_BURSTS && !found() ? 1u : plan == PLAN_TIMING && !heard() ? 2u : 0u;
+        unfound = plan >= PLAN_BURSTS && !found() ? 1u : plan == PLAN_TIMING && !heard() ? 2u : plan == PLAN_CALL && !call_bursts ? 3u : 0u;
     if (!on || unfound || (SENT(0x610u) & 0xFFu) > limit || RF_POWER > limit || hz < 430000000u || hz > 440000000u) {
         restore();
         state = REFUSED;
@@ -752,8 +815,8 @@ NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, ui
 
 NOFPU static void draw(void)
 {
-    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID", "TIMING"};
-    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : plan >= PLAN_BURSTS && !found() ? "ARMED, FINDING THE STEPS" : plan == PLAN_TIMING && !heard() ? "ARMED, NO HANDHELD HEARD" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : unfound == 2u ? "STOPPED: NO HANDHELD HEARD" : unfound ? "STOPPED: NO STEPS YET" : "STOPPED: POWER OR BAND"};
+    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID", "TIMING", "CALL"};
+    const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : plan >= PLAN_BURSTS && !found() ? "ARMED, FINDING THE STEPS" : plan == PLAN_TIMING && !heard() ? "ARMED, NO HANDHELD HEARD" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", plan == PLAN_GRID ? "STOPPED: TRANSMITTING" : unfound == 3u ? "STOPPED: NO CALL" : unfound == 2u ? "STOPPED: NO HANDHELD HEARD" : unfound ? "STOPPED: NO STEPS YET" : "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;
     if ((s != OFF && s != ARMED && s != RUNNING) || plan < PLAN_BURSTS || plan == PLAN_GRID)
@@ -779,6 +842,12 @@ NOFPU static void draw(void)
         num(put(num(put(num(put(b, "SOUND "), tx_halves), " LOST "), tx_lost), " LATE "), tx_late);
     if (plan == PLAN_TIMING && s != RUNNING && s != DONE)
         num(put(num(put(b, "SYNCS "), slot_syncs), "  IN STEP "), slot_good);
+    if (plan == PLAN_CALL && s != RUNNING && s != DONE) {
+        if (call_bursts)
+            put(num(put(num(put(b, "CALL.SND: "), call_bursts), " BURSTS, "), (call_bursts * 6u + 50u) / 100u), " S");
+        else
+            put(b, call_tried ? "NO GOOD DMR/CALL.SND" : "READING THE CARD");
+    }
     line(3, b, dsp_ours ? IC_COL_ORANGE : plan >= PLAN_KEY && plan != PLAN_GRID && (tx_lost || tx_late) ? IC_COL_WARN : IC_COL_TEXT);
     if (plan == PLAN_GRID)
         put(num(put(b, "TIME "), now / MS(1000u)), " S");
@@ -855,7 +924,8 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
             slot_good = slot_syncs = zero_n = if_missed = 0;
             if_half = 2;
         }
-        state = busy ? OFF : ARMED;
+        unfound = 3;
+        state = busy ? OFF : plan == PLAN_CALL && !call_bursts ? REFUSED : ARMED;
     } else if (y >= PLAN_Y && !busy)
         plan = (plan + 1u) % PLANS;
 }
@@ -902,6 +972,8 @@ NOFPU void on_launch(void)
 {
     state = OFF;
     limit = 0;
+    if (!on)
+        call_bursts = call_tried = 0;                            /* read again: the card may be another one */
     on = !on;
     civ_ours(on);
     ic_log(on ? "txtest.on" : "txtest.off");

@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB. Of 0.8.0 SLOTS, three times at 10 W and twice at 50 W: all edges at their step. Of 0.9.0 TIMING, once at 10 W: in step with a handheld, 1.55 ms late. Of 0.9.1 the same: in the middle, 0.01 ms off.
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too. Of 0.7.0 GRID, read over USB. Of 0.8.0 SLOTS, three times at 10 W and twice at 50 W: all edges at their step. Of 0.9.0 TIMING, once at 10 W: in step with a handheld, 1.55 ms late. Of 0.9.1 the same: in the middle, 0.01 ms off. 0.10.0 with CALL has run in the emulator only.
 
 **The app can't key the radio.** GRID measures in receive and stops if anybody transmits. In all other plans the app waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -29,6 +29,7 @@ Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how
 | | 2 to 17.6 | 260 bursts as in BURSTS, FM at the same place, but the mark only 2 (65 bursts), 1, 1.5 and 2 ms before it (until 0.7.0 the first was 0.5). In the first 65 bursts 0 to 12 words that change nothing go out before the mark, so that some marks miss their step: the recording shows whether the carrier follows the step the app believes in |
 | | 17.6 to the end | no carrier until 20 ms after stock has closed the gate |
 | TIMING, needs 14 s and a DMR handheld sending a simplex call on the same frequency | armed, in receive | listens to the receiver's IF with [DMR RX's receiver](../dmr-rx/src/dmr.c) and notes when the handheld's bursts come. Nothing heard in the last 2 s: the transmission is left alone |
+| CALL, needs the call's length and 2 s (15 s for 13.5) | FM | plays a finished DMR call from the card, `IC-9700/DMR/CALL.SND`: no carrier until 1 s, then the call's bursts, FM 1.5 ms after the mark and for 29 ms, then no carrier until stock has ended. Without a good file it can't be armed |
 | | 0 to 1.05 | no carrier, as in SLOTS |
 | | 1.05 to 12 | 183 bursts with BURSTS' noise, FM 1.5 ms after the mark, planned into the middle between two of the handheld's |
 | | 12 to the end | no carrier until 20 ms after stock has closed the gate |
@@ -48,6 +49,8 @@ The FPGA takes changes over in steps of 0.5 ms of its own clock, which part from
 In BURSTS and SLOTS the samples are tied to the gaps: the app reads from the DMA's counter which sample is leaving at 0.9 s, adds the time to the step, and counts from there. The sound has the same clock as the steps (measured to 0.4 ppm), so they stay together.
 
 **TIMING:** the IF's samples are counted against the steps the same way. A sync found in the IF is then so and so many samples after a step, and our bursts are planned from there. A step is 0.5 ms, so the edges can be up to 0.25 ms off; the sound makes up for the rest, to one sample. What the signal needs from the aerial to the IF buffer and from a step to the aerial is `DELAY` in the source: 1.548 ms, from a recording of both signals, confirmed by a second one (0.010 ms off).
+
+**CALL (0.10.0):** the PC makes the file, [dmr-tx/test/call_file.py](../dmr-tx/test/call_file.py): the sound is corrected there for the FM path as recorded from this very radio. The app reads it when CALL is chosen (15 s of call at most, 362 KB), brings it from 12 to 48 kHz and plays it in step with the bursts. It holds our radio ID and the other's: **don't publish such a file**. In simplex it keeps its own time and listens to nobody, so check that the frequency is free.
 
 At the end, on STOP and when the app is closed, everything is as stock had it. None of it is stored; switching the radio off clears it too.
 
@@ -87,6 +90,8 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 | TIMING with a made handheld call in the IF, at two places | locked after 3 syncs; 183 bursts, each edge at its step, the middle of ours 1.55 ms (`DELAY`) before the middle between two of the handheld's, within 0.02 ms once the sound's shift is counted in; every sample right |
 | The same, with stock clearing "a half is done" before the app sees it, for 60 % of the IF's halves | the same result, none missed. 0.9.0 doesn't lock then |
 | TIMING without a handheld, with a repeater, 2.5 s after a handheld | nothing is sent |
+| CALL with 30 bursts of meaningless samples, at two places of the steps | every burst at its step, every sample right and where it belongs (within 1 sample) |
+| CALL with a file of another name or size | can't be armed, nothing is sent |
 | The transmission ends while we switch, at 8 points | no carrier after stock has closed it |
 | STOP, or closed from the menu, while we switch | stock's carrier is back at once |
 | Armed without a transmission | nothing is sent; off after 3 minutes |

@@ -155,10 +155,21 @@ class Fpga:
         w("step_in", int(self.next() * 2 ** 20)), w("step_pace", int(self.drift / 4000 * 2 ** 20)), w("step_miss", 0), w("step_since", 1000)
 
 
-def start(plan=0, power=0, arm=True, mode=0x17, **steps):
+CALL = 30                                                # bursts
+
+
+def call_file(bursts=CALL):
+    """samples without any meaning, so that each one shows whether it is at its place"""
+    x = np.random.default_rng(5).integers(-30000, 30001, 720 * bursts + 276).astype("<i2")
+    return b"DMRCALL1" + struct.pack("<2I", bursts, len(x)) + x.tobytes()
+
+
+def start(plan=0, power=0, arm=True, mode=0x17, card=None, **steps):
     """434.400 MHz, DV or FM, the app on the screen with this plan, armed"""
     sd = HERE / f"card_{WHAT}.img"
     subprocess.run(["cp", "--sparse=always", str(CARD), str(sd)], check=True)
+    if card:
+        card(sd)
     r = Radio(sd, snapshot=str(SNAP))
     r.uc.mem_write(0x2047F032, bytes([r.read(0x2047F032, 1) & ~6]))                   # one band on the screen
     r.uc.mem_write(TX_BANDS, struct.pack("<7I", 144000000, 146000000, 430000000, 440000000, 1260000000, 1300000000, 0xFFFFFFFF))
@@ -203,6 +214,7 @@ def prepare():
     fs = Fat32.format(img)
     for f in (OUT / "dmr/MODS/DMRRX.ICM", *sorted((WORK / "card-txtest/IC-9700/MODS").iterdir())):
         fs.write_file("IC-9700/MODS/" + f.name, f.read_bytes())
+    fs.write_file("IC-9700/DMR/CALL.SND", call_file())
     img.flush()
     r = Radio(CARD, eeprom=str(T / "eeprom.bin"))
     r.r.power_on()
@@ -653,6 +665,61 @@ def timing(place=123, drift=-13.3, at=1000, stolen=False):
     shift = np.median(edge) - on - 48 * 51.5                                         # the noise begins at 1 s of the plan, the first FM is at 1.0515
     check(f"the sound against the steps: {shift:+.1f} samples, {-fine:+.1f} meant", abs(shift + fine) < 3)
     check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 15000 and r.app("tx_lost") == 0)
+    let_go(r)
+
+
+def call(place=123, drift=-13.3, broken=""):
+    """CALL: the file's bursts and samples, all at their place; without a good file nothing"""
+    def spoil(sd):
+        with open(sd, "r+b") as f:
+            start = f.read(64 << 20)
+            at = start.find(call_file()[:64])
+            assert at > 0 and start.find(call_file()[:64], at + 1) < 0
+            f.seek(at + (0 if broken == "name" else 8))
+            f.write(b"X" if broken == "name" else struct.pack("<I", 100000))
+
+    sys.path[:0] = [str(WORK / "ic_cfw_apps/mods/tx-test")]
+    import tones
+    r = start(8, mode=5, arm=False, card=spoil if broken else None, place=int(place) * 1e-6, drift=float(str(drift).replace("m", "-")))
+    left = counting(r, 4)
+    r.run(1.5)
+    r.shot(f"call{broken}")
+    r.arm()
+    r.run(.1)
+    if broken:
+        check(f"a file with a wrong {broken}: {r.state()}, {r.app('call_bursts')} bursts", r.state() == "refused" and r.app("call_bursts") == 0)
+        r.log.clear()
+        r.ptt(1)
+        r.run(1.5)
+        r.ptt(0)
+        r.run(.5)
+        check("nothing switched", not any(v >> 16 & 0xFF == 2 for _, v in r.words(0x620)) and r.app("tx_switches") == 0)
+        return
+    check(f"armed, {r.app('call_bursts')} bursts, {r.app('call_samples')} samples", r.state() == "armed" and r.app("call_bursts") == CALL and r.app("call_samples") == 720 * CALL + 276)
+    ssif, leaves = r.b.ssif, []
+    ssif.sink_limit = 96000 * 6
+    ssif.sinks[0].clear()
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: leaves.append((r.now(), len(ssif.sinks[0]) + 36 - left() // 16)), None, 0x04000620, 0x04000620)
+    r.ptt(1)
+    r.run(1.02 + .06 * CALL + .7)
+    x = np.array(ssif.sinks[0])[:, 0]
+    r.ptt(0)
+    r.run(.8)
+    lit, modes = light(r)
+    fm = np.array([k for k, m in modes if m == 0xC and lit[0][0] < k < lit[-1][1]])
+    check(f"{len(lit)} bursts, each from 1.5 ms before FM to 29 ms after it", len(lit) == len(fm) == CALL and all(a == k - 3 and b == k + 58 for (a, b), k in zip(lit, fm)) and (np.diff(fm) == 120).all())
+    after(r)
+    y = np.r_[np.zeros(8), np.frombuffer(call_file()[16:], "<i2"), np.zeros(8)].astype(int)
+    m = np.arange(720 * CALL + 276)
+    want = np.column_stack([sum(y[m + 8 + j - 3] * int(h[j]) for j in range(8)) for h in tones.between()]).ravel()
+    want = np.trunc(want / 3).astype(int) * 2
+    on = np.flatnonzero(x)[0]                                                        # the first sample isn't 0. SSIF takes the upper 24 bits
+    check(f"{len(want)} samples, every one right, the original ones unchanged, silence before and after",
+          (x[on:on + len(want)] == want >> 8).all() and abs(want[::4] - y[8:-8] * 10922.67).max() < 3 * 30000 and not x[on + len(want):].any())
+    edge = [n + (r.fpga.time(r.fpga.step(t)) - t) * 48000 - 24 * (r.fpga.step(t) - fm[0]) for t, n in leaves if r.fpga.step(t) in set(fm[:20].tolist())]
+    shift = np.median(edge) - on - 48 * 91.5                                         # the first sample leaves at 0.96 s of the plan, the first FM is at 1.0515
+    check(f"the sound against the steps: {shift:+.1f} samples", abs(shift) < 3)
+    check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 3000 and r.app("tx_lost") == 0)
     let_go(r)
 
 

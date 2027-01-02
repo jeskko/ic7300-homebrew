@@ -35,7 +35,15 @@ def noise():
     return np.rint(best[1] / np.abs(best[1]).max() * 32767).astype(int)
 
 
+def between():
+    """CALL: 12 kHz -> 48 kHz. [quarter of the way to the next sample][samples -3 to 4]; 16384 = 1"""
+    t = np.arange(4)[:, None] / 4 - np.arange(-3, 5)
+    h = np.sinc(t) * np.i0(6 * np.sqrt(np.clip(1 - (t / 4) ** 2, 0, 1))) / np.i0(6)
+    return np.rint(h / h.sum(1)[:, None] * 16384).astype(int)
+
+
 if __name__ == "__main__":
     print("/* made by tones.py */")
     for name, x in (("many", many()), ("sine", sine()), ("noise", noise())):
         print(f"static const int16_t {name}[{len(x)}] = {{" + ",".join(map(str, x)) + "};")
+    print("static const int16_t between[4][8] = {" + ",".join("{" + ",".join(map(str, r)) + "}" for r in between()) + "};")
