@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** Of 0.6.0 only GRID has run on a radio.
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** GRID and SLOTS (10 W) of 0.6.0 too.
 
 **The app can't key the radio.** GRID measures in receive and stops if anybody transmits. In all other plans the app waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -34,7 +34,7 @@ GRID shows `STEP a/b`: where the steps lie, in us after every second tick of the
 
 KEY, SOUND, BURSTS and SLOTS switch the microphone and the analogue inputs off for the time. In all of them, the screen counts the blocks of sound (`SOUND`) and those that stock wrote over (`LOST`, must be 0).
 
-The FPGA takes changes over in steps of 0.5 ms, right after every second tick of stock's timer. Since 0.6.0 BURSTS and SLOTS send on the ticks between them, and GRID counts from those: its STEP should be near 250.
+The FPGA takes changes over in steps of 0.5 ms. Since 0.6.0 BURSTS and SLOTS send on stock's odd ticks, and GRID counts from those. That was meant to keep the edges 0.25 ms from a step, but the steps don't keep their place against the timer (below).
 
 In BURSTS and SLOTS the samples are tied to the gaps: the app reads from the DMA's counter which sample is leaving at 0.9 s and counts from there. Timer and sound clock agree within about 2 ppm (KEY's recording), so they stay together.
 
@@ -103,7 +103,7 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 
 **GRID of 0.5.0:** the FPGA's steps lie within about 40 us after one of our ticks, in three runs, also after a power cut. FIT 339 to 484, because chance decides which tick sees them.
 
-**GRID of 0.6.0:** STEP 268/255, FIT 475, BAD 0: the ticks on which BURSTS and SLOTS send now lie in the middle between two steps.
+**GRID of 0.6.0:** STEP 268/255, FIT 475, BAD 0. **SLOTS of 0.6.0 at 10 W:** the edges still slipped by 0.5 ms late in the run, so the steps don't stay where GRID found them. They probably drift against the timer.
 
 **SLOTS again with the HackRF's gain at 76 dB** (`--lna 40 --vga 36`): nothing above the noise in the gaps and before the first carrier, -77 dB in 12.5 kHz. Listen for others on the frequency: a handheld's 16 bursts in one recording looked at first like our carrier coming on 6 ms early.
 
