@@ -36,9 +36,19 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 | Through the IC-9700's FM path as measured | calculation: 3 of 666 speech frames lost, 3 to 12 when the filter is 3 % off. Needs the balanced bursts (`tx_balance`, `chain ... CENTRE WIDTH`) |
 | **On the air** | 434.400 MHz, private call of 17 s from a HackRF at its lowest gain: the handheld played it to the end, speech clear (computer voice, one call, one handheld) |
 
-`test/air_files.sh` makes a file that sends one recording three times, to compare encoders by ear: old mbelib-neo, new one, new one with balanced bursts. With mbelib-neo 2.6.16 all tests pass as with 2.4.0; not on the air yet.
+`test/air_files.sh` makes a file that sends one recording three times, to compare encoders by ear: old mbelib-neo, new one, new one with balanced bursts. With mbelib-neo 2.6.16 all tests pass as with 2.4.0.
 
-Not checked: balanced bursts, human speech, group calls and other handhelds on the air, a repeater, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
+**On the air, 2027-01-02:** such a file with a computer voice (14 s a call), sent by the HackRF. The handheld played all three calls to the end. Its speaker was recorded with a microphone and compared with the speech that went in (STOI, a measure of intelligibility from 0 to 1; only the differences count, the small speaker and the room lower all values):
+
+| Call | Handheld | Our own decoder |
+|---|---|---|
+| mbelib-neo 2.4.0 | 0.779 | 0.809 |
+| 2.6.16 | 0.814 | 0.827 |
+| 2.6.16, balanced bursts | 0.799 | 0.819 |
+
+On the handheld 2.6.16 is better than 2.4.0 (+0.035, 95 % range 0.024 to 0.048), and balancing costs less than half of that (-0.014, range -0.026 to -0.003). One voice, one handheld, one recording.
+
+Not checked: human speech, group calls and other handhelds on the air, a repeater, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
 
 ## Licence
 
