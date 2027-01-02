@@ -38,8 +38,10 @@ CW, FM = (36.5 * 12, 51.8 * 12), 58.6 * 12              # where CW's filter alon
 LAG, LAG_CW = np.arange(-48, 144), np.arange(-60, 420)
 BURSTS = np.arange(1, 259)
 QUIET = 3000                                            # Hz: what the path may make of our sound at any time, heard or not
-TURNS, BACK = 3000, 5                                   # the radio turns the sound down above this many Hz, at once, and comes back in so many ms: fitted to a recorded
-                                                        # call (10 W, 208 bursts) that asked for 6 to 9 kHz at the bursts' start and lost a third of its speech
+# What the radio's limiter does, from two recorded calls (10 W): it looks AHEAD ms, holds HOLD and comes back with BACK. It always works on what
+# the filter at that time gives (FM's or CW's), but for some ms after the change to CW on the sound with its lowest notes still in it
+AHEAD, HOLD, BACK, RAW = 14, 12, 7, (20, 26)            # the best fit. What make() stays clear of is wider:
+RAW_SAFE = 16, 42
 rms = lambda v, axis=None: np.sqrt(np.mean(np.square(v), axis))
 
 
@@ -138,17 +140,36 @@ def filters(B):
     return B[row(60 * 12), 60 * 12 - COL[0] - LAG], B[row(45 * 12), 45 * 12 - COL[0] - LAG_CW]
 
 
+def unfiltered(cw):
+    """CW's filter, at LAG_CW, without its high-pass: as it is above 500 Hz, level and straight in phase below"""
+    n = 12000
+    x = np.zeros(n)
+    x[LAG_CW % n] = cw
+    h, f = np.fft.rfft(x), np.arange(n // 2 + 1)
+    slope = np.polyfit(f[600:1500], np.unwrap(np.angle(h))[600:1500], 1)[0]
+    w = np.interp(f, [300, 500], [0, 1])
+    return np.fft.irfft(np.where(f > 3600, 0, h * w + np.abs(h[600:1500]).mean() * np.exp(1j * slope * f) * (1 - w)), n)[LAG_CW % n]
+
+
 def inside(B):
-    """what the path has before its limiter, by this period's input and by the last one's: FM's filter for what went in during FM, CW's from
-    22 to 53 ms. Around both changes either may be at work. Beyond 63 ms: what this period leaves behind for the next"""
+    """what the limiter may look at, by this period's input and by the last one's: FM's filter for what went in during FM, CW's from 22 to
+    53 ms, and the sound with its lowest notes for a while after the change to CW. Around the changes any of them may be at work. From before
+    3 ms, where this period's input begins, to beyond 63: what it leaves behind for the next"""
     fm, cw = filters(B)
     rows = []
-    for t, g, lag in [(t, fm, LAG) for t in (*range(4 * 12, 23 * 12), *range(52 * 12, 76 * 12))] + [(t, cw, LAG_CW) for t in range(21 * 12, 54 * 12)]:
-        r, c = np.zeros(1440), t - lag - 36 + 720
-        r[c[(c >= 0) & (c < 1440)]] = g[(c >= 0) & (c < 1440)]
-        rows.append(r)
+    for g, lag, parts in ((fm, LAG, ((-2, 24), (52, 76))), (cw, LAG_CW, ((21, 54),)), (unfiltered(cw), LAG_CW, (RAW_SAFE,))):
+        for t in (t for a, b in parts for t in range(a * 12, b * 12)):
+            r, c = np.zeros(1440), t - lag - 36 + 720
+            r[c[(c >= 0) & (c < 1440)]] = g[(c >= 0) & (c < 1440)]
+            rows.append(r)
     rows = np.array(rows)
     return rows[:, 720:], rows[:, :720]
+
+
+def lowest():
+    """what an input of one period has below 90 Hz, where the path was not learned and lets nothing through, in Hz as CW's filter would"""
+    h = sg.firwin(481, 90, fs=12000) * 3e5
+    return np.array([np.convolve(v, h)[::20] for v in np.eye(720)]).T
 
 
 def smooth():
@@ -179,8 +200,8 @@ def make(a):
     see *= 1 / np.sqrt(1 + (rms(k["E"][:, use], 0) / a.trust) ** 2)                         # no force where the path hardly follows
     q = see @ A[use]
     (G, G0), V, little = inside(B), smooth(), 1e-4
-    G, Qv = G @ V, q @ V
-    Q = Qv.T @ Qv + np.linalg.norm(q, 2) ** 2 * a.weight * np.eye(V.shape[1]) + little * G.T @ G
+    G, Qv, low = G @ V, q @ V, lowest() @ V
+    Q = Qv.T @ Qv + np.linalg.norm(q, 2) ** 2 * a.weight * np.eye(V.shape[1]) + little * G.T @ G + a.low * low.T @ low
     plain, K = np.linalg.inv(Q), Qv.T @ see
     u, peaks, gaps, worst = [], [], [], []
     for i in range(n):
@@ -225,10 +246,14 @@ def onair(path, k, file, rng):
     change = (T > 52 * 12) & (T < 56 * 12)
     fm, cw = (np.convolve(u, g)[-lag[0]:][:len(u)] for g, lag in zip(filters(k["B"]), (LAG, LAG_CW)))
     t = (np.arange(len(u)) - 450) % 720 / 12
-    gain, top = np.ones(len(u)), TURNS
-    for j, v in enumerate(abs(np.where((t >= 22.3) & (t < 53), cw, fm))):                # the limiter, which works on what is heard later
-        top = max(v, TURNS + (top - TURNS) * np.exp(-1 / (12 * BACK)))
-        gain[j] = TURNS / top
+    heard = np.where((t >= 22.3) & (t < 53), cw, fm)                                     # the limiter's input
+    heard = np.where((t >= RAW[0]) & (t < RAW[1]), np.convolve(u, unfiltered(filters(k["B"])[1]))[-LAG_CW[0]:][:len(u)], heard)
+    held = np.r_[abs(heard), np.zeros(12 * AHEAD)]
+    gain, top = np.ones(len(u)), LIMITER
+    for j in range(len(u)):
+        top = max(held[max(0, j - 12 * HOLD):j + 12 * AHEAD + 1].max(), LIMITER + (top - LIMITER) * np.exp(-1 / (12 * BACK)))
+        gain[j] = LIMITER / top
+    print(f"the limiter would be at work in {100 * np.mean([gain[450 + 720 * i + 34 * 12:450 + 720 * i + 59 * 12].min() < .97 for i in range(n)]):.0f} % of the bursts")
     for i in range(n):
         leaves = 1.02 + .06 * i + (COL * 4 - DELAY) / FS                                 # s from the plan's start; in SLOTS the gap after 2 s heard the noise's sample 48000 - DELAY + 4 COL
         at = np.rint((leaves - .96) * 12000).astype(int)
@@ -264,7 +289,7 @@ if __name__ == "__main__":
     q = s.add_parser("learn"); q.add_argument("path"); q.add_argument("recordings", nargs="+")
     q = s.add_parser("try"); q.add_argument("path"); q.add_argument("recording")
     q = s.add_parser("make"); q.add_argument("path"), q.add_argument("call"), q.add_argument("out"), q.add_argument("--centre", type=float, default=180)
-    q.add_argument("--weight", type=float, default=1e-4), q.add_argument("--rounds", type=int, default=20), q.add_argument("--trust", type=float, default=150), q.add_argument("--check"), q.add_argument("--verbose", action="store_true"), q.add_argument("--seed", type=int, default=1)
+    q.add_argument("--weight", type=float, default=1e-4), q.add_argument("--low", type=float, default=3e-2), q.add_argument("--rounds", type=int, default=20), q.add_argument("--trust", type=float, default=150), q.add_argument("--check"), q.add_argument("--verbose", action="store_true"), q.add_argument("--seed", type=int, default=1)
     q = s.add_parser("check"); q.add_argument("path"), q.add_argument("out"), q.add_argument("wav"), q.add_argument("--seed", type=int, default=1)
     q = s.add_parser("air"); q.add_argument("recording"); q.add_argument("out")
     a = p.parse_args()
