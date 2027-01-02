@@ -38,7 +38,7 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 
 `test/air_files.sh` makes a file that sends one recording three times, to compare encoders by ear: old mbelib-neo, new one, new one with balanced bursts. With mbelib-neo 2.6.16 all tests pass as with 2.4.0.
 
-**On the air, 2027-01-02:** such a file with a computer voice (14 s a call), sent by the HackRF. The handheld played all three calls to the end. Its speaker was recorded with a microphone and compared with the speech that went in (STOI, a measure of intelligibility from 0 to 1; only the differences count, the small speaker and the room lower all values):
+**On the air, 2027-01-02:** such a file with a computer voice (14 s a call), sent by the HackRF. The handheld, a Motorola DP4800, played all three calls to the end. Its speaker was recorded with a microphone and compared with the speech that went in (STOI, a measure of intelligibility from 0 to 1; only the differences count, the small speaker and the room lower all values):
 
 | Call | Handheld | Our own decoder |
 |---|---|---|
