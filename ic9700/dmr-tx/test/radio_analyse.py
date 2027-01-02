@@ -10,6 +10,9 @@
                                                                     the largest sample it takes; a third argument writes the response to that file
     test/radio_analyse.py bursts scratch/dmr-tx/radio/fm-bursts.cs8 scratch/dmr-tx/bursts.npz    its plan BURSTS (0.3.0): the path at each
                                                                     moment of a burst, into that file; how well it predicts other bursts
+    test/radio_analyse.py slots scratch/dmr-tx/radio/fm-slots.cs8 scratch/dmr-tx/bursts.npz    its plan SLOTS (0.4.0): is there a carrier
+                                                                    before and after, the shape of its edges, and whether what BURSTS said of
+                                                                    the path still holds
 
 Only bits as they are on the air are looked at; no header, data or speech is decoded."""
 import sys
@@ -357,6 +360,95 @@ def bursts(path, save=None):
     return out
 
 
+LEADS = (.5, .75, 1., 1.5)                                                               # SLOTS: ms from the mark to FM, 65 bursts each
+
+
+def slots(path, known=None):
+    """-> {what: value}; `known` = the file bursts() saved: its filters, tried on these bursts. Times are ms from 31.5 ms
+    after the gap's start at half level, the recording's clock. The level takes 0.7 ms to fall to half, so FM itself comes at -0.7"""
+    fs, step, L, out = 48000, 2880, tones.LONG, {}
+    a, first, last = envelope(path)
+    begin = first + int(.5 * 96000)
+    fall = begin + np.argmax(a[begin:] < .5)                                             # the first gap, 2 s after the app began
+    print(f"carrier from {(first - fall) / 96000 + 2:.3f} s (planned 1) to {(last - fall) / 96000 + 2:.3f} s (planned 17.6) after the app began")
+    out["from"], out["to"] = (first - fall) / 96000 + 2, (last - fall) / 96000 + 2
+    power = lambda lo, hi: np.convolve(a[max(lo, 0):max(hi, 1)] ** 2, np.ones(48) / 48, "valid")     # over 0.5 ms
+    db = lambda v: 10 * np.log10(v)
+    nothing = power(4800, 4800 + 24000)                                                  # before anybody keyed the radio
+    for name, lo, hi in (("before", fall - int(2.3 * 96000), first - 960), ("after", last + 960, min(last + 4 * 96000, len(a) - 4800))):
+        q = power(lo, hi)
+        out[name] = db(q.max())
+        print(f"{name} it: highest level over 0.5 ms {db(q.max()):.1f} dB, mean {db(q.mean()):.1f} dB (receiver's noise alone {db(nothing.max()):.1f} and {db(nothing.mean()):.1f} dB)")
+    wf = 480000
+    wide = np.convolve(load(path, 6), sg.firwin(41, 45000, fs=wf), "same")
+    wide /= np.median(np.abs(wide[(first + 9600) * 5:(fall - 9600) * 5]))
+    turn = wide[1:] * np.conj(wide[:-1])
+    for part, lead in enumerate(LEADS):
+        rows = []
+        for i in range(65 * part, 65 * part + 64):
+            fm = fall * 5 + int((.06 * i + .0315) * wf)
+            w = np.convolve(np.abs(wide[fm - 4 * 480:fm + 29 * 480]), np.ones(10) / 10, "same")     # 0.02 ms; 4 ms before FM to the next gap
+            low, half, high = (np.argmax(w > v) / 480 - 4 for v in (.03, .5, .9))
+            p = w ** 2 / np.mean(w[int(4.7 * 480):int(32.2 * 480)] ** 2)                 # against the mean over 27.5 ms from 0.7 ms after FM
+            end = len(w) - np.argmax(w[::-1] > .5)
+            rows.append((low, half, high, db(p[:int(4.7 * 480)].max()), (p[:int(4.7 * 480)] > 10 ** .1).sum() / 480, (p[:int(4.7 * 480)] > 10 ** .4).sum() / 480,
+                         db(p[int(4.7 * 480):int(5.7 * 480)].mean()), db(p[int(4.7 * 480):int(32 * 480)].max()), end / 480 - 4))
+        m = np.median(rows, 0)
+        out[lead] = m
+        print(f"FM {lead:g} ms after the mark: over -30 dB at {m[0]:+.2f} ms, half {m[1]:+.2f}, 0.9 {m[2]:+.2f} (each within {np.ptp([q[1] for q in rows]):.2f} ms); "
+              f"before the first symbol (+0.7 ms) at most {m[3]:+.1f} dB against the burst's mean, over +1 dB for {m[4]:.2f} ms, over +4 dB for {m[5]:.2f} ms; "
+              f"in its first ms {m[6]:+.1f} dB, highest {m[7]:+.1f} dB; down to half at {m[8]:+.2f}")
+    z = np.convolve(load(path, RATE // fs), sg.firwin(129, 9000, fs=fs), "same")
+    f = np.r_[0, np.angle(z[1:] * np.conj(z[:-1]))] * fs / 2 / np.pi
+    zero = fall // 2 - fs                                                                # where the noise's first sample leaves, if nothing took time
+    x = tones.noise() / 2. ** 31
+    at = zero + int(.15 * fs)
+    f -= f[at:at + 8 * L].mean()
+    f = np.where(a[::2][:len(f)] > .3, np.clip(f, -5000, 5000), 0)
+    hz = np.arange(L // 2 + 1) * fs / L
+    k = np.flatnonzero((hz > 65) & (hz < 3290))
+    h = (np.fft.rfft(f[at:at + 8 * L].reshape(8, L).mean(0)) / np.fft.rfft(np.roll(x, -(at - zero))))[k] / 600
+    d = np.arange(L)
+    delay = d[np.argmax(np.abs(np.exp(2j * np.pi * np.outer(d, k) / L) @ (h / np.abs(h))))]
+    H = np.zeros(len(hz), complex)
+    H[k] = h
+    steady = np.fft.irfft(H, L)
+    out["delay"] = delay / 48
+    print(f"steady carrier: delay of the sound {delay / 48:.2f} ms")
+    lag, first_ms, moments = (np.arange(192) - 48) * 4 + delay, 31., 348                  # 31 to 60 ms after the gap began, 12 a ms
+    where = np.arange(moments) * 4 + int(first_ms * 48) + fs
+    f4 = np.convolve(f, sg.firwin(33, 5000, fs=fs), "same")
+    g = np.array([steady[lag % L]] * moments) * 4
+    if known:
+        old = np.load(known)
+        if abs(float(old["delay"]) * 48 - delay) > 2:
+            print(f"    the delay was {float(old['delay']):.2f} ms in {known}")
+        g[int((float(old["first"]) - first_ms) * 12):] = old["kernels"]
+    X = {i: x[(where[:, None] - lag + i * step) % L] * 600 for i in range(1, 259)}
+    Y = {i: f4[zero + where + i * step] for i in X}
+    rms = lambda v: np.sqrt(np.mean(np.square(v), 0))
+    size = rms(list(Y.values()))[12:].mean()
+    out["known"] = np.array([rms([Y[i] - (X[i] * g).sum(1) for i in X if i // 65 == part]) for part in range(4)]) / size
+    every = np.zeros((4, moments))                                                       # filters found anew, each burst judged by those found without it
+    for part in range(4):
+        mine = [i for i in X if i // 65 == part]
+        r, A = np.array([Y[i] - (X[i] * g).sum(1) for i in mine]), np.array([X[i] for i in mine])
+        for m in range(moments):
+            q = np.c_[A[:, m], np.full(len(mine), A[:, m].std() * 5)]                    # and a constant: what the change itself does to the frequency
+            c = q @ q.T
+            best = []
+            for weight in (1e-1, 1e-2, 1e-3):
+                T = c @ np.linalg.inv(c + np.eye(len(c)) * weight * np.trace(c) / len(c))
+                best.append(rms((r[:, m] - T @ r[:, m]) / (1 - np.diag(T))))
+            every[part, m] = min(best)
+    out["own"] = every / size
+    print("error of the prediction, % of the noise's size, by ms on the same clock: with the filters of BURSTS / found anew with a constant, " + ", ".join(f"{v:g}" for v in LEADS) + " ms")
+    for m in [*range(0, 42, 3), *range(42, moments - 12, 48)]:
+        n = slice(m, m + 3)
+        print(f"{first_ms + m / 12 - 31.5:6.2f}  " + "  ".join(f"{100 * rms(out['known'][q, n]):5.0f} /{100 * rms(out['own'][q, n]):4.0f}" for q in range(4)))
+    return out
+
+
 def level(path):
     """every half second: the deviation exceeded 10 % of the time, and the centre. Bits, not speech: both are steady in stock"""
     fs = 48000
@@ -375,4 +467,4 @@ def level(path):
 
 
 if __name__ == "__main__":
-    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound, "bursts": bursts}[sys.argv[1]](*sys.argv[2:])
+    {"dstar": dstar, "cw": cw, "gate": gate, "level": level, "key": key, "sound": sound, "bursts": bursts, "slots": slots}[sys.argv[1]](*sys.argv[2:])

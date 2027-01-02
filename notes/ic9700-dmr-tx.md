@@ -1,6 +1,6 @@
 # IC-9700: could it transmit DMR voice?
 
-Desk study, PC chain and measurements on a real IC-9700, 2027-01-01. The IC-9700 has sent only stock D-STAR, CW and test tones into a dummy load, no DMR. **A HackRF sent our voice call to a real handheld: received to the end, speech clear.** So the signal and the speech encoder are right; what is left is getting them out of this radio. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
+Desk study, PC chain and measurements on a real IC-9700, 2027-01-01 and 02. The IC-9700 has sent only stock D-STAR, CW and test tones into a dummy load, no DMR. **A HackRF sent our voice call to a real handheld: received to the end, speech clear.** So the signal and the speech encoder are right; what is left is getting them out of this radio. Receive works: [ic9700/dmr-rx](../ic9700/dmr-rx/README.md). Hardware: [ic9700-hardware.md](ic9700-hardware.md).
 
 Marks: N = our netlist or the service manual's drawings. **O** = OpenHamShack's [icom-docs](https://github.com/OpenHamShack/icom-docs) (`ic9700/firmware-implementation.md`, 27 Dec 2026), not checked by us; **O-radio** = measured by them on a real IC-9700.
 M = measured by us on a real IC-9700 (J 1.50, 434.400 MHz, lowest power, 2027-01-01; `radio_capture.py` and `radio_analyse.py` in `ic9700/dmr-tx/test`). S = our calculation ([tools/dmr/tx_path_sim.py](../tools/dmr/tx_path_sim.py)). I = conclusion.
@@ -205,7 +205,30 @@ Time from the gap's start; the keying bit comes at 29.5 ms, FM at 31.5 ms (the j
 - It is linear: filters found at one level predict the bursts at half of it as well.
 - The change at 53 ms depends on the sound up to 60 ms before. Half a millisecond of it isn't predicted, 2 or 3 of 132 symbols. The cause isn't known; the jitter of the FM command (0.07 ms in all) doesn't explain it.
 - **The call of 13 s again (S), with these filters, one fixed matrix, and the recorded errors of the change added:** 226 bursts, none bad, call data 37 right and 0 wrong, **0 of 666 speech frames lost**, 319 bits corrected (139 without the change's errors). Not balanced: 2 lost. The largest input is 0.4 of what the path takes. Our own receiver, one computer voice. The script is not in the repository yet; it comes with the plan that sends the call.
-- **Timing to be settled:** FM must be back about 2.3 ms before the first symbol, and with the keying bit 2 ms before that the carrier comes up about 4 ms before the burst. The other slot's burst ends 2.5 ms before ours begins, so on a repeater that overlaps by 1 to 2 ms. FM 1 ms after the keying bit saves one of them, with an overshoot of 1.6 times.
+- **Timing:** this call had FM back 2.3 ms before the first symbol and the keying bit 2 ms before that, so a carrier 4 ms before the burst, over the end of the other slot's burst (2.5 ms before ours). It can be much shorter, next section.
+
+### How close to the burst can the carrier come up? (2027-01-02, from the recordings of KEY and BURSTS; the combination not tried yet)
+
+Times from the gap's start at half level, as above; FM is seen back at 30.8.
+
+- **The sound is usable about 1.5 ms after FM is back.** From 30.8 to 32.3 the frequency is nearly held, whatever we send (spread 290 Hz); then it follows, and has settled by 33.5 (M).
+- **Starting earlier costs little.** The same 13 s call with the recorded errors of the start added as well (S), first symbol at:
+
+| | 33.1 (as above) | 32.8 | 32.5 | 32.2 | 31.9 | 31.5 |
+|---|---|---|---|---|---|---|
+| Speech frames repeated, of 666 | 0 to 1 | 4 | 5 to 6 | 1 | 4 to 5 | 2 to 4 |
+| Bits corrected | 225 to 255 | | | 314 to 357 | | 295 to 343 |
+
+- **The carrier's edge with FM sooner after the keying bit** (M, KEY, 45 kHz wide, no sound), peak against the burst's mean:
+
+| FM after the keying bit | 0.5 ms | 1 ms | 1.5 ms | 2 ms |
+|---|---|---|---|---|
+| Highest level (1 = steady carrier) | 1.78 | 1.59 | 1.20 | 0.97 |
+| Against the burst's mean; the mask allows +4 dB before the first symbol | +6.4 dB for 0.1 ms | +5.4 dB | +3.0 dB | |
+
+- **Together (I):** 0.5 ms from the keying bit to FM and 0.7 to 1.4 ms from there to the first symbol put the carrier 1.3 to 2 ms before the burst, against the mask's 1.5 ms and the other slot's 2.5. Sending 0.5 ms late is another reserve: to the repeater we only look farther away.
+- Level in the burst with the first symbol at 31.5: -2.5 dB at its start, +0.9 dB at most. The mask allows -3 to +1.
+- **To be measured:** TX TEST 0.4.0, plan SLOTS: the sound with 0.5 to 1.5 ms, and whether the radio can be keyed and released without any carrier outside the bursts.
 
 ## What the DMR standard asks for
 
@@ -221,12 +244,13 @@ Read in ETSI TS 102 361-1 V2.7.1 (May 2026; "1:" below) and 102 361-2 V2.5.1 (Ma
 | **In the repeater's hang time: send one voice header, go back to receive, and send on only when the repeater repeats it with our ID** (180 ms to wait, 360 ms for linked sites; the repeater holds the place for 720 ms) | 2: 5.1.1.6.2, A.1 | probably, same turn-round times. This is the standard's own "does it take us", and it comes before the speech |
 | Direct mode: check the level for at least 40 ms before sending. No common timing needed | 1: 5.2.1.1, 5.2.1.3, F.1 | yes |
 | A limit for the length of an over | 2: 6.1 | yes |
-| **Power: from 1.5 ms before the burst's first symbol to 1.5 ms after its last; below -57 dBm outside of that; -3 to +1 dB of the average within it** | 1: 10.2.3.1.1 | **not as measured**, below |
+| **Power: from 1.5 ms before the burst's first symbol to 1.5 ms after its last; below -57 dBm outside of that; -3 to +1 dB of the average within it** | 1: 10.2.3.1.1 | nearly, by calculation, below |
 | Radios that do support the reverse channel through a repeater: on the other frequency within 6.25 ms | 1: 10.2.3.3 | **no.** The antenna switch stays in transmit; its line `UTXS` (70 cm, diodes) comes from the sub CPU IC311 (N), whose program we don't change. 2 m has a relay. SUB can't receive on the band MAIN sends on |
 
 **The power mask is the harder condition, not the listening:**
 
-- Our carrier comes up about 4 ms before the first symbol instead of 1.5. Bursts of the two slots are 2.5 ms apart, so it would lie over the last 1.5 ms (7 symbols) of the other slot's burst. FM 1 ms after the keying bit saves 1 ms. The rest is time for the path to settle after FM came back; the error there is only about 100 Hz, so the burst might begin earlier. Not tried.
+- Bursts of the two slots are 2.5 ms apart. By calculation our carrier can come up 1.3 to 2 ms before the first symbol (the mask says 1.5), so it would leave the other slot alone ("How close to the burst"). The price is a peak of 5 to 6 dB for 0.1 ms where 4 dB are allowed, or up to 1 ms more (1.5 ms from the keying bit to FM). Not tried with sound.
+- **Keying up must not show either.** Stock's own start and end of a transmission would put a carrier over both slots for tens of ms. Plan SLOTS keeps the FPGA in CW mode without the mark for that time; works in the emulator, not tried on the radio.
 - In the gaps we have only seen the receiver's noise: -42.5 dB in all, -68 dB within 60 Hz of the carrier (BURSTS), and for stock CW -80 dB. At 0.5 W (+27 dBm), -57 dBm means 84 dB down; at 10 W, 97 dB. Nothing speaks against it, but it isn't proven; a cable with attenuators would show it.
 - Within the burst the level climbs by 3.3 dB. The mask allows 4 dB in all, but only 1 dB above the average: about at the limit.
 
@@ -247,8 +271,9 @@ The pages of Google Patents, 2027-01-01 (not a legal opinion): Europe EP1465158 
 2. **Done. Stock firmware, dummy load, lowest power, recorded by a HackRF:** (a) D-STAR: long runs of equal bits keep their deviation, so B. (b) CW at 48 WPM with 2 ms rise time: edges 1.3 to 1.6 ms, nothing left in the gaps.
 3. **Done. A small test app, same set-up, stock D-STAR as the signal ([ic9700/tx-test](../ic9700/tx-test/README.md)). Bit 4 is the gate, with a slow start; the first value is the amplitude, and too small.** The questions were: (a) bit 4 off and on every 30 ms: does the carrier follow, how steep, how exact; (b) bit 16 and the rise time the same way; (c) the first and third value of `12 30` changed: which one is the amplitude, and does the deviation reach 3.2 kHz. All three needed the main CPU only.
    Then done: the main CPU's words don't explain the climb; the way into `DR_MOD` is found.
-4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. BURSTS done: the path's filters within a burst, good for DMR by calculation. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
+4. **KEY done: CW's edges work in FM. LEVEL done: B ends at 1.45 kHz. SOUND done: filter and headroom of A are good enough by calculation.** KEY again: FM 2 ms after the keying bit, and the sound path changes with the mode, 22 ms late. BURSTS done: the path's filters within a burst, good for DMR by calculation. SLOTS ready (0.4.0): carrier close to the burst, keying without a carrier. Then drive voltage and higher power. Not looked at: the DSP's own program and the FPGA's contents.
 5. **Next:** a finished call from a file, corrected on the PC, through `DR_MOD` with the gaps: bursts into the dummy load, recorded and decoded by our receiver, then by a handheld. This is the proof of A.
+   For a repeater also the time of the slot: receive and transmit delays of the radio together, to within a few tenths of a ms (the standard leaves 1 ms for distance and clocks together). Idea: a handheld sends a simplex call, the radio takes the timing from it and puts its bursts into the handheld's gaps, into the dummy load; one HackRF recording shows both.
 6. Direct mode or a hotspot at lowest power. A repeater only when the standard's power mask is met and the header-first procedure works ("What the DMR standard asks for").
 
 The transmit app should be separate from `dmr-rx`, which has no transmit permission and should stay so. Needed from the user: own DMR ID in the settings, and a yes before each new kind of transmission.

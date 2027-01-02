@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""radio_analyse.py's "gate", "level", "key", "sound" and "bursts" on made signals: what was put in must come out. About 30 s, no radio."""
+"""radio_analyse.py's "gate", "level", "key", "sound", "bursts" and "slots" on made signals: what was put in must come out. About a minute, no radio."""
 import contextlib
 import io
 import sys
@@ -146,7 +146,7 @@ def sound_case(name, wraps=None):
     return good, name, said.getvalue() + f"worst level error {np.abs(20 * np.log10(np.abs(ratio[strong]))).max():.2f} dB, phase {np.ptp(np.unwrap(turn)[strong]):.2f} rad\n"
 
 
-def bursts_case(name):
+def bursts_case(name, save=None):
     """BURSTS through a path whose first stage has another filter in CW mode, 22 ms before the rest"""
     fs = ra.tones.RATE
     n = np.arange(20 * fs)
@@ -160,12 +160,41 @@ def bursts_case(name):
     s = np.r_[np.zeros(1056), s[:-1056]]
     f = np.clip(sg.lfilter(*pre, sg.lfilter(*hp, s)), -4400, 4400) * ~cw + 300
     off = on & (t < 29.5)
-    a = np.convolve(np.repeat(~off, 2), np.ones(144) / 144)[:len(n) * 2]
+    a = np.convolve(np.repeat(~off, 2), np.ones(144) / 144, "same")
     with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
         p = Path(d, "x.cs8")
         signal(p, a, np.repeat(f, 2))
-        o = ra.bursts(p)
-    return abs(o["delay"] - 22 + .75) < .1 and o["steady"][:200].mean() > .3 and o["own"][12:-12].max() < .1 and o["half"][12:-12].max() < .2, name, said.getvalue()
+        o = ra.bursts(p, save)
+    return abs(o["delay"] - 22) < .1 and o["steady"][:200].mean() > .3 and o["own"][12:-12].max() < .1 and o["half"][12:-12].max() < .2, name, said.getvalue()
+
+
+def slots_case(name):
+    """SLOTS: as above, no carrier before and after, 0.8 ms late edges that overshoot with the shortest lead; a weak one is left before (-30 dB)"""
+    fs = ra.tones.RATE
+    n = np.arange(21 * fs)                                                               # the app begins at 0.5 s
+    now = n / fs - .5
+    k = n - int(1.5 * fs)
+    x = np.where((k >= 0) & (k < 16.6 * fs), ra.tones.noise()[k % ra.tones.LONG] * 600., 0) / 2 ** 31
+    t = (n - int(2.5 * fs)) % 2880 / 48
+    on = (now >= 2) & (now < 17.6)
+    lead = np.array(ra.LEADS)[np.clip((now - 2) // 3.9, 0, 3).astype(int)]
+    cw = on & (t < 31.5)
+    hp, pre, other = sg.butter(2, 200, "high", fs=fs), (np.array([1, -.9]) * 600000, [1.]), sg.butter(1, 1000, fs=fs)
+    s = np.where(cw, sg.lfilter(*other, x) * 1.5, x)
+    s = np.r_[np.zeros(1056), s[:-1056]]
+    f = np.clip(sg.lfilter(*pre, sg.lfilter(*hp, s)), -4400, 4400) * ~cw + 300
+    lit = (now >= 1) & (now < 17.6) & ~(on & (t < 31.5 - lead))
+    a = np.convolve(np.repeat(lit, 2), np.ones(96) / 96, "same")
+    a = a * (1 + .8 * np.repeat(on & (lead == .5) & (t > 31.5) & (t < 31.7), 2))
+    a[(np.repeat(now, 2) > 0) & (np.repeat(now, 2) < .9)] = 10 ** (-30 / 20)
+    with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()) as said:
+        p, known = Path(d, "x.cs8"), Path(d, "known.npz")
+        bursts_case("", known)                                                           # the same path: its filters must fit here
+        signal(p, a, np.repeat(f, 2))
+        o = ra.slots(p, known)
+    good = abs(o["from"] - 1) < .002 and abs(o["to"] - 17.6) < .002 and abs(o["before"] + 30) < 1.5 and o["after"] < -35
+    good = good and all(abs(o[v][1] + v) < .12 for v in ra.LEADS) and o[.5][5] > .1 and o[1.][5] == 0 and abs(o["delay"] - 22) < .1
+    return good and o["known"][:, 24:-12].max() < .2 and o["own"][:, 24:-12].max() < .15, name, said.getvalue()
 
 
 def main():
@@ -174,7 +203,8 @@ def main():
              (gate_case, "nothing follows", (False,) * 3, (1, 1, 1), (1, 1, 1), 0, 0),
              (level_case, "deviation and centre in steps"), (key_case, "KEY: dropouts where FM comes back, one part without, one that does nothing, a tone"),
              (sound_case, "SOUND: a known filter comes back"), (sound_case, "SOUND: numbers that wrap around, filter and limit come back", .2),
-             (bursts_case, "BURSTS: a path that changes within the burst comes back")]
+             (bursts_case, "BURSTS: a path that changes within the burst comes back"),
+             (slots_case, "SLOTS: edges, overshoot, what is left before and after, and the path come back")]
     with ProcessPoolExecutor(4) as pool:
         done = [f.result() for f in [pool.submit(*c) for c in cases]]
     for good, name, said in done:

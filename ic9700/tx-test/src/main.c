@@ -19,6 +19,10 @@
  *   BURSTS FM  a transmission of 20 s: noise below the limiter (tones.py), 1 - 2 with a steady carrier, then bursts as DMR
  *              needs them, every 60 ms: CW mode and mark off, 29.5 ms later the mark, 2 ms after it FM for 28.5 ms:
  *              2 - 15.2   220 bursts      15.2 - 18.8   60 bursts, noise at half the level. Its samples are tied to the gaps
+ *   SLOTS  FM  20 s, how close to its burst the carrier can come up, and whether the radio can be keyed without one. From the
+ *              moment stock begins to transmit: 0 - 1 no carrier (CW mode, no mark), 1 - 2 steady with the noise of BURSTS,
+ *              2 - 17.6 bursts as in BURSTS, but FM comes 0.5 (2 - 5.9), 0.75 (- 9.8), 1 (- 13.7) and 1.5 ms (- 17.6) after the
+ *              mark; then no carrier until stock has ended, and 20 ms more
  *
  * It acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. It lets go at
  * the end of the transmission, or when any of that stops being true; then it must be armed again.
@@ -58,14 +62,16 @@
 
 #define MS(n)       ((n) * 4u)                                   /* the hook runs every 0.25 ms */
 #define HALF        MS(30u)
+#define DARK_END    MS(17600u)                                   /* SLOTS */
+#define LINGER      MS(20u)                                      /* SLOTS: FM again only when stock's own ramp is surely over */
 #define PATIENCE    MS(180000u)                                  /* armed, and nobody transmits */
 
-enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLANS };
+enum { PLAN_GATE, PLAN_LEVEL, PLAN_KEY, PLAN_SOUND, PLAN_BURSTS, PLAN_SLOTS, PLANS };
 enum { OFF, ARMED, RUNNING, DONE, REFUSED };
 
 static volatile uint32_t on, plan, state, now;                   /* now: ticks since the carrier came on */
 static uint32_t changed;                                         /* which words are ours at the moment: 1 = +0x600, 2 = +0x620, 8 = +0x704 */
-static uint32_t last_gate, settle, waited, seen_600, seen_704;
+static uint32_t last_gate, settle, waited, lingers, seen_600, seen_704;
 static uint32_t dsp_ours;                                        /* the values are ours */
 static uint16_t stock_first, stock_second;
 static uint32_t at, last_half;                                   /* DR_MOD: the next sample of our sound */
@@ -88,6 +94,8 @@ NOFPU static void commit(void)                                   /* as stock's 0
 NOFPU static int stock_sends(void)
 {
     const uint32_t mode = SENT(0x620u) >> 16 & 0xFFu;
+    if (plan == PLAN_SLOTS)                                      /* from before the gate opens to after it has closed */
+        return (SENT(0x600u) & SENDING) && mode == 0x0Cu;
     return (SENT(0x600u) & (SENDING | GATE)) == (SENDING | GATE) && mode == (plan == PLAN_GATE || plan == PLAN_LEVEL ? 0x10u : 0x0Cu);
 }
 
@@ -164,11 +172,23 @@ NOFPU static uint32_t burst_state(void)
     return what;
 }
 
+NOFPU static uint32_t slot_state(void)
+{
+    static const uint8_t lead[4] = {2, 3, 4, 6};                 /* ticks from the mark to FM */
+    const uint32_t fm = MS(31u) + 2u;
+    if (now < MS(1000u) || now >= DARK_END)
+        return TONE | AS_CW | (now >= MS(998u) && now < MS(1000u) ? 0u : NO_MARK);
+    if (now < MS(2000u))
+        return TONE;
+    const uint32_t t = (now - MS(2000u)) % MS(60u), part = (now - MS(2000u)) / MS(3900u);
+    return TONE | (t < fm ? AS_CW : 0u) | (t < fm - lead[part] ? NO_MARK : 0u);
+}
+
 NOFPU static void key_plan(void)
 {
-    const uint32_t what = plan == PLAN_BURSTS ? burst_state() : key_state();
+    const uint32_t what = plan == PLAN_SLOTS ? slot_state() : plan == PLAN_BURSTS ? burst_state() : key_state();
     uint32_t diff = what ^ last_gate;
-    if (plan == PLAN_BURSTS && (!changed || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
+    if (plan >= PLAN_BURSTS && (!changed || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
         seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* all of it, at the start and should stock send its own in between */
         diff = AS_CW | NO_MARK | TONE;
     }
@@ -196,9 +216,9 @@ NOFPU static void key_plan(void)
 NOFPU static int32_t sound(uint32_t n)                           /* sample n of our sound, at this moment of the plan */
 {
     const int32_t t = (int32_t)(now / 4u), low = sine[n * 3u % 4800u], tone = sine[n * 100u % 4800u];
-    if (plan == PLAN_BURSTS) {
+    if (plan >= PLAN_BURSTS) {
         const int32_t k = (int32_t)(n - tx_zero) - 4800;         /* from 1 s on, counted in samples: now only says when to begin */
-        return !tx_zero || k < 0 || k >= 48 * 17800 ? 0 : noise[(uint32_t)k % 4769u] * (k < 48 * 14200 ? 600 : 300);
+        return !tx_zero || k < 0 || k >= 48 * (plan == PLAN_SLOTS ? 16600 : 17800) ? 0 : noise[(uint32_t)k % 4769u] * (k < 48 * 14200 || plan == PLAN_SLOTS ? 600 : 300);
     }
     if (plan == PLAN_KEY)
         return t >= 7200 && t < 8800 ? tone * 2731 : 0;
@@ -257,6 +277,8 @@ NOFPU void on_time(void)
     }
     if (!stock_sends()) {
         if (s == RUNNING) {                                      /* the end of the transmission */
+            if (plan == PLAN_SLOTS && now >= DARK_END && !(SENT(0x600u) & GATE) && lingers++ < LINGER)
+                return;
             restore();
             state = DONE;
             settle = MS(2u);
@@ -272,7 +294,7 @@ NOFPU void on_time(void)
         return;
     }
     if (s == ARMED) {
-        now = last_gate = at = 0;
+        now = last_gate = at = lingers = 0;
         last_half = 2;
         tx_halves = tx_lost = tx_zero = 0;
         tx_runs++;
@@ -280,7 +302,7 @@ NOFPU void on_time(void)
     }
     if (plan == PLAN_GATE)
         gate_plan();
-    else if (plan == PLAN_KEY || plan == PLAN_BURSTS)
+    else if (plan == PLAN_KEY || plan >= PLAN_BURSTS)
         key_plan();
     else if (plan == PLAN_SOUND && (!(changed & 8u) || SENT(0x600u) != seen_600 || SENT(0x704u) != seen_704)) {
         seen_600 = SENT(0x600u), seen_704 = SENT(0x704u);        /* again, should stock send its own in between */
@@ -291,7 +313,7 @@ NOFPU void on_time(void)
     }
     if (plan >= PLAN_KEY)
         fill();
-    if (plan == PLAN_BURSTS && now == MS(900u))
+    if (plan >= PLAN_BURSTS && now == MS(900u))
         tx_zero = leaving();
     now++;
 }
@@ -377,7 +399,7 @@ NOFPU static void button(uint32_t n, uint32_t y, uint32_t key, const char *s, ui
 
 NOFPU static void draw(void)
 {
-    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS"};
+    static const char *const plans[PLANS] = {"GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS"};
     const char *const states[] = {"NOT ARMED", plan < PLAN_KEY ? "ARMED, WAITING FOR DV TX" : "ARMED, WAITING FOR FM TX", "RUNNING", "DONE", "STOPPED: POWER OR BAND"};
     char b[64], *p;
     const uint32_t s = state, power = RF_POWER;

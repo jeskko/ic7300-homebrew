@@ -342,6 +342,84 @@ def bursts():
     let_go(r)
 
 
+def light(r, t0=0.):
+    """[(from, to)]: when there is a carrier, from the words as the FPGA takes them over with each commit"""
+    want, have, out, since = {0x600: 0, 0x620: 0x0C0000}, {}, [], None
+    for t, a, v in r.log:
+        if a in want:
+            want[a] = v
+        elif a == 0x73C:
+            have = dict(want)
+            cw = have[0x620] >> 16 & 0xFF == 2
+            lit = bool(have[0x600] & GATE and (not cw or have[0x600] & MARK))
+            if lit and since is None:
+                since = t - t0
+            elif not lit and since is not None:
+                out.append((since, t - t0))
+                since = None
+    return out + ([(since, None)] if since is not None else [])
+
+
+def slots():
+    """SLOTS: no carrier from the very start and at the end; each burst's mark and FM at their time; the noise all through"""
+    sys.path.insert(0, str(WORK / "ic_cfw_apps/mods/tx-test"))
+    import tones
+    noise = tones.noise()
+    r = start(5, mode=5)
+    r.b.ssif.sink_limit = 96000 * 21
+    r.ptt(1)
+    r.run(.01)
+    r.b.ssif.sinks[0].clear()
+    r.run(19.3)
+    x = np.array(r.b.ssif.sinks[0])[:, 0]
+    r.ptt(0)
+    r.run(.8)
+    t0 = next(t for t, v in r.words(0x620) if v >> 16 & 0xFF == 2)                    # our first word
+    print(f"     stock: SENDING {(next(t for t, v in r.words(0x600) if v & SENDING) - t0) * 1e3:+.2f} ms, gate {(onair(r) - t0) * 1e3:+.2f} ms from our first word")
+    check("CW mode before stock opens the gate", t0 < onair(r))
+    lit = light(r, t0)
+    want = [(.998, 2.)] + [(2 + .06 * i + .0315 - lead / 1e3, 2.06 + .06 * i) for i in range(260) for lead in [(.5, .75, 1., 1.5)[i // 65]]]
+    off = max((abs(a - c) + abs(b - d) for (a, b), (c, d) in zip(lit, want) if b), default=9) * 1e3
+    check(f"carrier {len(lit)} times as planned, {len(want)} expected, each edge within {off:.2f} ms", len(lit) == len(want) and off < 1)
+    fm = [t - t0 for t, v in r.words(0x620) if v >> 16 & 0xFF == 0xC and t - t0 > 2.01][:260]
+    err = np.array(fm) - 2.0315 - .06 * np.arange(260)
+    mark = np.array([a for a, _ in lit[1:]])
+    lead = (np.array(fm) - mark) * 1e3
+    check(f"FM at its time within {np.ptp(err) * 1e3:.2f} ms; after the mark by {[round(float(lead[k * 65:k * 65 + 65].mean()), 2) for k in range(4)]} ms",
+          np.ptp(err) < .0002 and all(abs(lead[k * 65:k * 65 + 65] - w).max() < .1 for k, w in enumerate((.5, .75, 1., 1.5))))
+    check("each followed by its commit", committed(r, [t for t, a, _ in r.log if a in (0x600, 0x620, 0x704)]))
+    on = np.flatnonzero(x)[0] - next(k for k in range(100) if noise[k] * 600 >> 8)
+    n = np.arange(48 * 16600)
+    check(f"noise: every one of {len(n)} samples right, silence before and after", (x[on:on + len(n)] == noise[n % tones.LONG] * 600 >> 8).all() and not x[:on].any() and not x[on + len(n):].any())
+    check(f"{r.app('tx_halves')} halves of sound, {r.app('tx_lost')} lost", r.app("tx_halves") > 25000 and r.app("tx_lost") == 0)
+    closed = [t for t, v in r.words(0x600) if not v & GATE and t > t0 + 1][-1]
+    back = [t for t, v in r.words(0x620) if v >> 16 & 0xFF == 0xC][-1]
+    first_closed = next(t for t, v in r.words(0x600) if not v & GATE and t > t0 + 18)
+    check(f"FM again {(back - first_closed) * 1e3:.1f} ms after the gate closed; state {r.state()}", 15 < (back - first_closed) * 1e3 < 60 and closed and r.state() == "done")
+    let_go(r)
+
+
+def cut():
+    """SLOTS: the transmission ends while there is no carrier yet, in the steady part, and at six points of a burst's period: no carrier after
+    stock has closed the gate"""
+    r = start(5, arm=False, mode=5)
+    for i, after in enumerate((.3, 1.3, 2.1, 2.11, 2.12, 2.13, 2.14, 2.15)):
+        r.tap(ARM)
+        r.log.clear()
+        r.ptt(1)
+        r.run(after)
+        t1 = r.log[-1][0]                                                            # words come all the time
+        r.ptt(0, wait=.5)
+        t0 = next(t for t, v in r.words(0x620) if v >> 16 & 0xFF == 2)
+        end = next(t for t, v in r.words(0x600) if t > t1 and not v & GATE) - t0     # stock closes the gate 5 ms before it ends the rest
+        lit = light(r, t0)
+        want = sum(f < end for f in [.998] + [2.031 + .06 * k for k in range(8)])
+        over = all(b is not None and b <= end + .0005 for _, b in lit)
+        check(f"end {i}: {end * 1e3:.1f} ms after our first word; {len(lit)} times a carrier, {want} expected, the last until {lit[-1][1] * 1e3 if lit and over else 0:.1f} ms; state {r.state()}",
+              len(lit) == want and over and r.state() == "done")
+    let_go(r)
+
+
 def refuse():
     """transmissions it must not touch"""
     r = start(power=1)
