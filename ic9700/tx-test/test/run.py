@@ -25,6 +25,7 @@ SENDING, GATE, MARK, RISE = 0x800000, 0x10, 0x10000, 0x3000000
 STOCK = (0x6000, 0)
 PLAN, ARM = (418, 210), (418, 246)
 STOCK_FILLS = 0x200E6F20                                 # the function that fills DR_MOD
+EARLY = 1.548                                            # DELAY of ../src/main.c, in ms
 
 
 def symbols(elf):
@@ -577,7 +578,38 @@ def hear(r, x):
     return told
 
 
-def timing(place=123, drift=-13.3, at=1000):
+def behind(r, share=.6):
+    """From now on many halves of DX_IF end after the app has looked and before stock does, which clears "a half is done": the app never
+    sees that. Seen on the radio, where the two looks are some microseconds apart. -> [how many]"""
+    import random
+    dice, count, real = random.Random(1), [0], [None]
+    STATUS, LEFT, STOCK_TAKES = 0xE8200424, 0xE8200420, 0x200E722C
+    HOOK = next(a for name, a in APP.items() if name.endswith("__on_time")) & ~1
+    left = r.b.read_hooks[LEFT][1]
+
+    def app_looks(uc, at, size, _):
+        s = r.read(STATUS)
+        if s & 0x40 and real[0] is None and dice.random() < share:
+            real[0] = s
+            count[0] += 1
+            uc.mem_write(STATUS, ((s ^ 0x80) & ~0x40).to_bytes(4, "little"))
+
+    def stock_looks(uc, at, size, _):
+        if real[0] is not None:
+            uc.mem_write(STATUS, real[0].to_bytes(4, "little"))
+            real[0] = None
+    r.uc.hook_add(U.UC_HOOK_CODE, app_looks, None, HOOK, HOOK)
+    r.uc.hook_add(U.UC_HOOK_CODE, stock_looks, None, STOCK_TAKES, STOCK_TAKES)
+    r.b.on_read(LEFT, 4, lambda: 16 if real[0] is not None else left())
+    return count
+
+
+def missed():
+    """TIMING although stock takes many of the halves before the app has seen them"""
+    timing(stolen=True)
+
+
+def timing(place=123, drift=-13.3, at=1000, stolen=False):
     """TIMING: nothing is sent before a handheld is heard; then our bursts are in the middle between its own"""
     sys.path[:0] = [str(WORK / "ic_cfw_apps/mods/tx-test")]
     import dmr_signal
@@ -587,7 +619,10 @@ def timing(place=123, drift=-13.3, at=1000):
     left = counting(r, 4)
     counting(r, 8)
     told = hear(r, dmr_signal.handheld(10, at))
+    gone = behind(r) if stolen else None
     r.run(2.5)
+    if stolen:
+        check(f"{gone[0]} halves were taken before the app saw them", gone[0] > 1000)
     f = r.says().split(b" ")
     check(f"heard: {b' '.join(f).decode()}", f[1] == b"3" and len(f) == 17 and int(f[16].split(b",")[1]) >= 5 and r.app("if_missed") == 0)
     r.shot("heard")
@@ -608,8 +643,9 @@ def timing(place=123, drift=-13.3, at=1000):
     t, n = told[next(i for i, (t, _) in enumerate(told) if t > r.fpga.time(lit[0][0]) - 1)]
     theirs = (t + ((at - n) % 2880) / tick - r.fpga.place) / r.fpga.period      # the middle of one of its bursts, in steps, when we began
     ours = fm[0] + 1.4 + 27.5                                                        # of ours: first symbol 0.7 ms after FM
-    off = (ours - theirs - 60 + 60) % 120 - 60
-    check(f"our bursts lie {off * .5:+.3f} ms from the middle between two of the handheld's; the sound makes up for {fine / 48:+.3f}", abs(off * 24 + fine) < 3 and abs(fine) <= 12.1)
+    off = (ours - theirs - 60 + 60) % 120 - 60 + 2 * EARLY                           # the radio's own delays, which the emulator doesn't have
+    check(f"our bursts lie {off * .5:+.3f} ms from the middle between two of the handheld's, {EARLY} ms of a radio's delay counted; the sound makes up for {fine / 48:+.3f}",
+          abs(off * 24 + fine) < 3 and abs(fine) <= 12.1)
     on = np.flatnonzero(x)[0] - next(k for k in range(100) if noise[k] * 600 >> 8)
     k = np.arange(48 * 11000)
     check("noise: every sample right, silence before and after", (x[on:on + len(k)] == noise[k % tones.LONG] * 600 >> 8).all() and not x[:on].any() and not x[on + len(k):].any())

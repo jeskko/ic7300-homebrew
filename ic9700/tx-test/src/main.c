@@ -446,10 +446,10 @@ NOFPU static void fill(void)
  * so many samples after a step whose number divides by 120, and our bursts can be planned in steps from there on. */
 enum { CIRCLE = 2880 * 256, STEP_LONG = 24 * 256, IF_RING = 16384, SYNCS = 3 };
 #define CENTRE      564634                                       /* the middle of our burst in the plan's 60 ms: FM at 31.5 ms, 0.7 ms, half of 27.5 ms */
-#define DELAY       0                                            /* from aerial to IF buffer and from a step to the aerial, together: to be measured */
+#define DELAY       19022                                        /* from aerial to IF buffer and from a step to the aerial, together: 1.548 ms, measured against a DP4800 */
 static int16_t *volatile if_ring;
 static volatile uint32_t if_wr, zero_n;
-static uint32_t if_half = 2;
+static uint32_t if_half = 2, if_clock;
 volatile int32_t zero, slot_at, slot_fine, zero_start;           /* zero * 64; the middle of the handheld's bursts after step 0; what the steps are too coarse for */
 volatile uint32_t slot_good, slot_clock, slot_syncs, if_missed;  /* syncs at the same place; tick of the last one */
 
@@ -461,18 +461,20 @@ NOFPU static int32_t around(int32_t x)                           /* the short wa
 
 NOFPU static uint32_t heard(void) { return slot_good >= SYNCS && clock - slot_clock < MS(2000u); }
 
-/* Stock's handler runs after us in the same interrupt and clears bit 6 */
+/* Which half is being filled tells that the other is done. Not bit 6, "a half is done": stock's handler runs after us in the same
+ * interrupt and clears it, also for a half that ended since we looked. A half is 3 ticks, so none is missed unless the ticks stop. */
 NOFPU static void listen(void)
 {
     int16_t *const r = if_ring;
     const uint32_t s = DMA8_STATUS, half = s & 0x80u ? 0u : 1u;
     if (!r)
         return;
-    if ((s & 0x41u) == 0x41u) {
-        const uint32_t from = IF_BUFFER + half * 576u;
-        if (half == if_half)
-            if_missed++, if_wr += 36u;
+    if ((s & 1u) && half != if_half) {
+        const uint32_t from = IF_BUFFER + half * 576u, gone = if_half > 1u ? 0u : (clock - if_clock) / 6u * 2u;
+        if_missed += gone;
+        if_wr += 36u * gone;
         if_half = half;
+        if_clock = clock;
         for (uint32_t a = from; a < from + 576u; a += 32u)
             __asm__ volatile("mcr p15, 0, %0, c7, c6, 1\n\tdmb" :: "r"(a) : "memory");
         const volatile uint32_t *p = (const volatile uint32_t *)from;
