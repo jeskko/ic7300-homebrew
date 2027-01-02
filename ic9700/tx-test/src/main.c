@@ -23,13 +23,17 @@
  *              moment stock begins to transmit: 0 - 1 no carrier (CW mode, no mark), 1 - 2 steady with the noise of BURSTS,
  *              2 - 17.6 bursts as in BURSTS, but FM comes 0.5 (2 - 5.9), 1 (- 9.8), 1.5 (- 13.7) and 2 ms (- 17.6) after the
  *              mark; then no carrier until stock has ended, and 20 ms more
- *   GRID   receive, nobody may transmit: when does the FPGA take over what was sent? 8 s, a commit every 16 ms without any change
- *              in the words, after 0 to 15 of stock's pauses between words and on odd and even ticks; then reads which commit the
- *              FPGA has. Shows the place of its steps of 0.5 ms after the ticks on which BURSTS and SLOTS send (should be near 250 us), for the first and the second 4 s
+ *   GRID   receive, nobody may transmit: when does the FPGA take over what was sent? Until STOP, 10 min at most: a commit every 16 ms
+ *              without any change in the words, after 0 to 15 of stock's pauses between words and on odd and even ticks; then reads
+ *              which commit the FPGA has. Shows the place of its steps of 0.5 ms after the ticks on which BURSTS and SLOTS send, for
+ *              the first 4 s and the last
  *
  * Except for GRID it acts only while stock firmware itself transmits in the plan's mode, in 430-440 MHz, with the RF power at 0. For one run of
  * BURSTS or SLOTS a higher limit can be chosen by a touch on the power line; after the run it is 0 again. It lets go at
  * the end of the transmission, or when any of that stops being true; then it must be armed again.
+ *
+ * While the app is open, the hidden CI-V command 1A D6 (read the temperature of the power stage) answers with our state and the
+ * last probes of GRID, as text, for a PC on USB. Nothing can be set or started that way. Closing the app gives the command back.
  *
  * The gate: the "on" value is always the word stock sent last, read at that moment. Stock stores a word before it queues it,
  * and we run in an interrupt, so we can't switch on after stock has switched off. Addresses: notes/ic9700-dmr-tx.md. */
@@ -275,22 +279,40 @@ NOFPU static void fill(void)
 
 /* ---- GRID, in receive ---- */
 
-enum { PROBE = 64, PROBES = 512 };                               /* ticks from one to the next; how many */
-volatile uint8_t grid[2][2][16][6];                              /* [first, second half of the time][odd tick][extra words]: seen at the 1st to 5th tick after, or later */
-volatile uint32_t grid_bad, grid_step[2], grid_fit[2], grid_pause;           /* spoilt by stock's own words; us after an even tick; how many probes agree */
+enum { PROBE = 64, WINDOW = 256, WINDOWS = 150, RING = 64 };      /* ticks from one to the next; probes in 4 s; the longest run: 10 min */
+volatile uint8_t grid[3][2][16][6];                              /* [this and the last two 4 s, in turn][odd tick][extra words]: seen at the 1st to 5th tick after, or later */
+volatile uint32_t grid_bad, grid_step[2], grid_fit[2], grid_pause;           /* spoilt by stock's own words; us after an even tick, the first 4 s and the last; how many probes agree */
+volatile uint32_t probe_last;                                    /* how many probes are over */
+static volatile uint8_t probe_seen[RING];                        /* the last ones: as in grid, 1 to 6, or 0 = spoilt */
+static uint32_t fitted;                                          /* windows the screen has seen */
 static uint32_t sent_at, sent_as;
+
+NOFPU static void probe_over(uint32_t i, uint32_t seen)
+{
+    if (seen)
+        grid[i / WINDOW % 3u][i & 1u][i >> 1 & 15u][seen - 1u]++;
+    else
+        grid_bad++;
+    probe_seen[i % RING] = (uint8_t)seen;
+    probe_last = i + 1u;
+    sent_as = 99u;
+}
 
 NOFPU static void grid_plan(void)
 {
     const uint32_t i = now / PROBE, odd = i & 1u, words = i >> 1 & 15u, t = now % PROBE;
-    if (i >= PROBES) {
+    if (i >= WINDOW * WINDOWS) {
         state = DONE;
         return;
     }
+    if (t < 2u && i % WINDOW == 0u) {                            /* a new window: the older one goes */
+        volatile uint8_t *const g = (volatile uint8_t *)grid[i / WINDOW % 3u];
+        for (uint32_t n = 0; n < sizeof grid[0]; n++)
+            g[n] = 0;
+    }
     if (t == 8u + odd) {
-        sent_as = 99u;
         if (QUEUE_IN != QUEUE_OUT || QUEUE_BUSY || ((TAKEN ^ SENT_COMMIT) & 15u))
-            grid_bad++;
+            probe_over(i, 0);
         else {
             for (uint32_t n = 0; n < words; n++)
                 queue(SENT(0x704u), FPGA + 0x704u);              /* what it has already */
@@ -300,16 +322,16 @@ NOFPU static void grid_plan(void)
     } else if (sent_as < 99u && now > sent_at) {
         const uint32_t later = now - sent_at;
         if (WANT_COMMIT != sent_as)
-            grid_bad++, sent_as = 99u;
+            probe_over(i, 0);
         else if (!((TAKEN ^ sent_as) & 15u) || later >= 6u)
-            grid[i >= PROBES / 2][odd][words][(later < 6u ? later : 6u) - 1u]++, sent_as = 99u;
+            probe_over(i, later < 6u ? later : 6u);
     }
     now++;
 }
 
-/* From the main loop, once: the place of the steps and the pause between two words (35 us by stock's timer, and its interrupt)
+/* From the main loop, after every window: the place of the steps and the pause between two words (35 us by stock's timer, and its interrupt)
  * that explain most probes; the middle where several do equally well */
-NOFPU static void grid_result(void)
+NOFPU static void grid_result(uint32_t windows)                  /* so many are over; the last two are looked at */
 {
     static uint16_t places[100];
     uint32_t most = 0;
@@ -329,7 +351,7 @@ NOFPU static void grid_result(void)
                     while (tick + seen * 250u < step)
                         seen++;
                     if (seen <= 6u)
-                        n += grid[half][k >> 4][k & 15u][seen - 1u];
+                        n += grid[(windows - 2u + half) % 3u][k >> 4][k & 15u][seen - 1u];
                 }
                 places[b / 5u] = (uint16_t)n;
                 if (n > fit[half])
@@ -344,8 +366,9 @@ NOFPU static void grid_result(void)
         if (fit[0] + fit[1] > most) {
             most = fit[0] + fit[1];
             grid_pause = pause;
-            for (uint32_t half = 0; half < 2u; half++)
-                grid_step[half] = place[half], grid_fit[half] = fit[half];
+            if (windows == 2u)
+                grid_step[0] = place[0];                         /* stays: the first 4 s */
+            grid_step[1] = place[1], grid_fit[0] = fit[0], grid_fit[1] = fit[1];
         }
     }
 }
@@ -372,7 +395,7 @@ NOFPU void on_time(void)
             for (uint32_t i = 0; i < sizeof grid; i++)
                 ((volatile uint8_t *)grid)[i] = 0;
             now = ~TICKS & 1u;                                   /* even = stock's odd ticks, where BURSTS and SLOTS send */
-            grid_bad = grid_fit[0] = grid_fit[1] = 0;
+            grid_bad = grid_fit[0] = grid_fit[1] = probe_last = fitted = 0;
             sent_as = 99u;
             tx_runs++;
             state = RUNNING;
@@ -524,32 +547,32 @@ NOFPU static void draw(void)
         for (uint32_t k = 0; k < 16u; k++) {
             char c = '-';
             for (uint32_t d = 0; d < 6u; d++)
-                if (grid[0][0][k][d] + grid[1][0][k][d])
+                if (grid[0][0][k][d] + grid[1][0][k][d] + grid[2][0][k][d])
                     c = c == '-' ? (char)('1' + d) : 'X';
             *p++ = c;
         }
         num(put(p, "  BAD "), grid_bad);
         line(2, b, IC_COL_TEXT);
-        if (s == DONE) {
-            if (!(grid_fit[0] + grid_fit[1]))
-                grid_result();
+        const uint32_t windows = probe_last / WINDOW;
+        if (windows >= 2u && windows != fitted)
+            grid_result(windows), fitted = windows;
+        if (fitted) {
             p = num(put(b, "STEP "), grid_step[0]);
             p = num(put(num(put(p, "/"), grid_step[1]), " FIT "), grid_fit[0] + grid_fit[1]);
             num(put(p, " P"), grid_pause);
         } else
-            num(put(b, "PROBE "), now / PROBE);
+            num(put(b, "PROBE "), probe_last);
     } else if (plan < PLAN_KEY) {
         p = num(put(b, "DSP "), swap(DSP_FIRST));
         num(put(p, " / "), swap(DSP_SECOND));
     } else
         num(put(num(put(b, "SOUND "), tx_halves), "  LOST "), tx_lost);
     line(3, b, dsp_ours ? IC_COL_ORANGE : plan >= PLAN_KEY && tx_lost ? IC_COL_WARN : IC_COL_TEXT);
-    p = num(put(b, "RF POWER "), (power * 100u + 127u) / 255u);
-    num(put(p, "%  LIMIT "), limit * 100u / 255u);
-    for (p = b; *p; p++)
-        ;
-    put(p, "%");
-    line(4, b, power || limit ? IC_COL_WARN : IC_COL_TEXT);
+    if (plan == PLAN_GRID)
+        put(num(put(b, "TIME "), now / MS(1000u)), " S");
+    else
+        put(num(put(num(put(b, "RF POWER "), (power * 100u + 127u) / 255u), "%  LIMIT "), limit * 100u / 255u), "%");
+    line(4, b, plan != PLAN_GRID && (power || limit) ? IC_COL_WARN : IC_COL_TEXT);
     button(0, PLAN_Y, plan + 1u, plans[plan], IC_COL_TEXT);
     button(1, ARM_Y, s == ARMED || s == RUNNING ? 2u : 1u, s == ARMED || s == RUNNING ? "STOP" : "ARM", IC_COL_ORANGE);
 }
@@ -616,11 +639,39 @@ NOFPU void on_touch(void)                                        /* as dmr-rx: o
         plan = (plan + 1u) % PLANS;
 }
 
+/* ---- for the PC ---- */
+
+/* The CI-V table's entry of 1A D6: flags, set, READ, check. The program runs from RAM, and so does this table. A read function gets
+ * the place for its answer and returns the end of it. Text only: FA to FF mean something in CI-V. At most 110 characters. */
+#define CIV_READ    (*(volatile uint32_t *)0x202E974Cu)
+#define CIV_STOCK   0x2001B874u
+enum { SHOWN = 40 };
+
+NOFPU static uint8_t *civ_answer(uint8_t *out)
+{
+    const uint32_t over = probe_last, values[] = {plan, state, limit, RF_POWER, tx_runs, now, tx_switches, tx_lost, over};
+    char *p = put((char *)out, "TXTEST 1");
+    for (uint32_t i = 0; i < sizeof values / sizeof *values; i++)
+        p = num(put(p, " "), values[i]);
+    p = put(p, " ");
+    for (uint32_t i = over > SHOWN ? over - SHOWN : 0u; i < over; i++)      /* the last of them is probe number `over` - 1 */
+        *p++ = (char)('0' + probe_seen[i % RING]);
+    return (uint8_t *)p;
+}
+
+NOFPU static void civ_ours(uint32_t ours)
+{
+    const uint32_t from = ours ? CIV_STOCK : (uint32_t)civ_answer;
+    if (CIV_READ == from)                                        /* never over somebody else's */
+        CIV_READ = ours ? (uint32_t)civ_answer : CIV_STOCK;
+}
+
 NOFPU void on_launch(void)
 {
     state = OFF;
     limit = 0;
     on = !on;
+    civ_ours(on);
     ic_log(on ? "txtest.on" : "txtest.off");
 }
 
@@ -628,6 +679,7 @@ NOFPU void on_stop(void)                                         /* our hooks ma
 {
     state = OFF;
     on = 0;
+    civ_ours(0);
     if (changed)
         restore();
     dsp();

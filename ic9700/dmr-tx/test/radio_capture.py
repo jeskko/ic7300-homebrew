@@ -112,6 +112,21 @@ def restore(r, old):
     return ok
 
 
+APP = ("plan", "state", "limit", "power", "runs", "ticks", "switched", "lost", "probes")
+APP_PLANS, APP_STATES = ("GATE", "LEVEL", "KEY", "SOUND", "BURSTS", "SLOTS", "GRID"), ("not armed", "armed", "running", "done", "stopped")
+
+
+def app(r):
+    """What TX TEST (0.7.0 and later) says while it is open: it answers CI-V 1A D6 with text. -> None without it"""
+    try:
+        words = r.ask(b"\x1a\xd6").split(b" ")
+    except Refused:
+        return None
+    if words[:2] != [b"TXTEST", b"1"] or len(words) != len(APP) + 3:
+        return None
+    return dict(zip(APP, map(int, words[2:]))) | {"seen": words[-1].decode()}
+
+
 def one(r, a, kind):
     """One recording with one transmission in the middle."""
     r.ask(b"\x05" + bytes.fromhex(f"{a.freq:010d}")[::-1])
@@ -125,6 +140,17 @@ def one(r, a, kind):
     now = state(r)
     if now["frequency"] != a.freq or now["mode"][0] != MODE[kind][0] or now["power"] != setting or r.ask(b"\x1c\x00") != b"\x00":
         raise RuntimeError(f"the radio is not set as asked: {now}")
+    says = app(r)
+    if says:
+        print(f"TX TEST: {APP_PLANS[says['plan']]}, {APP_STATES[says['state']]}, limit {says['limit']} of 255, power {says['power']}")
+        if says["state"] != 1:
+            raise RuntimeError("TX TEST is open but not armed: nothing was sent")
+        if (APP_PLANS[says["plan"]] in ("GATE", "LEVEL")) != (kind == "dstar") or says["plan"] == 6:
+            raise RuntimeError("TX TEST's plan is for another mode: nothing was sent")
+        if setting > says["limit"]:
+            raise RuntimeError("TX TEST's LIMIT is below the power asked for: nothing was sent")
+    elif a.power:
+        raise RuntimeError("more than the lowest power only with TX TEST 0.7.0 open and armed: nothing was sent")
     for command, name in TONES.items() if kind == "fm" else ():
         try:
             if r.ask(command).strip(b"\0"):

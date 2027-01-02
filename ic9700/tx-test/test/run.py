@@ -9,6 +9,7 @@ import unicorn as U
 from unicorn.arm_const import UC_ARM_REG_LR, UC_ARM_REG_PC
 from PIL import Image
 
+import grid_usb
 from emu_unicorn import radio
 from emu_unicorn.gui import frame
 from tools.rza1h import display
@@ -73,6 +74,13 @@ class Radio:
         self.b.civ[0].send(bytes([0xFE, 0xFE, 0xA2, 0xE0, *command, 0xFD]))
         self.run(wait)
         return any(len(f) == 6 and f[4] == 0xFB for f in self.b.civ[0].frames[n:])
+
+    def says(self):
+        """the whole answer to CI-V 1A D6, without frame and command"""
+        n = len(self.b.civ[0].frames)
+        self.civ(0x1A, 0xD6)
+        got = [bytes(f) for f in self.b.civ[0].frames[n:] if bytes(f[4:6]) == b"\x1a\xd6" and f[2] == 0xE0]
+        return got[-1][6:-1] if got else None
 
     def ptt(self, on, wait=.06):
         if not self.civ(0x1C, 0, int(on), wait=wait):
@@ -367,8 +375,8 @@ def slots():
     noise = tones.noise()
     r = start(5, mode=5)
     r.b.ssif.sink_limit = 96000 * 21
-    ticks = []                                                                        # at each edge after the start: stock's count
-    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: ticks.append((r.now(), r.read(0x20410006, 1))) if 8 < r.app("now") < 17600 * 4 else None,
+    ticks = []                # at each edge of a burst: stock's count. Before the first carrier the app answers stock's own words on any tick
+    r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: ticks.append((r.now(), r.read(0x20410006, 1))) if 3000 < r.app("now") < 17600 * 4 else None,
                   None, APP["tx_switches"], APP["tx_switches"])
     r.ptt(1)
     r.run(.01)
@@ -381,7 +389,7 @@ def slots():
     first = r.app("tx_first")
     t0 -= first * .00025                                                              # which may be tick 1 instead of 0
     sides = {c & 1 for _, c in ticks}
-    check(f"edges sent only when stock's tick count is odd: {len(ticks)} words, count's last bit {sides}", sides == {1} and len(ticks) == 783)
+    check(f"edges sent only when stock's tick count is odd: {len(ticks)} words, count's last bit {sides}", sides == {1} and len(ticks) == 782)
     print(f"     stock: SENDING {(next(t for t, v in r.words(0x600) if v & SENDING) - t0) * 1e3:+.2f} ms, gate {(onair(r) - t0) * 1e3:+.2f} ms from our first word")
     check("CW mode before stock opens the gate", t0 < onair(r))
     lit = light(r, t0)
@@ -427,15 +435,16 @@ def cut():
     let_go(r)
 
 
-def grid(place):
+def grid(place, drift=0, seconds=8.5):
     """GRID against an FPGA that takes a commit over at its next step of 0.5 ms: the step is found wherever it is (`place`, us), no word is changed"""
     r = start(6, arm=False, mode=5)
-    step, sent, tick = [0.], [], []
+    step, sent, tick, begun, got = [0.], [], [], [0.], {}
     r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: sent.append((r.now(), v & 15)), None, 0x0400073C, 0x0400073C)
     r.uc.hook_add(U.UC_HOOK_MEM_WRITE, lambda uc, acc, a, n, v, _: tick.append((r.now(), v - 1)), None, APP["now"], APP["now"])     # at the end of each tick's work
 
     def taken(uc, acc, a, n, v, _):
-        t = (r.now() - step[0]) // .0005 * .0005 + step[0]                           # the last step
+        s0 = step[0] + drift * 1e-6 * (r.now() - begun[0])
+        t = (r.now() - s0) // .0005 * .0005 + s0                                     # the last step
         has = next((v for at, v in reversed(sent) if at <= t), None)
         if has is not None:
             uc.mem_write(0x040007E8, struct.pack("<I", has))
@@ -447,7 +456,21 @@ def grid(place):
     r.tap(ARM)
     tick.clear(), r.log.clear()
     r.tap(ARM)                                                                       # from the start, now that the steps are known
-    r.run(8.5)
+    begun[0] = r.now()
+    while r.now() < begun[0] + seconds:
+        r.run(.3)
+        f = r.says().split(b" ")
+        last = int(f[10])
+        got.update({last - len(f[11]) + k: c - 48 for k, c in enumerate(f[11])})
+    if drift:
+        i = np.array(sorted(got))
+        check(f"{len(i)} probes read over CI-V, none missing", len(i) > 1000 and i[-1] + 1 == len(i))
+        found = grid_usb.report(i, np.array([got[k] for k in i]))
+        check(f"the steps move by {drift} us a second: found {found[0]:.2f}", abs(found[0] - drift) < 1.5 and abs(found[2]).max() < 40)
+        shown = r.app("grid_step"), r.read(APP["grid_step"] + 4)
+        r.shot("running")
+        r.tap(ARM)
+        return check(f"the screen's first and last step: {shown}; state {r.state()}", r.state() == "off" and 0 < (shown[1] - shown[0]) % 500 - drift * (seconds // 4.1 - 2) * 4.1 + 45 < 90)
     got = [r.app("grid_step"), r.read(APP["grid_step"] + 4)]
     fit, bad = r.app("grid_fit") + r.read(APP["grid_fit"] + 4), r.app("grid_bad")
     r.shot("done")
@@ -465,14 +488,48 @@ def grid(place):
     print("     commit after the tick, us, by extra words:", {k: f"{np.median(v):.0f} ({min(v):.0f}-{max(v):.0f})" for k, v in sorted(delay.items())})
     # a step right on a tick: chance decides which tick sees it, so half of the probes can't agree
     off = max(abs((g - want + 250) % 500 - 250) for g in got)
-    check(f"step {want:.0f} us after an even tick: found {got}, {fit} of 512 probes agree, {bad} spoilt, pause {r.app('grid_pause')} us; state {r.state()}", off < 40 and fit > (200 if min(want, 500 - want, abs(want - 250)) < 10 else 480) and r.state() == "done")
+    check(f"step {want:.0f} us after an even tick: found {got}, {fit} of 512 probes agree, {bad} spoilt, pause {r.app('grid_pause')} us; state {r.state()}", off < 40 and fit > (200 if min(want, 500 - want, abs(want - 250)) < 10 else 480) and r.state() == "running")
     words = [(a, v) for _, a, v in r.log if a != 0x73C]
     check(f"{len(words)} words sent besides the commits, none of them a change", all(a in before and v == before[a] for a, v in words))
-    r.tap(ARM)
     r.ptt(1)
     r.run(.1)
     check(f"a transmission stops it: {r.state()}", r.state() == "refused")
     r.ptt(0, wait=.5)
+    let_go(r)
+
+
+def drift():
+    """GRID while the steps move, read over CI-V as grid_usb.py does"""
+    grid(200, 9, 21)
+
+
+def usb():
+    """CI-V 1A D6 while the app is open and after it"""
+    ENTRY = 0x202E974C
+    r = start(5, arm=False, mode=5)
+    ours = r.read(ENTRY)
+    f = r.says().split(b" ")
+    check(f"open: {b' '.join(f).decode()}", f[:2] == [b"TXTEST", b"1"] and len(f) == 12 and f[2:6] == [b"5", b"0", b"0", b"0"] and ours != 0x2001B874)
+    r.civ(0x14, 0x0A, 0, 0x51)
+    r.tap((60, 250))
+    r.tap(ARM)
+    f = r.says().split(b" ")
+    check(f"armed with a limit: {b' '.join(f).decode()}", f[2:6] == [b"5", b"1", b"51", b"51"])
+    r.ptt(1)
+    r.run(1.5)
+    f = r.says().split(b" ")
+    check(f"on the air: {b' '.join(f).decode()}", f[3] == b"2" and int(f[8]) == r.app("tx_switches"))
+    r.ptt(0, wait=.5)
+    r.civ(0x14, 0x0A, 0, 0)
+    n = len(r.b.civ[0].frames)
+    r.civ(0x1A, 0xD5)
+    check("the command beside it answers as ever", any(len(f) == 13 for f in r.b.civ[0].frames[n:]))
+    check("it can't be set", not r.civ(0x1A, 0xD6, 1))
+    r.launch()
+    f = r.says()
+    check(f"closed: stock's answer, {f.hex()}", r.read(ENTRY) == 0x2001B874 and len(f) == 2)
+    r.launch()
+    check("opened again: ours", r.says()[:8] == b"TXTEST 1" and r.read(ENTRY) == ours)
     let_go(r)
 
 
