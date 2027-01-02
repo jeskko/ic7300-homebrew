@@ -1,6 +1,6 @@
 # TX TEST: a measuring app for the IC-9700, for a dummy load only
 
-Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** 0.6.0 has run in the emulator only.
+Answers questions of [notes/ic9700-dmr-tx.md](../../notes/ic9700-dmr-tx.md): how an app can switch the carrier, how fast, how far the D-STAR input reaches, and what the FM path does to samples of our own. Japanese firmware 1.50, next to [DMR RX](../dmr-rx/README.md), on JJ1BBY's [ic_cfw_apps](https://github.com/JJ1BBY/ic_cfw_apps). **All plans ran on a radio, 2027-01-01: GATE with 0.1.0, LEVEL with 0.2.0, KEY and SOUND with 0.2.2. BURSTS with 0.3.0. SLOTS with 0.4.0 and GRID with 0.5.0, 2027-01-02.** Of 0.6.0 only GRID has run on a radio.
 
 **The app can't key the radio.** GRID measures in receive and stops if anybody transmits. In all other plans the app waits until somebody else transmits, and then changes that one transmission at fixed times. It only acts
 
@@ -55,6 +55,7 @@ The radio keeps the program it got with DMR RX; the build script checks that it 
 Set-up as for the first two recordings: dummy load on the 430 MHz connector, HackRF with a small antenna a few metres away, no cable between them.
 
 1. Close DMR RX. QUICK held, TX TEST. Choose the plan, press ARM.
+   With `--power`, touch the RF POWER line until LIMIT shows that power, **then** press ARM; otherwise the app stops and the radio sends plain FM at that power for the whole time.
 2. `ic9700/dmr-tx/test/radio_capture.py --freq 434400000 --transmit dstar --name gate` (or `level`; for KEY and SOUND `--transmit fm --name key`, `sound`; for BURSTS and SLOTS `--transmit fm --name bursts --seconds 20`, `slots`; `--power 20` for more than the lowest power, in per cent) keys the radio for 10 s and records. It sets the mode and the lowest power before, and the old settings after. In FM it refuses while a repeater tone, tone squelch or DTCS is on.
 3. `ic9700/dmr-tx/test/radio_analyse.py gate scratch/dmr-tx/radio/dstar-gate.cs8`, and the same with `level`, `key` (`fm-key.cs8`) `sound` (`fm-sound.cs8`) `bursts` (`fm-bursts.cs8`, and a file for the filters it finds) and `slots` (`fm-slots.cs8`, and that same file).
 
@@ -101,6 +102,8 @@ Set-up as for the first two recordings: dummy load on the 430 MHz connector, Hac
 **SLOTS of 0.4.0:** no carrier while stock keys up and lets go. The FPGA takes changes over in steps of 0.5 ms, so 0.75 and 1 ms look the same, and with 0.5 ms the carrier came together with FM in 50 of 65 bursts. 1.5 ms is the one whose peak (+2.4 dB) stays within DMR's mask.
 
 **GRID of 0.5.0:** the FPGA's steps lie within about 40 us after one of our ticks, in three runs, also after a power cut. FIT 339 to 484, because chance decides which tick sees them.
+
+**GRID of 0.6.0:** STEP 268/255, FIT 475, BAD 0: the ticks on which BURSTS and SLOTS send now lie in the middle between two steps.
 
 **SLOTS again with the HackRF's gain at 76 dB** (`--lna 40 --vga 36`): nothing above the noise in the gaps and before the first carrier, -77 dB in 12.5 kHz. Listen for others on the frequency: a handheld's 16 bursts in one recording looked at first like our carrier coming on 6 ms early.
 
