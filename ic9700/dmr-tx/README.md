@@ -50,7 +50,7 @@ Needs a built [mbelib-neo](https://github.com/arancormonk/mbelib-neo) (the encod
 (2) The recording level was still being adjusted during the first two calls.
 
 - **With the natural voices the handheld shows no certain difference between the three:** 2.6.16 against 2.4.0 +0.008 (95 % range -0.003 to +0.019), balanced against not +0.002 (-0.010 to +0.014).
-- **So balanced bursts do no measurable harm on a real handheld.** Our own decoder sees a small loss, 0.013. STOI measures how well speech is understood, not how pleasant it sounds.
+- **So balanced bursts do no measurable harm on a real handheld.** Our own decoder sees a small loss, 0.013. STOI measures how well speech is understood, not how pleasant it sounds. By ear there was no major difference between the three either.
 
 Not checked: human speech, group calls and other handhelds on the air, a repeater, and the encoder's load on the radio's CPU. On a PC it takes 2.7 times as long as our decoder.
 
